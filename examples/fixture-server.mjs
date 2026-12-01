@@ -1,0 +1,50 @@
+import http from 'node:http';
+export async function startFixture({port=0}={}) {
+  const hits=new Map();
+  const server=http.createServer((req,res)=>{
+    const pathname=new URL(req.url,'http://fixture.test').pathname;
+    hits.set(pathname,(hits.get(pathname)||0)+1);
+    const send=(status,type,body)=>{res.writeHead(status,{'Content-Type':type});res.end(body);};
+    if(pathname==='/robots.txt')return send(200,'text/plain','User-agent: *\nAllow: /\n');
+    if(pathname==='/')return send(200,'text/html','<!doctype html><title>PageGate fixture server</title><a href="/live/">Production</a><a href="/preview/">Preview</a>');
+    const isPreview=pathname.startsWith('/preview/'),base=isPreview?'/preview/':'/live/';
+    if(!pathname.startsWith(base))return send(404,'text/plain','Not found');
+    const route=pathname.slice(base.length);
+    if(route==='assets/site.css')return send(200,'text/css','body{font-family:system-ui}');
+    if(route==='assets/logo.svg'||route==='assets/hero.svg')return send(200,'image/svg+xml','<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="#314cbb"/></svg>');
+    if(route==='assets/app.js')return isPreview?send(200,'text/html','<!doctype html><title>Fallback HTML</title>Missing JavaScript routed to HTML'):send(200,'text/javascript','console.log("fixture");');
+    if(route==='pricing/'&&isPreview)return send(404,'text/html','<!doctype html><title>Page removed</title><h1>Not found</h1>');
+    if(!['','help/','pricing/','about/','start/'].includes(route))return send(404,'text/html','<!doctype html><title>404</title><h1>Not found</h1>');
+    const title=({'':'Northstar — team scheduling','help/':'Help','pricing/':'Pricing','about/':'About','start/':'Start a workspace'})[route];
+    const content=route===''?`<h1>One place for every shift.</h1>\n    <p>Local HTTP test fixture; intentionally broken preview.</p>\n    <a class="cta" href="${base}${isPreview?'singup/':'start/'}">Start free</a>\n    <a href="https://downloads.example.org/pagegate-demo/app-${isPreview?'v2':'v1'}.zip">Download desktop app</a>\n    <img alt="Team schedule" src="${base}assets/${isPreview?'hero-old.svg':'hero.svg'}">\n    <a href="${base}help/#billing">Billing questions</a>`:route==='help/'?`<h1>Help center</h1>\n    <h2 id="${isPreview?'payments':'billing'}">Billing</h2>\n    <p>How to manage your subscription.</p>`:route==='pricing/'?'<h1>Pricing</h1><p>Free to try.</p>':`<h1>${title}</h1>`;
+    const html=`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>${title}</title>
+  <link rel="stylesheet" href="${base}assets/site.css">
+  <script src="${base}assets/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <a href="${base}"><img alt="Northstar" src="${base}assets/${!isPreview&&route===''?'logo-retired.svg':'logo.svg'}"></a>
+    <nav>
+      ${isPreview?'':'<a href="'+base+'pricing/">Pricing</a>'}
+      <a href="${base}help/">Help</a>
+      <a href="${base}about/">About</a>
+    </nav>
+  </header>
+  <main>
+    ${content}
+  </main>
+  <footer>
+    <a href="${base}${isPreview?'support/':'help/'}">Contact support</a>
+    <a href="${base}legal/">Legal notice</a>
+  </footer>
+</body>
+</html>`;
+    send(200,'text/html; charset=utf-8',html);
+  });
+  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});
+  return {url:`http://127.0.0.1:${server.address().port}/`,hits,close:()=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();})};
+}

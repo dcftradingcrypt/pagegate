@@ -1,0 +1,1863 @@
+{
+  "schemaVersion": 1,
+  "kind": "comparison",
+  "baseline": {
+    "schemaVersion": 1,
+    "kind": "scan",
+    "toolVersion": "0.1.0",
+    "startUrl": "http://127.0.0.1:32839/live/",
+    "effectiveOrigin": "http://127.0.0.1:32839",
+    "startedAt": "2026-12-01T21:39:38.330Z",
+    "finishedAt": "2026-12-01T21:39:38.360Z",
+    "config": {
+      "startUrl": "http://127.0.0.1:32839/live/",
+      "basePath": "/live/",
+      "maxPages": 40,
+      "maxChecks": 200,
+      "concurrency": 4,
+      "timeoutMs": 8000,
+      "maxHtmlBytes": 2000000,
+      "maxRedirects": 8,
+      "checkExternal": false,
+      "allowPrivate": true,
+      "respectRobots": true,
+      "seedUrls": [],
+      "criticalLinks": [
+        {
+          "id": "desktop-download",
+          "label": "Keep the desktop download destination",
+          "sourcePath": "/",
+          "destination": "https://downloads.example.org/pagegate-demo/app-v1.zip",
+          "minOccurrences": 1
+        }
+      ]
+    },
+    "pages": [
+      {
+        "url": "http://127.0.0.1:32839/live/",
+        "finalUrl": "http://127.0.0.1:32839/live/",
+        "status": 200,
+        "title": "Northstar — team scheduling",
+        "parseState": "complete",
+        "ids": [],
+        "referenceIds": [
+          "http://127.0.0.1:32839/live/::ref:1",
+          "http://127.0.0.1:32839/live/::ref:2",
+          "http://127.0.0.1:32839/live/::ref:3",
+          "http://127.0.0.1:32839/live/::ref:4",
+          "http://127.0.0.1:32839/live/::ref:5",
+          "http://127.0.0.1:32839/live/::ref:6",
+          "http://127.0.0.1:32839/live/::ref:7",
+          "http://127.0.0.1:32839/live/::ref:8",
+          "http://127.0.0.1:32839/live/::ref:9",
+          "http://127.0.0.1:32839/live/::ref:10",
+          "http://127.0.0.1:32839/live/::ref:11",
+          "http://127.0.0.1:32839/live/::ref:12",
+          "http://127.0.0.1:32839/live/::ref:13"
+        ]
+      },
+      {
+        "url": "http://127.0.0.1:32839/live/about/",
+        "finalUrl": "http://127.0.0.1:32839/live/about/",
+        "status": 200,
+        "title": "About",
+        "parseState": "complete",
+        "ids": [],
+        "referenceIds": [
+          "http://127.0.0.1:32839/live/about/::ref:1",
+          "http://127.0.0.1:32839/live/about/::ref:2",
+          "http://127.0.0.1:32839/live/about/::ref:3",
+          "http://127.0.0.1:32839/live/about/::ref:4",
+          "http://127.0.0.1:32839/live/about/::ref:5",
+          "http://127.0.0.1:32839/live/about/::ref:6",
+          "http://127.0.0.1:32839/live/about/::ref:7",
+          "http://127.0.0.1:32839/live/about/::ref:8",
+          "http://127.0.0.1:32839/live/about/::ref:9"
+        ]
+      },
+      {
+        "url": "http://127.0.0.1:32839/live/help/",
+        "finalUrl": "http://127.0.0.1:32839/live/help/",
+        "status": 200,
+        "title": "Help",
+        "parseState": "complete",
+        "ids": [
+          "billing"
+        ],
+        "referenceIds": [
+          "http://127.0.0.1:32839/live/help/::ref:1",
+          "http://127.0.0.1:32839/live/help/::ref:2",
+          "http://127.0.0.1:32839/live/help/::ref:3",
+          "http://127.0.0.1:32839/live/help/::ref:4",
+          "http://127.0.0.1:32839/live/help/::ref:5",
+          "http://127.0.0.1:32839/live/help/::ref:6",
+          "http://127.0.0.1:32839/live/help/::ref:7",
+          "http://127.0.0.1:32839/live/help/::ref:8",
+          "http://127.0.0.1:32839/live/help/::ref:9"
+        ]
+      },
+      {
+        "url": "http://127.0.0.1:32839/live/legal/",
+        "finalUrl": "http://127.0.0.1:32839/live/legal/",
+        "status": 404,
+        "title": "",
+        "parseState": "unavailable",
+        "ids": [],
+        "referenceIds": []
+      },
+      {
+        "url": "http://127.0.0.1:32839/live/pricing/",
+        "finalUrl": "http://127.0.0.1:32839/live/pricing/",
+        "status": 200,
+        "title": "Pricing",
+        "parseState": "complete",
+        "ids": [],
+        "referenceIds": [
+          "http://127.0.0.1:32839/live/pricing/::ref:1",
+          "http://127.0.0.1:32839/live/pricing/::ref:2",
+          "http://127.0.0.1:32839/live/pricing/::ref:3",
+          "http://127.0.0.1:32839/live/pricing/::ref:4",
+          "http://127.0.0.1:32839/live/pricing/::ref:5",
+          "http://127.0.0.1:32839/live/pricing/::ref:6",
+          "http://127.0.0.1:32839/live/pricing/::ref:7",
+          "http://127.0.0.1:32839/live/pricing/::ref:8",
+          "http://127.0.0.1:32839/live/pricing/::ref:9"
+        ]
+      },
+      {
+        "url": "http://127.0.0.1:32839/live/start/",
+        "finalUrl": "http://127.0.0.1:32839/live/start/",
+        "status": 200,
+        "title": "Start a workspace",
+        "parseState": "complete",
+        "ids": [],
+        "referenceIds": [
+          "http://127.0.0.1:32839/live/start/::ref:1",
+          "http://127.0.0.1:32839/live/start/::ref:2",
+          "http://127.0.0.1:32839/live/start/::ref:3",
+          "http://127.0.0.1:32839/live/start/::ref:4",
+          "http://127.0.0.1:32839/live/start/::ref:5",
+          "http://127.0.0.1:32839/live/start/::ref:6",
+          "http://127.0.0.1:32839/live/start/::ref:7",
+          "http://127.0.0.1:32839/live/start/::ref:8",
+          "http://127.0.0.1:32839/live/start/::ref:9"
+        ]
+      }
+    ],
+    "checks": [
+      {
+        "requestedUrl": "http://127.0.0.1:32839/live/",
+        "finalUrl": "http://127.0.0.1:32839/live/",
+        "status": 200,
+        "contentType": "text/html",
+        "outcome": "ok",
+        "reason": null,
+        "redirectChain": []
+      },
+      {
+        "requestedUrl": "http://127.0.0.1:32839/live/about/",
+        "finalUrl": "http://127.0.0.1:32839/live/about/",
+        "status": 200,
+        "contentType": "text/html",
+        "outcome": "ok",
+        "reason": null,
+        "redirectChain": []
+      },
+      {
+        "requestedUrl": "http://127.0.0.1:32839/live/assets/app.js",
+        "finalUrl": "http://127.0.0.1:32839/live/assets/app.js",
+        "status": 200,
+        "contentType": "text/javascript",
+        "outcome": "ok",
+        "reason": null,
+        "redirectChain": []
+      },
+      {
+        "requestedUrl": "http://127.0.0.1:32839/live/assets/hero.svg",
+        "finalUrl": "http://127.0.0.1:32839/live/assets/hero.svg",
+        "status": 200,
+        "contentType": "image/svg+xml",
+        "outcome": "ok",
+        "reason": null,
+        "redirectChain": []
+      },
+      {
+        "requestedUrl": "http://127.0.0.1:32839/live/assets/logo-retired.svg",
+        "finalUrl": "http://127.0.0.1:32839/live/assets/logo-retired.svg",
+        "status": 404,
+        "contentType": "text/html",
+        "outcome": "broken",
+        "reason": "http-404",
+        "redirectChain": []
+      },
+      {
+        "requestedUrl": "http://127.0.0.1:32839/live/assets/logo.svg",
+        "finalUrl": "http://127.0.0.1:32839/live/assets/logo.svg",
+        "status": 200,
+        "contentType": "image/svg+xml",
+        "outcome": "ok",
+        "reason": null,
+        "redirectChain": []
+      },
+      {
+        "requestedUrl": "http://127.0.0.1:32839/live/assets/site.css",
+        "finalUrl": "http://127.0.0.1:32839/live/assets/site.css",
+        "status": 200,
+        "contentType": "text/css",
+        "outcome": "ok",
+        "reason": null,
+        "redirectChain": []
+      },
+      {
+        "requestedUrl": "http://127.0.0.1:32839/live/help/",
+        "finalUrl": "http://127.0.0.1:32839/live/help/",
+        "status": 200,
+        "contentType": "text/html",
+        "outcome": "ok",
+        "reason": null,
+        "redirectChain": []
+      },
+      {
+        "requestedUrl": "http://127.0.0.1:32839/live/legal/",
+        "finalUrl": "http://127.0.0.1:32839/live/legal/",
+        "status": 404,
+        "contentType": "text/html",
+        "outcome": "broken",
+        "reason": "http-404",
+        "redirectChain": []
+      },
+      {
+        "requestedUrl": "http://127.0.0.1:32839/live/pricing/",
+        "finalUrl": "http://127.0.0.1:32839/live/pricing/",
+        "status": 200,
+        "contentType": "text/html",
+        "outcome": "ok",
+        "reason": null,
+        "redirectChain": []
+      },
+      {
+        "requestedUrl": "http://127.0.0.1:32839/live/start/",
+        "finalUrl": "http://127.0.0.1:32839/live/start/",
+        "status": 200,
+        "contentType": "text/html",
+        "outcome": "ok",
+        "reason": null,
+        "redirectChain": []
+      },
+      {
+        "requestedUrl": "https://downloads.example.org/pagegate-demo/app-v1.zip",
+        "finalUrl": null,
+        "status": null,
+        "contentType": null,
+        "outcome": "skipped",
+        "reason": "external-not-checked",
+        "redirectChain": []
+      }
+    ],
+    "references": [
+      {
+        "id": "http://127.0.0.1:32839/live/::ref:1",
+        "sourceUrl": "http://127.0.0.1:32839/live/",
+        "targetUrl": "http://127.0.0.1:32839/live/assets/site.css",
+        "kind": "stylesheet",
+        "tag": "link",
+        "attribute": "href",
+        "text": "",
+        "line": 6,
+        "column": 26,
+        "snippet": "<link rel=\"stylesheet\" href=\"/live/assets/site.css\">"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/::ref:10",
+        "sourceUrl": "http://127.0.0.1:32839/live/",
+        "targetUrl": "http://127.0.0.1:32839/live/assets/hero.svg",
+        "kind": "image",
+        "tag": "img",
+        "attribute": "src",
+        "text": "Team schedule",
+        "line": 23,
+        "column": 30,
+        "snippet": "<img alt=\"Team schedule\" src=\"/live/assets/hero.svg\">"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/::ref:11",
+        "sourceUrl": "http://127.0.0.1:32839/live/",
+        "targetUrl": "http://127.0.0.1:32839/live/help/#billing",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Billing questions",
+        "line": 24,
+        "column": 8,
+        "snippet": "<a href=\"/live/help/#billing\">Billing questions</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/::ref:12",
+        "sourceUrl": "http://127.0.0.1:32839/live/",
+        "targetUrl": "http://127.0.0.1:32839/live/help/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Contact support",
+        "line": 27,
+        "column": 8,
+        "snippet": "<a href=\"/live/help/\">Contact support</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/::ref:13",
+        "sourceUrl": "http://127.0.0.1:32839/live/",
+        "targetUrl": "http://127.0.0.1:32839/live/legal/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Legal notice",
+        "line": 28,
+        "column": 8,
+        "snippet": "<a href=\"/live/legal/\">Legal notice</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/::ref:2",
+        "sourceUrl": "http://127.0.0.1:32839/live/",
+        "targetUrl": "http://127.0.0.1:32839/live/assets/app.js",
+        "kind": "script",
+        "tag": "script",
+        "attribute": "src",
+        "text": "",
+        "line": 7,
+        "column": 11,
+        "snippet": "<script src=\"/live/assets/app.js\" defer></script>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/::ref:3",
+        "sourceUrl": "http://127.0.0.1:32839/live/",
+        "targetUrl": "http://127.0.0.1:32839/live/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Northstar",
+        "line": 11,
+        "column": 8,
+        "snippet": "<a href=\"/live/\"><img alt=\"Northstar\" src=\"/live/assets/logo-retired.svg\"></a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/::ref:4",
+        "sourceUrl": "http://127.0.0.1:32839/live/",
+        "targetUrl": "http://127.0.0.1:32839/live/assets/logo-retired.svg",
+        "kind": "image",
+        "tag": "img",
+        "attribute": "src",
+        "text": "Northstar",
+        "line": 11,
+        "column": 43,
+        "snippet": "<img alt=\"Northstar\" src=\"/live/assets/logo-retired.svg\">"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/::ref:5",
+        "sourceUrl": "http://127.0.0.1:32839/live/",
+        "targetUrl": "http://127.0.0.1:32839/live/pricing/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Pricing",
+        "line": 13,
+        "column": 10,
+        "snippet": "<a href=\"/live/pricing/\">Pricing</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/::ref:6",
+        "sourceUrl": "http://127.0.0.1:32839/live/",
+        "targetUrl": "http://127.0.0.1:32839/live/help/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Help",
+        "line": 14,
+        "column": 10,
+        "snippet": "<a href=\"/live/help/\">Help</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/::ref:7",
+        "sourceUrl": "http://127.0.0.1:32839/live/",
+        "targetUrl": "http://127.0.0.1:32839/live/about/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "About",
+        "line": 15,
+        "column": 10,
+        "snippet": "<a href=\"/live/about/\">About</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/::ref:8",
+        "sourceUrl": "http://127.0.0.1:32839/live/",
+        "targetUrl": "http://127.0.0.1:32839/live/start/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Start free",
+        "line": 21,
+        "column": 20,
+        "snippet": "<a class=\"cta\" href=\"/live/start/\">Start free</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/::ref:9",
+        "sourceUrl": "http://127.0.0.1:32839/live/",
+        "targetUrl": "https://downloads.example.org/pagegate-demo/app-v1.zip",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Download desktop app",
+        "line": 22,
+        "column": 8,
+        "snippet": "<a href=\"https://downloads.example.org/pagegate-demo/app-v1.zip\">Download desktop app</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/about/::ref:1",
+        "sourceUrl": "http://127.0.0.1:32839/live/about/",
+        "targetUrl": "http://127.0.0.1:32839/live/assets/site.css",
+        "kind": "stylesheet",
+        "tag": "link",
+        "attribute": "href",
+        "text": "",
+        "line": 6,
+        "column": 26,
+        "snippet": "<link rel=\"stylesheet\" href=\"/live/assets/site.css\">"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/about/::ref:2",
+        "sourceUrl": "http://127.0.0.1:32839/live/about/",
+        "targetUrl": "http://127.0.0.1:32839/live/assets/app.js",
+        "kind": "script",
+        "tag": "script",
+        "attribute": "src",
+        "text": "",
+        "line": 7,
+        "column": 11,
+        "snippet": "<script src=\"/live/assets/app.js\" defer></script>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/about/::ref:3",
+        "sourceUrl": "http://127.0.0.1:32839/live/about/",
+        "targetUrl": "http://127.0.0.1:32839/live/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Northstar",
+        "line": 11,
+        "column": 8,
+        "snippet": "<a href=\"/live/\"><img alt=\"Northstar\" src=\"/live/assets/logo.svg\"></a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/about/::ref:4",
+        "sourceUrl": "http://127.0.0.1:32839/live/about/",
+        "targetUrl": "http://127.0.0.1:32839/live/assets/logo.svg",
+        "kind": "image",
+        "tag": "img",
+        "attribute": "src",
+        "text": "Northstar",
+        "line": 11,
+        "column": 43,
+        "snippet": "<img alt=\"Northstar\" src=\"/live/assets/logo.svg\">"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/about/::ref:5",
+        "sourceUrl": "http://127.0.0.1:32839/live/about/",
+        "targetUrl": "http://127.0.0.1:32839/live/pricing/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Pricing",
+        "line": 13,
+        "column": 10,
+        "snippet": "<a href=\"/live/pricing/\">Pricing</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/about/::ref:6",
+        "sourceUrl": "http://127.0.0.1:32839/live/about/",
+        "targetUrl": "http://127.0.0.1:32839/live/help/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Help",
+        "line": 14,
+        "column": 10,
+        "snippet": "<a href=\"/live/help/\">Help</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/about/::ref:7",
+        "sourceUrl": "http://127.0.0.1:32839/live/about/",
+        "targetUrl": "http://127.0.0.1:32839/live/about/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "About",
+        "line": 15,
+        "column": 10,
+        "snippet": "<a href=\"/live/about/\">About</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/about/::ref:8",
+        "sourceUrl": "http://127.0.0.1:32839/live/about/",
+        "targetUrl": "http://127.0.0.1:32839/live/help/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Contact support",
+        "line": 22,
+        "column": 8,
+        "snippet": "<a href=\"/live/help/\">Contact support</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/about/::ref:9",
+        "sourceUrl": "http://127.0.0.1:32839/live/about/",
+        "targetUrl": "http://127.0.0.1:32839/live/legal/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Legal notice",
+        "line": 23,
+        "column": 8,
+        "snippet": "<a href=\"/live/legal/\">Legal notice</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/help/::ref:1",
+        "sourceUrl": "http://127.0.0.1:32839/live/help/",
+        "targetUrl": "http://127.0.0.1:32839/live/assets/site.css",
+        "kind": "stylesheet",
+        "tag": "link",
+        "attribute": "href",
+        "text": "",
+        "line": 6,
+        "column": 26,
+        "snippet": "<link rel=\"stylesheet\" href=\"/live/assets/site.css\">"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/help/::ref:2",
+        "sourceUrl": "http://127.0.0.1:32839/live/help/",
+        "targetUrl": "http://127.0.0.1:32839/live/assets/app.js",
+        "kind": "script",
+        "tag": "script",
+        "attribute": "src",
+        "text": "",
+        "line": 7,
+        "column": 11,
+        "snippet": "<script src=\"/live/assets/app.js\" defer></script>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/help/::ref:3",
+        "sourceUrl": "http://127.0.0.1:32839/live/help/",
+        "targetUrl": "http://127.0.0.1:32839/live/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Northstar",
+        "line": 11,
+        "column": 8,
+        "snippet": "<a href=\"/live/\"><img alt=\"Northstar\" src=\"/live/assets/logo.svg\"></a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/help/::ref:4",
+        "sourceUrl": "http://127.0.0.1:32839/live/help/",
+        "targetUrl": "http://127.0.0.1:32839/live/assets/logo.svg",
+        "kind": "image",
+        "tag": "img",
+        "attribute": "src",
+        "text": "Northstar",
+        "line": 11,
+        "column": 43,
+        "snippet": "<img alt=\"Northstar\" src=\"/live/assets/logo.svg\">"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/help/::ref:5",
+        "sourceUrl": "http://127.0.0.1:32839/live/help/",
+        "targetUrl": "http://127.0.0.1:32839/live/pricing/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Pricing",
+        "line": 13,
+        "column": 10,
+        "snippet": "<a href=\"/live/pricing/\">Pricing</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/help/::ref:6",
+        "sourceUrl": "http://127.0.0.1:32839/live/help/",
+        "targetUrl": "http://127.0.0.1:32839/live/help/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Help",
+        "line": 14,
+        "column": 10,
+        "snippet": "<a href=\"/live/help/\">Help</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/help/::ref:7",
+        "sourceUrl": "http://127.0.0.1:32839/live/help/",
+        "targetUrl": "http://127.0.0.1:32839/live/about/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "About",
+        "line": 15,
+        "column": 10,
+        "snippet": "<a href=\"/live/about/\">About</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/help/::ref:8",
+        "sourceUrl": "http://127.0.0.1:32839/live/help/",
+        "targetUrl": "http://127.0.0.1:32839/live/help/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Contact support",
+        "line": 24,
+        "column": 8,
+        "snippet": "<a href=\"/live/help/\">Contact support</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/help/::ref:9",
+        "sourceUrl": "http://127.0.0.1:32839/live/help/",
+        "targetUrl": "http://127.0.0.1:32839/live/legal/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Legal notice",
+        "line": 25,
+        "column": 8,
+        "snippet": "<a href=\"/live/legal/\">Legal notice</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/pricing/::ref:1",
+        "sourceUrl": "http://127.0.0.1:32839/live/pricing/",
+        "targetUrl": "http://127.0.0.1:32839/live/assets/site.css",
+        "kind": "stylesheet",
+        "tag": "link",
+        "attribute": "href",
+        "text": "",
+        "line": 6,
+        "column": 26,
+        "snippet": "<link rel=\"stylesheet\" href=\"/live/assets/site.css\">"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/pricing/::ref:2",
+        "sourceUrl": "http://127.0.0.1:32839/live/pricing/",
+        "targetUrl": "http://127.0.0.1:32839/live/assets/app.js",
+        "kind": "script",
+        "tag": "script",
+        "attribute": "src",
+        "text": "",
+        "line": 7,
+        "column": 11,
+        "snippet": "<script src=\"/live/assets/app.js\" defer></script>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/pricing/::ref:3",
+        "sourceUrl": "http://127.0.0.1:32839/live/pricing/",
+        "targetUrl": "http://127.0.0.1:32839/live/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Northstar",
+        "line": 11,
+        "column": 8,
+        "snippet": "<a href=\"/live/\"><img alt=\"Northstar\" src=\"/live/assets/logo.svg\"></a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/pricing/::ref:4",
+        "sourceUrl": "http://127.0.0.1:32839/live/pricing/",
+        "targetUrl": "http://127.0.0.1:32839/live/assets/logo.svg",
+        "kind": "image",
+        "tag": "img",
+        "attribute": "src",
+        "text": "Northstar",
+        "line": 11,
+        "column": 43,
+        "snippet": "<img alt=\"Northstar\" src=\"/live/assets/logo.svg\">"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/pricing/::ref:5",
+        "sourceUrl": "http://127.0.0.1:32839/live/pricing/",
+        "targetUrl": "http://127.0.0.1:32839/live/pricing/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Pricing",
+        "line": 13,
+        "column": 10,
+        "snippet": "<a href=\"/live/pricing/\">Pricing</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/pricing/::ref:6",
+        "sourceUrl": "http://127.0.0.1:32839/live/pricing/",
+        "targetUrl": "http://127.0.0.1:32839/live/help/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Help",
+        "line": 14,
+        "column": 10,
+        "snippet": "<a href=\"/live/help/\">Help</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/pricing/::ref:7",
+        "sourceUrl": "http://127.0.0.1:32839/live/pricing/",
+        "targetUrl": "http://127.0.0.1:32839/live/about/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "About",
+        "line": 15,
+        "column": 10,
+        "snippet": "<a href=\"/live/about/\">About</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/pricing/::ref:8",
+        "sourceUrl": "http://127.0.0.1:32839/live/pricing/",
+        "targetUrl": "http://127.0.0.1:32839/live/help/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Contact support",
+        "line": 22,
+        "column": 8,
+        "snippet": "<a href=\"/live/help/\">Contact support</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/pricing/::ref:9",
+        "sourceUrl": "http://127.0.0.1:32839/live/pricing/",
+        "targetUrl": "http://127.0.0.1:32839/live/legal/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Legal notice",
+        "line": 23,
+        "column": 8,
+        "snippet": "<a href=\"/live/legal/\">Legal notice</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/start/::ref:1",
+        "sourceUrl": "http://127.0.0.1:32839/live/start/",
+        "targetUrl": "http://127.0.0.1:32839/live/assets/site.css",
+        "kind": "stylesheet",
+        "tag": "link",
+        "attribute": "href",
+        "text": "",
+        "line": 6,
+        "column": 26,
+        "snippet": "<link rel=\"stylesheet\" href=\"/live/assets/site.css\">"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/start/::ref:2",
+        "sourceUrl": "http://127.0.0.1:32839/live/start/",
+        "targetUrl": "http://127.0.0.1:32839/live/assets/app.js",
+        "kind": "script",
+        "tag": "script",
+        "attribute": "src",
+        "text": "",
+        "line": 7,
+        "column": 11,
+        "snippet": "<script src=\"/live/assets/app.js\" defer></script>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/start/::ref:3",
+        "sourceUrl": "http://127.0.0.1:32839/live/start/",
+        "targetUrl": "http://127.0.0.1:32839/live/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Northstar",
+        "line": 11,
+        "column": 8,
+        "snippet": "<a href=\"/live/\"><img alt=\"Northstar\" src=\"/live/assets/logo.svg\"></a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/start/::ref:4",
+        "sourceUrl": "http://127.0.0.1:32839/live/start/",
+        "targetUrl": "http://127.0.0.1:32839/live/assets/logo.svg",
+        "kind": "image",
+        "tag": "img",
+        "attribute": "src",
+        "text": "Northstar",
+        "line": 11,
+        "column": 43,
+        "snippet": "<img alt=\"Northstar\" src=\"/live/assets/logo.svg\">"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/start/::ref:5",
+        "sourceUrl": "http://127.0.0.1:32839/live/start/",
+        "targetUrl": "http://127.0.0.1:32839/live/pricing/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Pricing",
+        "line": 13,
+        "column": 10,
+        "snippet": "<a href=\"/live/pricing/\">Pricing</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/start/::ref:6",
+        "sourceUrl": "http://127.0.0.1:32839/live/start/",
+        "targetUrl": "http://127.0.0.1:32839/live/help/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Help",
+        "line": 14,
+        "column": 10,
+        "snippet": "<a href=\"/live/help/\">Help</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/start/::ref:7",
+        "sourceUrl": "http://127.0.0.1:32839/live/start/",
+        "targetUrl": "http://127.0.0.1:32839/live/about/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "About",
+        "line": 15,
+        "column": 10,
+        "snippet": "<a href=\"/live/about/\">About</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/start/::ref:8",
+        "sourceUrl": "http://127.0.0.1:32839/live/start/",
+        "targetUrl": "http://127.0.0.1:32839/live/help/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Contact support",
+        "line": 22,
+        "column": 8,
+        "snippet": "<a href=\"/live/help/\">Contact support</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/live/start/::ref:9",
+        "sourceUrl": "http://127.0.0.1:32839/live/start/",
+        "targetUrl": "http://127.0.0.1:32839/live/legal/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Legal notice",
+        "line": 23,
+        "column": 8,
+        "snippet": "<a href=\"/live/legal/\">Legal notice</a>"
+      }
+    ],
+    "findings": [
+      {
+        "stableKey": "http-error|site:/assets/logo-retired.svg",
+        "rule": "http-error",
+        "severity": "error",
+        "sourceUrl": "http://127.0.0.1:32839/live/",
+        "targetUrl": "http://127.0.0.1:32839/live/assets/logo-retired.svg",
+        "evidenceIds": [
+          "http://127.0.0.1:32839/live/::ref:4"
+        ],
+        "title": "A destination returns an HTTP error",
+        "detail": "http://127.0.0.1:32839/live/assets/logo-retired.svg returned HTTP 404.",
+        "fix": "Correct the referring URL, restore the missing file or page, or redirect the old URL to its intended replacement."
+      },
+      {
+        "stableKey": "http-error|site:/legal/",
+        "rule": "http-error",
+        "severity": "error",
+        "sourceUrl": "http://127.0.0.1:32839/live/",
+        "targetUrl": "http://127.0.0.1:32839/live/legal/",
+        "evidenceIds": [
+          "http://127.0.0.1:32839/live/::ref:13",
+          "http://127.0.0.1:32839/live/about/::ref:9",
+          "http://127.0.0.1:32839/live/help/::ref:9",
+          "http://127.0.0.1:32839/live/pricing/::ref:9",
+          "http://127.0.0.1:32839/live/start/::ref:9"
+        ],
+        "title": "A destination returns an HTTP error",
+        "detail": "http://127.0.0.1:32839/live/legal/ returned HTTP 404.",
+        "fix": "Correct the referring URL, restore the missing file or page, or redirect the old URL to its intended replacement."
+      }
+    ],
+    "coverage": {
+      "complete": true,
+      "cancelled": false,
+      "pageLimitReached": false,
+      "checkLimitReached": false,
+      "pagesFetched": 6,
+      "checksPerformed": 11,
+      "skipped": 1,
+      "unverified": 0,
+      "notes": [
+        "External destinations were listed but not checked.",
+        "Checks use server-delivered HTML and HTTP responses. JavaScript is not executed."
+      ]
+    }
+  },
+  "current": {
+    "schemaVersion": 1,
+    "kind": "scan",
+    "toolVersion": "0.1.0",
+    "startUrl": "http://127.0.0.1:32839/preview/",
+    "effectiveOrigin": "http://127.0.0.1:32839",
+    "startedAt": "2026-12-01T21:39:38.370Z",
+    "finishedAt": "2026-12-01T21:39:38.381Z",
+    "config": {
+      "startUrl": "http://127.0.0.1:32839/preview/",
+      "basePath": "/preview/",
+      "maxPages": 40,
+      "maxChecks": 200,
+      "concurrency": 4,
+      "timeoutMs": 8000,
+      "maxHtmlBytes": 2000000,
+      "maxRedirects": 8,
+      "checkExternal": false,
+      "allowPrivate": true,
+      "respectRobots": true,
+      "seedUrls": [
+        "http://127.0.0.1:32839/preview/",
+        "http://127.0.0.1:32839/preview/about/",
+        "http://127.0.0.1:32839/preview/help/",
+        "http://127.0.0.1:32839/preview/pricing/",
+        "http://127.0.0.1:32839/preview/start/"
+      ],
+      "criticalLinks": [
+        {
+          "id": "desktop-download",
+          "label": "Keep the desktop download destination",
+          "sourcePath": "/",
+          "destination": "https://downloads.example.org/pagegate-demo/app-v1.zip",
+          "minOccurrences": 1
+        }
+      ]
+    },
+    "pages": [
+      {
+        "url": "http://127.0.0.1:32839/preview/",
+        "finalUrl": "http://127.0.0.1:32839/preview/",
+        "status": 200,
+        "title": "Northstar — team scheduling",
+        "parseState": "complete",
+        "ids": [],
+        "referenceIds": [
+          "http://127.0.0.1:32839/preview/::ref:1",
+          "http://127.0.0.1:32839/preview/::ref:2",
+          "http://127.0.0.1:32839/preview/::ref:3",
+          "http://127.0.0.1:32839/preview/::ref:4",
+          "http://127.0.0.1:32839/preview/::ref:5",
+          "http://127.0.0.1:32839/preview/::ref:6",
+          "http://127.0.0.1:32839/preview/::ref:7",
+          "http://127.0.0.1:32839/preview/::ref:8",
+          "http://127.0.0.1:32839/preview/::ref:9",
+          "http://127.0.0.1:32839/preview/::ref:10",
+          "http://127.0.0.1:32839/preview/::ref:11",
+          "http://127.0.0.1:32839/preview/::ref:12"
+        ]
+      },
+      {
+        "url": "http://127.0.0.1:32839/preview/about/",
+        "finalUrl": "http://127.0.0.1:32839/preview/about/",
+        "status": 200,
+        "title": "About",
+        "parseState": "complete",
+        "ids": [],
+        "referenceIds": [
+          "http://127.0.0.1:32839/preview/about/::ref:1",
+          "http://127.0.0.1:32839/preview/about/::ref:2",
+          "http://127.0.0.1:32839/preview/about/::ref:3",
+          "http://127.0.0.1:32839/preview/about/::ref:4",
+          "http://127.0.0.1:32839/preview/about/::ref:5",
+          "http://127.0.0.1:32839/preview/about/::ref:6",
+          "http://127.0.0.1:32839/preview/about/::ref:7",
+          "http://127.0.0.1:32839/preview/about/::ref:8"
+        ]
+      },
+      {
+        "url": "http://127.0.0.1:32839/preview/help/",
+        "finalUrl": "http://127.0.0.1:32839/preview/help/",
+        "status": 200,
+        "title": "Help",
+        "parseState": "complete",
+        "ids": [
+          "payments"
+        ],
+        "referenceIds": [
+          "http://127.0.0.1:32839/preview/help/::ref:1",
+          "http://127.0.0.1:32839/preview/help/::ref:2",
+          "http://127.0.0.1:32839/preview/help/::ref:3",
+          "http://127.0.0.1:32839/preview/help/::ref:4",
+          "http://127.0.0.1:32839/preview/help/::ref:5",
+          "http://127.0.0.1:32839/preview/help/::ref:6",
+          "http://127.0.0.1:32839/preview/help/::ref:7",
+          "http://127.0.0.1:32839/preview/help/::ref:8"
+        ]
+      },
+      {
+        "url": "http://127.0.0.1:32839/preview/legal/",
+        "finalUrl": "http://127.0.0.1:32839/preview/legal/",
+        "status": 404,
+        "title": "",
+        "parseState": "unavailable",
+        "ids": [],
+        "referenceIds": []
+      },
+      {
+        "url": "http://127.0.0.1:32839/preview/pricing/",
+        "finalUrl": "http://127.0.0.1:32839/preview/pricing/",
+        "status": 404,
+        "title": "",
+        "parseState": "unavailable",
+        "ids": [],
+        "referenceIds": []
+      },
+      {
+        "url": "http://127.0.0.1:32839/preview/singup/",
+        "finalUrl": "http://127.0.0.1:32839/preview/singup/",
+        "status": 404,
+        "title": "",
+        "parseState": "unavailable",
+        "ids": [],
+        "referenceIds": []
+      },
+      {
+        "url": "http://127.0.0.1:32839/preview/start/",
+        "finalUrl": "http://127.0.0.1:32839/preview/start/",
+        "status": 200,
+        "title": "Start a workspace",
+        "parseState": "complete",
+        "ids": [],
+        "referenceIds": [
+          "http://127.0.0.1:32839/preview/start/::ref:1",
+          "http://127.0.0.1:32839/preview/start/::ref:2",
+          "http://127.0.0.1:32839/preview/start/::ref:3",
+          "http://127.0.0.1:32839/preview/start/::ref:4",
+          "http://127.0.0.1:32839/preview/start/::ref:5",
+          "http://127.0.0.1:32839/preview/start/::ref:6",
+          "http://127.0.0.1:32839/preview/start/::ref:7",
+          "http://127.0.0.1:32839/preview/start/::ref:8"
+        ]
+      },
+      {
+        "url": "http://127.0.0.1:32839/preview/support/",
+        "finalUrl": "http://127.0.0.1:32839/preview/support/",
+        "status": 404,
+        "title": "",
+        "parseState": "unavailable",
+        "ids": [],
+        "referenceIds": []
+      }
+    ],
+    "checks": [
+      {
+        "requestedUrl": "http://127.0.0.1:32839/preview/",
+        "finalUrl": "http://127.0.0.1:32839/preview/",
+        "status": 200,
+        "contentType": "text/html",
+        "outcome": "ok",
+        "reason": null,
+        "redirectChain": []
+      },
+      {
+        "requestedUrl": "http://127.0.0.1:32839/preview/about/",
+        "finalUrl": "http://127.0.0.1:32839/preview/about/",
+        "status": 200,
+        "contentType": "text/html",
+        "outcome": "ok",
+        "reason": null,
+        "redirectChain": []
+      },
+      {
+        "requestedUrl": "http://127.0.0.1:32839/preview/assets/app.js",
+        "finalUrl": "http://127.0.0.1:32839/preview/assets/app.js",
+        "status": 200,
+        "contentType": "text/html",
+        "outcome": "ok",
+        "reason": null,
+        "redirectChain": []
+      },
+      {
+        "requestedUrl": "http://127.0.0.1:32839/preview/assets/hero-old.svg",
+        "finalUrl": "http://127.0.0.1:32839/preview/assets/hero-old.svg",
+        "status": 404,
+        "contentType": "text/html",
+        "outcome": "broken",
+        "reason": "http-404",
+        "redirectChain": []
+      },
+      {
+        "requestedUrl": "http://127.0.0.1:32839/preview/assets/logo.svg",
+        "finalUrl": "http://127.0.0.1:32839/preview/assets/logo.svg",
+        "status": 200,
+        "contentType": "image/svg+xml",
+        "outcome": "ok",
+        "reason": null,
+        "redirectChain": []
+      },
+      {
+        "requestedUrl": "http://127.0.0.1:32839/preview/assets/site.css",
+        "finalUrl": "http://127.0.0.1:32839/preview/assets/site.css",
+        "status": 200,
+        "contentType": "text/css",
+        "outcome": "ok",
+        "reason": null,
+        "redirectChain": []
+      },
+      {
+        "requestedUrl": "http://127.0.0.1:32839/preview/help/",
+        "finalUrl": "http://127.0.0.1:32839/preview/help/",
+        "status": 200,
+        "contentType": "text/html",
+        "outcome": "ok",
+        "reason": null,
+        "redirectChain": []
+      },
+      {
+        "requestedUrl": "http://127.0.0.1:32839/preview/legal/",
+        "finalUrl": "http://127.0.0.1:32839/preview/legal/",
+        "status": 404,
+        "contentType": "text/html",
+        "outcome": "broken",
+        "reason": "http-404",
+        "redirectChain": []
+      },
+      {
+        "requestedUrl": "http://127.0.0.1:32839/preview/pricing/",
+        "finalUrl": "http://127.0.0.1:32839/preview/pricing/",
+        "status": 404,
+        "contentType": "text/html",
+        "outcome": "broken",
+        "reason": "http-404",
+        "redirectChain": []
+      },
+      {
+        "requestedUrl": "http://127.0.0.1:32839/preview/singup/",
+        "finalUrl": "http://127.0.0.1:32839/preview/singup/",
+        "status": 404,
+        "contentType": "text/html",
+        "outcome": "broken",
+        "reason": "http-404",
+        "redirectChain": []
+      },
+      {
+        "requestedUrl": "http://127.0.0.1:32839/preview/start/",
+        "finalUrl": "http://127.0.0.1:32839/preview/start/",
+        "status": 200,
+        "contentType": "text/html",
+        "outcome": "ok",
+        "reason": null,
+        "redirectChain": []
+      },
+      {
+        "requestedUrl": "http://127.0.0.1:32839/preview/support/",
+        "finalUrl": "http://127.0.0.1:32839/preview/support/",
+        "status": 404,
+        "contentType": "text/html",
+        "outcome": "broken",
+        "reason": "http-404",
+        "redirectChain": []
+      },
+      {
+        "requestedUrl": "https://downloads.example.org/pagegate-demo/app-v2.zip",
+        "finalUrl": null,
+        "status": null,
+        "contentType": null,
+        "outcome": "skipped",
+        "reason": "external-not-checked",
+        "redirectChain": []
+      }
+    ],
+    "references": [
+      {
+        "id": "http://127.0.0.1:32839/preview/::ref:1",
+        "sourceUrl": "http://127.0.0.1:32839/preview/",
+        "targetUrl": "http://127.0.0.1:32839/preview/assets/site.css",
+        "kind": "stylesheet",
+        "tag": "link",
+        "attribute": "href",
+        "text": "",
+        "line": 6,
+        "column": 26,
+        "snippet": "<link rel=\"stylesheet\" href=\"/preview/assets/site.css\">"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/::ref:10",
+        "sourceUrl": "http://127.0.0.1:32839/preview/",
+        "targetUrl": "http://127.0.0.1:32839/preview/help/#billing",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Billing questions",
+        "line": 24,
+        "column": 8,
+        "snippet": "<a href=\"/preview/help/#billing\">Billing questions</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/::ref:11",
+        "sourceUrl": "http://127.0.0.1:32839/preview/",
+        "targetUrl": "http://127.0.0.1:32839/preview/support/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Contact support",
+        "line": 27,
+        "column": 8,
+        "snippet": "<a href=\"/preview/support/\">Contact support</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/::ref:12",
+        "sourceUrl": "http://127.0.0.1:32839/preview/",
+        "targetUrl": "http://127.0.0.1:32839/preview/legal/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Legal notice",
+        "line": 28,
+        "column": 8,
+        "snippet": "<a href=\"/preview/legal/\">Legal notice</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/::ref:2",
+        "sourceUrl": "http://127.0.0.1:32839/preview/",
+        "targetUrl": "http://127.0.0.1:32839/preview/assets/app.js",
+        "kind": "script",
+        "tag": "script",
+        "attribute": "src",
+        "text": "",
+        "line": 7,
+        "column": 11,
+        "snippet": "<script src=\"/preview/assets/app.js\" defer></script>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/::ref:3",
+        "sourceUrl": "http://127.0.0.1:32839/preview/",
+        "targetUrl": "http://127.0.0.1:32839/preview/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Northstar",
+        "line": 11,
+        "column": 8,
+        "snippet": "<a href=\"/preview/\"><img alt=\"Northstar\" src=\"/preview/assets/logo.svg\"></a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/::ref:4",
+        "sourceUrl": "http://127.0.0.1:32839/preview/",
+        "targetUrl": "http://127.0.0.1:32839/preview/assets/logo.svg",
+        "kind": "image",
+        "tag": "img",
+        "attribute": "src",
+        "text": "Northstar",
+        "line": 11,
+        "column": 46,
+        "snippet": "<img alt=\"Northstar\" src=\"/preview/assets/logo.svg\">"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/::ref:5",
+        "sourceUrl": "http://127.0.0.1:32839/preview/",
+        "targetUrl": "http://127.0.0.1:32839/preview/help/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Help",
+        "line": 14,
+        "column": 10,
+        "snippet": "<a href=\"/preview/help/\">Help</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/::ref:6",
+        "sourceUrl": "http://127.0.0.1:32839/preview/",
+        "targetUrl": "http://127.0.0.1:32839/preview/about/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "About",
+        "line": 15,
+        "column": 10,
+        "snippet": "<a href=\"/preview/about/\">About</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/::ref:7",
+        "sourceUrl": "http://127.0.0.1:32839/preview/",
+        "targetUrl": "http://127.0.0.1:32839/preview/singup/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Start free",
+        "line": 21,
+        "column": 20,
+        "snippet": "<a class=\"cta\" href=\"/preview/singup/\">Start free</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/::ref:8",
+        "sourceUrl": "http://127.0.0.1:32839/preview/",
+        "targetUrl": "https://downloads.example.org/pagegate-demo/app-v2.zip",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Download desktop app",
+        "line": 22,
+        "column": 8,
+        "snippet": "<a href=\"https://downloads.example.org/pagegate-demo/app-v2.zip\">Download desktop app</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/::ref:9",
+        "sourceUrl": "http://127.0.0.1:32839/preview/",
+        "targetUrl": "http://127.0.0.1:32839/preview/assets/hero-old.svg",
+        "kind": "image",
+        "tag": "img",
+        "attribute": "src",
+        "text": "Team schedule",
+        "line": 23,
+        "column": 30,
+        "snippet": "<img alt=\"Team schedule\" src=\"/preview/assets/hero-old.svg\">"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/about/::ref:1",
+        "sourceUrl": "http://127.0.0.1:32839/preview/about/",
+        "targetUrl": "http://127.0.0.1:32839/preview/assets/site.css",
+        "kind": "stylesheet",
+        "tag": "link",
+        "attribute": "href",
+        "text": "",
+        "line": 6,
+        "column": 26,
+        "snippet": "<link rel=\"stylesheet\" href=\"/preview/assets/site.css\">"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/about/::ref:2",
+        "sourceUrl": "http://127.0.0.1:32839/preview/about/",
+        "targetUrl": "http://127.0.0.1:32839/preview/assets/app.js",
+        "kind": "script",
+        "tag": "script",
+        "attribute": "src",
+        "text": "",
+        "line": 7,
+        "column": 11,
+        "snippet": "<script src=\"/preview/assets/app.js\" defer></script>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/about/::ref:3",
+        "sourceUrl": "http://127.0.0.1:32839/preview/about/",
+        "targetUrl": "http://127.0.0.1:32839/preview/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Northstar",
+        "line": 11,
+        "column": 8,
+        "snippet": "<a href=\"/preview/\"><img alt=\"Northstar\" src=\"/preview/assets/logo.svg\"></a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/about/::ref:4",
+        "sourceUrl": "http://127.0.0.1:32839/preview/about/",
+        "targetUrl": "http://127.0.0.1:32839/preview/assets/logo.svg",
+        "kind": "image",
+        "tag": "img",
+        "attribute": "src",
+        "text": "Northstar",
+        "line": 11,
+        "column": 46,
+        "snippet": "<img alt=\"Northstar\" src=\"/preview/assets/logo.svg\">"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/about/::ref:5",
+        "sourceUrl": "http://127.0.0.1:32839/preview/about/",
+        "targetUrl": "http://127.0.0.1:32839/preview/help/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Help",
+        "line": 14,
+        "column": 10,
+        "snippet": "<a href=\"/preview/help/\">Help</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/about/::ref:6",
+        "sourceUrl": "http://127.0.0.1:32839/preview/about/",
+        "targetUrl": "http://127.0.0.1:32839/preview/about/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "About",
+        "line": 15,
+        "column": 10,
+        "snippet": "<a href=\"/preview/about/\">About</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/about/::ref:7",
+        "sourceUrl": "http://127.0.0.1:32839/preview/about/",
+        "targetUrl": "http://127.0.0.1:32839/preview/support/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Contact support",
+        "line": 22,
+        "column": 8,
+        "snippet": "<a href=\"/preview/support/\">Contact support</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/about/::ref:8",
+        "sourceUrl": "http://127.0.0.1:32839/preview/about/",
+        "targetUrl": "http://127.0.0.1:32839/preview/legal/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Legal notice",
+        "line": 23,
+        "column": 8,
+        "snippet": "<a href=\"/preview/legal/\">Legal notice</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/help/::ref:1",
+        "sourceUrl": "http://127.0.0.1:32839/preview/help/",
+        "targetUrl": "http://127.0.0.1:32839/preview/assets/site.css",
+        "kind": "stylesheet",
+        "tag": "link",
+        "attribute": "href",
+        "text": "",
+        "line": 6,
+        "column": 26,
+        "snippet": "<link rel=\"stylesheet\" href=\"/preview/assets/site.css\">"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/help/::ref:2",
+        "sourceUrl": "http://127.0.0.1:32839/preview/help/",
+        "targetUrl": "http://127.0.0.1:32839/preview/assets/app.js",
+        "kind": "script",
+        "tag": "script",
+        "attribute": "src",
+        "text": "",
+        "line": 7,
+        "column": 11,
+        "snippet": "<script src=\"/preview/assets/app.js\" defer></script>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/help/::ref:3",
+        "sourceUrl": "http://127.0.0.1:32839/preview/help/",
+        "targetUrl": "http://127.0.0.1:32839/preview/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Northstar",
+        "line": 11,
+        "column": 8,
+        "snippet": "<a href=\"/preview/\"><img alt=\"Northstar\" src=\"/preview/assets/logo.svg\"></a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/help/::ref:4",
+        "sourceUrl": "http://127.0.0.1:32839/preview/help/",
+        "targetUrl": "http://127.0.0.1:32839/preview/assets/logo.svg",
+        "kind": "image",
+        "tag": "img",
+        "attribute": "src",
+        "text": "Northstar",
+        "line": 11,
+        "column": 46,
+        "snippet": "<img alt=\"Northstar\" src=\"/preview/assets/logo.svg\">"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/help/::ref:5",
+        "sourceUrl": "http://127.0.0.1:32839/preview/help/",
+        "targetUrl": "http://127.0.0.1:32839/preview/help/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Help",
+        "line": 14,
+        "column": 10,
+        "snippet": "<a href=\"/preview/help/\">Help</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/help/::ref:6",
+        "sourceUrl": "http://127.0.0.1:32839/preview/help/",
+        "targetUrl": "http://127.0.0.1:32839/preview/about/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "About",
+        "line": 15,
+        "column": 10,
+        "snippet": "<a href=\"/preview/about/\">About</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/help/::ref:7",
+        "sourceUrl": "http://127.0.0.1:32839/preview/help/",
+        "targetUrl": "http://127.0.0.1:32839/preview/support/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Contact support",
+        "line": 24,
+        "column": 8,
+        "snippet": "<a href=\"/preview/support/\">Contact support</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/help/::ref:8",
+        "sourceUrl": "http://127.0.0.1:32839/preview/help/",
+        "targetUrl": "http://127.0.0.1:32839/preview/legal/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Legal notice",
+        "line": 25,
+        "column": 8,
+        "snippet": "<a href=\"/preview/legal/\">Legal notice</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/start/::ref:1",
+        "sourceUrl": "http://127.0.0.1:32839/preview/start/",
+        "targetUrl": "http://127.0.0.1:32839/preview/assets/site.css",
+        "kind": "stylesheet",
+        "tag": "link",
+        "attribute": "href",
+        "text": "",
+        "line": 6,
+        "column": 26,
+        "snippet": "<link rel=\"stylesheet\" href=\"/preview/assets/site.css\">"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/start/::ref:2",
+        "sourceUrl": "http://127.0.0.1:32839/preview/start/",
+        "targetUrl": "http://127.0.0.1:32839/preview/assets/app.js",
+        "kind": "script",
+        "tag": "script",
+        "attribute": "src",
+        "text": "",
+        "line": 7,
+        "column": 11,
+        "snippet": "<script src=\"/preview/assets/app.js\" defer></script>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/start/::ref:3",
+        "sourceUrl": "http://127.0.0.1:32839/preview/start/",
+        "targetUrl": "http://127.0.0.1:32839/preview/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Northstar",
+        "line": 11,
+        "column": 8,
+        "snippet": "<a href=\"/preview/\"><img alt=\"Northstar\" src=\"/preview/assets/logo.svg\"></a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/start/::ref:4",
+        "sourceUrl": "http://127.0.0.1:32839/preview/start/",
+        "targetUrl": "http://127.0.0.1:32839/preview/assets/logo.svg",
+        "kind": "image",
+        "tag": "img",
+        "attribute": "src",
+        "text": "Northstar",
+        "line": 11,
+        "column": 46,
+        "snippet": "<img alt=\"Northstar\" src=\"/preview/assets/logo.svg\">"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/start/::ref:5",
+        "sourceUrl": "http://127.0.0.1:32839/preview/start/",
+        "targetUrl": "http://127.0.0.1:32839/preview/help/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Help",
+        "line": 14,
+        "column": 10,
+        "snippet": "<a href=\"/preview/help/\">Help</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/start/::ref:6",
+        "sourceUrl": "http://127.0.0.1:32839/preview/start/",
+        "targetUrl": "http://127.0.0.1:32839/preview/about/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "About",
+        "line": 15,
+        "column": 10,
+        "snippet": "<a href=\"/preview/about/\">About</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/start/::ref:7",
+        "sourceUrl": "http://127.0.0.1:32839/preview/start/",
+        "targetUrl": "http://127.0.0.1:32839/preview/support/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Contact support",
+        "line": 22,
+        "column": 8,
+        "snippet": "<a href=\"/preview/support/\">Contact support</a>"
+      },
+      {
+        "id": "http://127.0.0.1:32839/preview/start/::ref:8",
+        "sourceUrl": "http://127.0.0.1:32839/preview/start/",
+        "targetUrl": "http://127.0.0.1:32839/preview/legal/",
+        "kind": "link",
+        "tag": "a",
+        "attribute": "href",
+        "text": "Legal notice",
+        "line": 23,
+        "column": 8,
+        "snippet": "<a href=\"/preview/legal/\">Legal notice</a>"
+      }
+    ],
+    "findings": [
+      {
+        "stableKey": "asset-type-mismatch|site:/assets/app.js",
+        "rule": "asset-type-mismatch",
+        "severity": "error",
+        "sourceUrl": "http://127.0.0.1:32839/preview/",
+        "targetUrl": "http://127.0.0.1:32839/preview/assets/app.js",
+        "evidenceIds": [
+          "http://127.0.0.1:32839/preview/::ref:2",
+          "http://127.0.0.1:32839/preview/about/::ref:2",
+          "http://127.0.0.1:32839/preview/help/::ref:2",
+          "http://127.0.0.1:32839/preview/start/::ref:2"
+        ],
+        "title": "An asset URL returns an HTML page",
+        "detail": "A reference requesting script received text/html with HTTP 200. A successful status alone does not prove the asset loaded.",
+        "fix": "Correct the asset path or server rewrite rule. Serve the image, JavaScript, or CSS file with the appropriate content type instead of an HTML fallback page."
+      },
+      {
+        "stableKey": "critical-link-missing|desktop-download",
+        "rule": "critical-link-missing",
+        "severity": "error",
+        "sourceUrl": "http://127.0.0.1:32839/preview/",
+        "targetUrl": "https://downloads.example.org/pagegate-demo/app-v1.zip",
+        "evidenceIds": [],
+        "title": "Required link missing: Keep the desktop download destination",
+        "detail": "http://127.0.0.1:32839/preview/ contains 0 matching HTTP links to https://downloads.example.org/pagegate-demo/app-v1.zip; this contract requires at least 1. Only links in served HTML are counted.",
+        "fix": "Restore the intended link to https://downloads.example.org/pagegate-demo/app-v1.zip on this page, or update the explicit contract if the navigation requirement changed. Link presence does not test form submission, signup, or purchase completion."
+      },
+      {
+        "stableKey": "http-error|site:/assets/hero-old.svg",
+        "rule": "http-error",
+        "severity": "error",
+        "sourceUrl": "http://127.0.0.1:32839/preview/",
+        "targetUrl": "http://127.0.0.1:32839/preview/assets/hero-old.svg",
+        "evidenceIds": [
+          "http://127.0.0.1:32839/preview/::ref:9"
+        ],
+        "title": "A destination returns an HTTP error",
+        "detail": "http://127.0.0.1:32839/preview/assets/hero-old.svg returned HTTP 404.",
+        "fix": "Correct the referring URL, restore the missing file or page, or redirect the old URL to its intended replacement."
+      },
+      {
+        "stableKey": "http-error|site:/legal/",
+        "rule": "http-error",
+        "severity": "error",
+        "sourceUrl": "http://127.0.0.1:32839/preview/",
+        "targetUrl": "http://127.0.0.1:32839/preview/legal/",
+        "evidenceIds": [
+          "http://127.0.0.1:32839/preview/::ref:12",
+          "http://127.0.0.1:32839/preview/about/::ref:8",
+          "http://127.0.0.1:32839/preview/help/::ref:8",
+          "http://127.0.0.1:32839/preview/start/::ref:8"
+        ],
+        "title": "A destination returns an HTTP error",
+        "detail": "http://127.0.0.1:32839/preview/legal/ returned HTTP 404.",
+        "fix": "Correct the referring URL, restore the missing file or page, or redirect the old URL to its intended replacement."
+      },
+      {
+        "stableKey": "http-error|site:/singup/",
+        "rule": "http-error",
+        "severity": "error",
+        "sourceUrl": "http://127.0.0.1:32839/preview/",
+        "targetUrl": "http://127.0.0.1:32839/preview/singup/",
+        "evidenceIds": [
+          "http://127.0.0.1:32839/preview/::ref:7"
+        ],
+        "title": "A destination returns an HTTP error",
+        "detail": "http://127.0.0.1:32839/preview/singup/ returned HTTP 404.",
+        "fix": "Correct the referring URL, restore the missing file or page, or redirect the old URL to its intended replacement."
+      },
+      {
+        "stableKey": "http-error|site:/support/",
+        "rule": "http-error",
+        "severity": "error",
+        "sourceUrl": "http://127.0.0.1:32839/preview/",
+        "targetUrl": "http://127.0.0.1:32839/preview/support/",
+        "evidenceIds": [
+          "http://127.0.0.1:32839/preview/::ref:11",
+          "http://127.0.0.1:32839/preview/about/::ref:7",
+          "http://127.0.0.1:32839/preview/help/::ref:7",
+          "http://127.0.0.1:32839/preview/start/::ref:7"
+        ],
+        "title": "A destination returns an HTTP error",
+        "detail": "http://127.0.0.1:32839/preview/support/ returned HTTP 404.",
+        "fix": "Correct the referring URL, restore the missing file or page, or redirect the old URL to its intended replacement."
+      },
+      {
+        "stableKey": "missing-anchor|site:/help/#billing",
+        "rule": "missing-anchor",
+        "severity": "error",
+        "sourceUrl": "http://127.0.0.1:32839/preview/",
+        "targetUrl": "http://127.0.0.1:32839/preview/help/#billing",
+        "evidenceIds": [
+          "http://127.0.0.1:32839/preview/::ref:10"
+        ],
+        "title": "A linked section is missing from the served HTML",
+        "detail": "The page was fully read, but no element with id or legacy anchor name \"billing\" was found. JavaScript-created targets are outside this HTTP scan.",
+        "fix": "Restore the matching id/name or update the referring fragment. If JavaScript creates the target, verify that behavior in a real browser before treating this finding as a release blocker."
+      },
+      {
+        "stableKey": "missing-route|site:/pricing/",
+        "rule": "missing-route",
+        "severity": "error",
+        "sourceUrl": "http://127.0.0.1:32839/preview/pricing/",
+        "targetUrl": "http://127.0.0.1:32839/preview/pricing/",
+        "evidenceIds": [],
+        "title": "A previously known page is missing",
+        "detail": "http://127.0.0.1:32839/preview/pricing/ returned HTTP 404. This route was explicitly included for rechecking, even if navigation no longer links to it.",
+        "fix": "Restore this page or add a redirect to the intended replacement. Removing its navigation link does not repair existing bookmarks or search results."
+      }
+    ],
+    "coverage": {
+      "complete": true,
+      "cancelled": false,
+      "pageLimitReached": false,
+      "checkLimitReached": false,
+      "pagesFetched": 8,
+      "checksPerformed": 12,
+      "skipped": 1,
+      "unverified": 0,
+      "notes": [
+        "External destinations were listed but not checked.",
+        "Checks use server-delivered HTML and HTTP responses. JavaScript is not executed."
+      ]
+    }
+  },
+  "delta": {
+    "added": [
+      {
+        "stableKey": "asset-type-mismatch|site:/assets/app.js",
+        "rule": "asset-type-mismatch",
+        "severity": "error",
+        "sourceUrl": "http://127.0.0.1:32839/preview/",
+        "targetUrl": "http://127.0.0.1:32839/preview/assets/app.js",
+        "evidenceIds": [
+          "http://127.0.0.1:32839/preview/::ref:2",
+          "http://127.0.0.1:32839/preview/about/::ref:2",
+          "http://127.0.0.1:32839/preview/help/::ref:2",
+          "http://127.0.0.1:32839/preview/start/::ref:2"
+        ],
+        "title": "An asset URL returns an HTML page",
+        "detail": "A reference requesting script received text/html with HTTP 200. A successful status alone does not prove the asset loaded.",
+        "fix": "Correct the asset path or server rewrite rule. Serve the image, JavaScript, or CSS file with the appropriate content type instead of an HTML fallback page."
+      },
+      {
+        "stableKey": "critical-link-missing|desktop-download",
+        "rule": "critical-link-missing",
+        "severity": "error",
+        "sourceUrl": "http://127.0.0.1:32839/preview/",
+        "targetUrl": "https://downloads.example.org/pagegate-demo/app-v1.zip",
+        "evidenceIds": [],
+        "title": "Required link missing: Keep the desktop download destination",
+        "detail": "http://127.0.0.1:32839/preview/ contains 0 matching HTTP links to https://downloads.example.org/pagegate-demo/app-v1.zip; this contract requires at least 1. Only links in served HTML are counted.",
+        "fix": "Restore the intended link to https://downloads.example.org/pagegate-demo/app-v1.zip on this page, or update the explicit contract if the navigation requirement changed. Link presence does not test form submission, signup, or purchase completion."
+      },
+      {
+        "stableKey": "http-error|site:/assets/hero-old.svg",
+        "rule": "http-error",
+        "severity": "error",
+        "sourceUrl": "http://127.0.0.1:32839/preview/",
+        "targetUrl": "http://127.0.0.1:32839/preview/assets/hero-old.svg",
+        "evidenceIds": [
+          "http://127.0.0.1:32839/preview/::ref:9"
+        ],
+        "title": "A destination returns an HTTP error",
+        "detail": "http://127.0.0.1:32839/preview/assets/hero-old.svg returned HTTP 404.",
+        "fix": "Correct the referring URL, restore the missing file or page, or redirect the old URL to its intended replacement."
+      },
+      {
+        "stableKey": "http-error|site:/singup/",
+        "rule": "http-error",
+        "severity": "error",
+        "sourceUrl": "http://127.0.0.1:32839/preview/",
+        "targetUrl": "http://127.0.0.1:32839/preview/singup/",
+        "evidenceIds": [
+          "http://127.0.0.1:32839/preview/::ref:7"
+        ],
+        "title": "A destination returns an HTTP error",
+        "detail": "http://127.0.0.1:32839/preview/singup/ returned HTTP 404.",
+        "fix": "Correct the referring URL, restore the missing file or page, or redirect the old URL to its intended replacement."
+      },
+      {
+        "stableKey": "http-error|site:/support/",
+        "rule": "http-error",
+        "severity": "error",
+        "sourceUrl": "http://127.0.0.1:32839/preview/",
+        "targetUrl": "http://127.0.0.1:32839/preview/support/",
+        "evidenceIds": [
+          "http://127.0.0.1:32839/preview/::ref:11",
+          "http://127.0.0.1:32839/preview/about/::ref:7",
+          "http://127.0.0.1:32839/preview/help/::ref:7",
+          "http://127.0.0.1:32839/preview/start/::ref:7"
+        ],
+        "title": "A destination returns an HTTP error",
+        "detail": "http://127.0.0.1:32839/preview/support/ returned HTTP 404.",
+        "fix": "Correct the referring URL, restore the missing file or page, or redirect the old URL to its intended replacement."
+      },
+      {
+        "stableKey": "missing-anchor|site:/help/#billing",
+        "rule": "missing-anchor",
+        "severity": "error",
+        "sourceUrl": "http://127.0.0.1:32839/preview/",
+        "targetUrl": "http://127.0.0.1:32839/preview/help/#billing",
+        "evidenceIds": [
+          "http://127.0.0.1:32839/preview/::ref:10"
+        ],
+        "title": "A linked section is missing from the served HTML",
+        "detail": "The page was fully read, but no element with id or legacy anchor name \"billing\" was found. JavaScript-created targets are outside this HTTP scan.",
+        "fix": "Restore the matching id/name or update the referring fragment. If JavaScript creates the target, verify that behavior in a real browser before treating this finding as a release blocker."
+      },
+      {
+        "stableKey": "missing-route|site:/pricing/",
+        "rule": "missing-route",
+        "severity": "error",
+        "sourceUrl": "http://127.0.0.1:32839/preview/pricing/",
+        "targetUrl": "http://127.0.0.1:32839/preview/pricing/",
+        "evidenceIds": [],
+        "title": "A previously known page is missing",
+        "detail": "http://127.0.0.1:32839/preview/pricing/ returned HTTP 404. This route was explicitly included for rechecking, even if navigation no longer links to it.",
+        "fix": "Restore this page or add a redirect to the intended replacement. Removing its navigation link does not repair existing bookmarks or search results."
+      }
+    ],
+    "existing": [
+      {
+        "stableKey": "http-error|site:/legal/",
+        "rule": "http-error",
+        "severity": "error",
+        "sourceUrl": "http://127.0.0.1:32839/preview/",
+        "targetUrl": "http://127.0.0.1:32839/preview/legal/",
+        "evidenceIds": [
+          "http://127.0.0.1:32839/preview/::ref:12",
+          "http://127.0.0.1:32839/preview/about/::ref:8",
+          "http://127.0.0.1:32839/preview/help/::ref:8",
+          "http://127.0.0.1:32839/preview/start/::ref:8"
+        ],
+        "title": "A destination returns an HTTP error",
+        "detail": "http://127.0.0.1:32839/preview/legal/ returned HTTP 404.",
+        "fix": "Correct the referring URL, restore the missing file or page, or redirect the old URL to its intended replacement."
+      }
+    ],
+    "resolved": [
+      {
+        "stableKey": "http-error|site:/assets/logo-retired.svg",
+        "rule": "http-error",
+        "severity": "error",
+        "sourceUrl": "http://127.0.0.1:32839/live/",
+        "targetUrl": "http://127.0.0.1:32839/live/assets/logo-retired.svg",
+        "evidenceIds": [
+          "http://127.0.0.1:32839/live/::ref:4"
+        ],
+        "title": "A destination returns an HTTP error",
+        "detail": "http://127.0.0.1:32839/live/assets/logo-retired.svg returned HTTP 404.",
+        "fix": "Correct the referring URL, restore the missing file or page, or redirect the old URL to its intended replacement."
+      }
+    ],
+    "notRechecked": []
+  },
+  "example": {
+    "title": "Northstar release check",
+    "source": "fixture",
+    "description": "Real HTTP checks against the included local fixture. The preview intentionally contains defects. These are not findings about a real business.",
+    "generatedBy": "npm run demo:generate"
+  }
+}

@@ -1,0 +1,12 @@
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+const root = fileURLToPath(new URL('../', import.meta.url));
+const out = path.join(root, 'dist');
+await rm(out, { recursive: true, force: true });
+await mkdir(out, { recursive: true });
+await cp(path.join(root, 'web'), out, { recursive: true });
+await writeFile(path.join(out, '.nojekyll'), '');
+const html = await readFile(path.join(out, 'index.html'), 'utf8');
+if (!html.includes('PageGate')) throw new Error('Missing app entry');
+console.log('Built static report viewer in dist/. Scanning runs in the local app.');

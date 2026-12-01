@@ -1,0 +1,9 @@
+[
+  {
+    "id": "desktop-download",
+    "label": "Keep the desktop download destination",
+    "sourcePath": "/",
+    "destination": "https://downloads.example.org/pagegate-demo/app-v1.zip",
+    "minOccurrences": 1
+  }
+]

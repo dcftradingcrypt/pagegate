@@ -1,0 +1,427 @@
+const START_COMMAND = 'npx --yes --package=github:dcftradingcrypt/pagegate pagegate serve';
+const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+const number = value => Number.isFinite(Number(value)) ? Number(value).toLocaleString(state.lang === 'ja' ? 'ja-JP' : 'en-US') : '0';
+const dictionary = {
+  en: {
+    brandSub:'RELEASE CHECKER',reportNav:'Release report',scanNav:'New check',connecting:'Connecting',localMode:'Local workspace',staticMode:'Report viewer',workspaceLabel:'YOUR RELEASE, UNDER REVIEW',reportTitle:'Know what needs fixing.',reportSubtitle:'Broken destinations. Exact source evidence. A clear next step.',openReport:'Open report',exportReport:'Export report',htmlReport:'HTML report',htmlHint:'Open in any browser',markdownReport:'Markdown brief',markdownHint:'Share with a developer',jsonReport:'JSON snapshot',jsonHint:'Compare your next release',localCalloutTitle:'Check your own website.',localCalloutText:'Start the local app, enter a URL, and get a real report.',copyCommand:'Copy start command',loadingReport:'Opening the example report…',scanEyebrow:'BEFORE YOU HIT PUBLISH',scanTitle:'Check what changed.',scanSubtitle:'Give your preview a check. Compare it with production to find new problems.',startTitle:'Your website. Checked locally.',startExplanation:'This hosted page opens reports. The local app can fetch your website, inspect its links, and show the exact HTML behind each problem.',startStep1:'Run this in your terminal',nodeRequirement:'Requires Node.js 22 or newer. First run downloads PageGate.',startStep2:'Open the local address printed in your terminal',startStep2Text:'Enter your current site and an optional production baseline. Results stay on your machine unless you choose to share them.',viewExample:'View the example',openYourReport:'Open your own report',whatYouGet:'WHAT YOU GET',lessGuessing:'Less searching. More fixing.',featureLinks:'Find broken destinations',featureLinksText:'Check pages, images, scripts, stylesheets, and page anchors.',featureCompare:'See what is new',featureCompareText:'Keep new regressions separate from existing issues and checks that could not finish.',featureEvidence:'Hand over the evidence',featureEvidenceText:'Copy exact URLs, referring pages, served HTML, and a suggested fix.',staticScope:'PageGate checks HTTP responses and served HTML. It does not run JavaScript, submit forms, or test checkout flows.',targetSection:'Choose your websites',currentUrl:'Current or preview URL',currentHelp:'PageGate follows links within this URL’s directory and origin.',baselineUrl:'Production / baseline URL',optional:'OPTIONAL',baselineHelp:'Compare the same pages across both sites to separate new and existing problems.',useLoaded:'Use the open report as the baseline',useLoadedHint:'The current scan in the open report becomes your saved baseline.',scopeSection:'Set the check scope',maxPages:'Maximum pages',maxChecks:'Maximum destinations',externalLabel:'Also check external destinations',externalHelp:'Requests the exact linked URL; does not crawl external websites.',privateLabel:'Allow local / private network addresses',privateHelp:'Enable only when checking your own localhost or internal development site.',advancedLabel:'Important links & advanced options',basePath:'Crawl base path',basePathHelp:'Leave empty to use the start URL’s directory.',criticalLinks:'Important link rules (JSON)',criticalHelp:'Require a specific destination to remain linked from a page. This checks the served HTML, not an interactive purchase or signup.',robotsLabel:'Respect robots.txt',robotsHelp:'Disallowed pages are left unverified.',scanPrivacy:'Checks run on this machine. No account or API key needed.',runCheck:'Run release check',howItWorks:'HOW THE CHECK WORKS',oneUsefulList:'One useful list of fixes.',how1:'Fetch actual pages',how1Text:'Read the HTML and follow links inside your chosen scope.',how2:'Check each destination',how2Text:'Keep confirmed failures separate from blocked or unfinished requests.',how3:'Show what changed',how3Text:'Compare against your baseline and attach source evidence to every issue.',footerText:'Evidence you can act on.',openSource:'Open source',importEyebrow:'PICK UP WHERE YOU LEFT OFF',importTitle:'Open a PageGate report',close:'Close',importExplanation:'Open a JSON snapshot from a previous check. Your file is read in this browser.',chooseFile:'Choose a JSON file',dropFile:'or drop it here',orPaste:'OR PASTE JSON',pasteLabel:'Report JSON',loadExample:'Load example report',openPasted:'Open pasted report',demoTag:'EXAMPLE',demoLabel:'Real scan of an intentionally broken local fixture.',demoExtra:'No user website was checked.',loadedFile:'Opened report',localReport:'Local check',reloadExample:'Reload example',fixNew:'{n} new issue{plural} to fix',fixCurrent:'{n} issue{plural} to fix',existingTitle:'No new blockers found',incompleteTitle:'Some checks are still unverified',clearTitle:'No broken destinations found',needsAttention:'ACTION REQUIRED',reviewNeeded:'REVIEW NEEDED',checkedScope:'WITHIN THE CHECKED SCOPE',existingEyebrow:'EXISTING ISSUES REMAIN',newVerdict:'These confirmed failures appeared in this release. Start with the evidence below.',currentVerdict:'These confirmed failures need attention. Open an issue to see where it is linked.',existingVerdict:'{n} existing error{plural} remain. Review them before deciding to publish.',incompleteVerdict:'The scan could not verify everything. Missing results are not proof that a problem is fixed.',clearVerdict:'The requested checks found no confirmed broken destinations. Review the scope and any warnings below.',pagesChecked:'Pages fetched',destinations:'Destinations checked',affectedPages:'Affected pages',unverified:'Unverified checks',baseline:'BASELINE',current:'CURRENT',checked:'Checked',coverageIncomplete:'Coverage is incomplete.',coverageIncompleteText:'Some pages or destinations could not be verified.',coverageReview:'Review coverage',coverageComplete:'Requested checks completed.',coverageCompleteText:'Results apply to the configured scope and served HTML.',issues:'Issues',pages:'Pages',links:'Destinations',groupedHint:'Grouped by destination, with source evidence',added:'New',existing:'Existing',resolved:'Resolved',notRechecked:'Not rechecked',allIssues:'All issues',searchIssues:'Search issues, URLs, or source text…',searchPages:'Search page URLs or titles…',searchLinks:'Search destinations or results…',queueLabel:'FIX QUEUE',queueCount:'{n} issue{plural}',pageCount:'{n} page{plural}',refCount:'{n} reference{plural}',severityError:'ERROR',severityWarning:'WARNING',severityInfo:'INFO',copyUrl:'Copy URL',targetLabel:'DESTINATION',statusUnknown:'No HTTP status',redirects:'Redirect chain',finalUrl:'Final destination',responseType:'Response type',suggestedFix:'Suggested next step',sourceEvidence:'Source evidence',servedHtml:'Line numbers refer to served HTML',line:'Line {n}',openSourcePage:'Open source page',copyFix:'Copy fix brief',copyFixHint:'Ready for an issue or a developer.',noEvidence:'No referring HTML was captured for this finding. Review the target and crawl coverage.',historicalEvidence:'Evidence shown here comes from the baseline scan.',resolvedHint:'This condition was rechecked and no longer reproduced.',notRecheckedHint:'There was not enough current evidence to confirm a fix.',emptyNew:'No new issues in this view',emptyResolved:'No confirmed resolutions yet',emptyUnverified:'No previous issues left unchecked',emptyIssues:'No issues match this view',emptySearch:'Try a different search or another filter.',emptyClean:'Use Pages and Destinations to inspect exactly what was checked.',selectIssue:'Select an issue to inspect',selectIssueHint:'The source evidence and next step will appear here.',pageTitle:'PAGE / TITLE',httpStatus:'HTTP',parseState:'HTML',references:'REFERENCES',anchors:'ANCHORS',destinationHeader:'DESTINATION',resultHeader:'RESULT',typeHeader:'CONTENT TYPE',notChecked:'Not checked',complete:'Complete',truncated:'Truncated',unavailable:'Unavailable','not-html':'Not HTML',ok:'OK',broken:'Broken',skipped:'Skipped',unverifiedResult:'Unverified',showingRows:'Showing {visible} of {total} {kind}',pageRows:'pages',linkRows:'destinations',noPages:'No pages match this search',noLinks:'No destinations match this search',coverageTitle:'Coverage & check settings',coverageShort:'HTTP + served HTML',scopeDetails:'Scope',coverageNotes:'Coverage notes',startUrl:'Start URL',scopePath:'Base path',pagesLimit:'Page limit',checksLimit:'Destination limit',externalChecks:'External requests',robotsRespected:'robots.txt',enabled:'Enabled',disabled:'Disabled',respected:'Respected',notRespected:'Not respected',cancelled:'Cancelled',pageLimitHit:'Page limit reached',checkLimitHit:'Destination limit reached',skippedCount:'Skipped checks',noCoverageNotes:'No additional coverage notes were recorded.',previousCoverage:'Baseline coverage was incomplete.',coverageDisclaimer:'A successful HTTP response is not proof that JavaScript, forms, checkout, or the visual layout work. Source positions describe the returned HTML, not files in your repository.',noReport:'Open a report to get started',noReportHint:'Load the example or import a JSON snapshot from a local check.',demoUnavailable:'The example report could not be loaded. You can still open a saved JSON report or start a local check.',copied:'Copied to clipboard.',copyFailed:'Copy failed. Select the text and copy it manually.',reportLoaded:'Report opened.',downloaded:'Export prepared.',noExport:'Open a report before exporting.',invalidReport:'This is not a valid PageGate schemaVersion 1 report.',invalidJson:'The JSON could not be read. Check for missing quotes, commas, or braces.',tooLarge:'This report is too large. Maximum file size is 20 MB.',pasteEmpty:'Paste a JSON report first.',loadFailed:'Could not load the report.',urlInvalid:'Enter a complete http:// or https:// URL.',urlCredentials:'URLs containing usernames or passwords are not supported.',criticalInvalid:'Important link rules must be an array of objects with id, label, sourcePath, destination, and a positive minOccurrences.',noBaseline:'Open a report before using it as your baseline.',scanStarting:'Starting the check…',scanBaseline:'Checking the baseline',scanCurrent:'Checking the current website',scanRunning:'Checking your release',scanDone:'Check complete',scanCancelled:'Check cancelled',scanFailed:'The check could not finish',cancelCheck:'Cancel check',cancelling:'Cancelling…',progressPages:'PAGES FETCHED',progressChecks:'DESTINATIONS CHECKED',progressFindings:'FINDINGS',waitingPage:'Waiting for the first response…',boundedHint:'Only completed requests count. The number of destinations can grow as pages are discovered.',cancelledHint:'Partial results are kept. Unfinished checks remain unverified.',viewResults:'View results',scanUnavailable:'Start the local app to run a real website check.',connectionFailed:'The local server could not be reached. Check that it is still running.',requestFailed:'Request failed ({status}).',scanInProgress:'A check is already running.',loadedBaseline:'Loaded baseline: {url}',cancelFailed:'Could not cancel the check. It may already have finished.',ruleHttp:'Destination returns a missing-page response',ruleServer:'Destination returns a server error',ruleRedirect:'Redirect could not be completed',ruleAnchor:'Page anchor is missing',ruleRoute:'Previously linked page is missing',ruleCritical:'Required link is missing',ruleAsset:'Asset returns an HTML page',ruleUnverified:'Destination could not be verified',fixHttp:'Restore the missing resource or update the referring links to the correct destination.',fixServer:'Check the destination server and repeat this request after the server responds normally.',fixRedirect:'Correct the redirect loop or chain, then point referring links at the final destination.',fixAnchor:'Restore the matching id/name in the target HTML or update the referring fragment.',fixRoute:'Restore this route or provide an intentional redirect from the old URL.',fixCritical:'Restore the required destination on the configured source page, or update the rule if the change is intentional.',fixAsset:'Return the intended asset with the correct content type; check for a fallback HTML page.',fixUnverified:'Review the recorded reason, then retry with access and network conditions that allow this request.',briefHeading:'PageGate fix brief',briefRule:'Rule',briefSeverity:'Severity',briefSource:'Referring page',briefEvidence:'Served HTML evidence',briefNext:'Next step',briefCoverage:'Coverage',briefIncomplete:'Incomplete — do not treat unverified checks as passing.',briefComplete:'Completed within the configured scope.',briefGenerated:'Generated',htmlExportTitle:'PageGate release report',noFindings:'No findings in this group.',downloadError:'The export could not be downloaded.',reportReadOnly:'This is a saved report. It does not make requests to the websites shown.',noSourceLine:'Position unavailable',sourceFallback:'Source page',responseReason:'Reason',demoFixture:'Intentionally broken fixture',runningLabel:'RUNNING',cancelledLabel:'PARTIAL RESULT',finishedLabel:'FINISHED',allCount:'{n} total',removedReference:'Removed references can count as resolved only when their source pages were fully re-read.'
+  },
+  ja: {
+    brandSub:'公開前チェック',reportNav:'検査レポート',scanNav:'新しく検査',connecting:'接続確認中',localMode:'ローカルで動作中',staticMode:'レポート閲覧',workspaceLabel:'公開する前に、不具合を確認',reportTitle:'直す場所を、はっきりと。',reportSubtitle:'壊れたリンクと、そのHTML。修正に必要な情報をひとつに。',openReport:'レポートを開く',exportReport:'書き出す',htmlReport:'HTMLレポート',htmlHint:'ブラウザーで開いて共有',markdownReport:'Markdownの修正メモ',markdownHint:'開発者に渡す',jsonReport:'JSONの検査記録',jsonHint:'次回の比較に使う',localCalloutTitle:'自分のサイトを検査できます。',localCalloutText:'ローカルアプリを起動し、URLを入れると実際に検査します。',copyCommand:'起動コマンドをコピー',loadingReport:'サンプルの検査結果を読み込み中…',scanEyebrow:'公開ボタンを押す前に',scanTitle:'今回、何が変わった？',scanSubtitle:'公開前のサイトを検査。本番サイトと比べて、新しく増えた問題を見つけます。',startTitle:'自分のサイトを、手元で検査。',startExplanation:'この公開ページでは保存済みレポートを開けます。ローカルアプリなら、サイトを実際に取得し、リンクと問題のあるHTMLを確認できます。',startStep1:'ターミナルでこのコマンドを実行',nodeRequirement:'Node.js 22以上が必要です。初回はPageGateをダウンロードします。',startStep2:'ターミナルに表示されたローカルURLを開く',startStep2Text:'検査したいURLと、必要なら比較用の本番URLを入れます。共有しない限り、結果は自分のパソコンに残ります。',viewExample:'サンプルを見る',openYourReport:'自分のレポートを開く',whatYouGet:'できること',lessGuessing:'探す時間を、直す時間へ。',featureLinks:'壊れたリンクを見つける',featureLinksText:'ページ・画像・スクリプト・CSS・ページ内リンクを確認します。',featureCompare:'今回増えた問題を分ける',featureCompareText:'新しい問題、以前からの問題、確認できなかったものを分けて表示します。',featureEvidence:'修正に必要な情報を渡す',featureEvidenceText:'正確なURL、リンク元、取得したHTML、修正の手がかりをコピーできます。',staticScope:'HTTPの応答と、取得したHTMLを検査します。JavaScriptの実行、フォーム送信、購入操作のテストは行いません。',targetSection:'検査するサイト',currentUrl:'現在のサイト／プレビューのURL',currentHelp:'このURLのフォルダー内で、同じサイトのリンクをたどります。',baselineUrl:'比較する本番サイトのURL',optional:'任意',baselineHelp:'両方のサイトの同じページを比べ、新しく増えた問題を分けます。',useLoaded:'開いているレポートを比較元にする',useLoadedHint:'開いているレポートの最新の検査結果を、保存済みの比較元として使います。',scopeSection:'検査する範囲',maxPages:'ページ数の上限',maxChecks:'リンク先の検査上限',externalLabel:'外部サイトのリンク先も検査する',externalHelp:'リンク先のURLだけを確認します。外部サイト内を巡回することはありません。',privateLabel:'localhost・プライベートIPを許可する',privateHelp:'自分の開発環境や社内サイトを調べるときだけ有効にしてください。',advancedLabel:'必須リンク・詳しい設定',basePath:'巡回するフォルダー',basePathHelp:'空欄なら、開始URLのフォルダーを使います。',criticalLinks:'残すべきリンクのルール（JSON）',criticalHelp:'指定したページに、必要なリンクが残っているか確認します。HTML内のリンクの検査であり、購入や登録の動作確認ではありません。',robotsLabel:'robots.txtを尊重する',robotsHelp:'巡回が禁止されたページは未確認のままにします。',scanPrivacy:'このパソコンで検査します。アカウントやAPIキーは不要です。',runCheck:'公開前チェックを開始',howItWorks:'検査の流れ',oneUsefulList:'直すことが、ひと目でわかる。',how1:'実際のページを取得',how1Text:'HTMLを読み、指定した範囲内のリンクをたどります。',how2:'リンク先を確認',how2Text:'確認できた不具合と、アクセス制限や未完了の検査を分けます。',how3:'変化と根拠を表示',how3Text:'比較元との差を調べ、問題ごとに該当するHTMLを添えます。',footerText:'修正につながる、確かな手がかり。',openSource:'オープンソース',importEyebrow:'前の検査から、続ける',importTitle:'PageGateのレポートを開く',close:'閉じる',importExplanation:'保存したJSONファイルを開きます。ファイルはこのブラウザー内で読み込みます。',chooseFile:'JSONファイルを選ぶ',dropFile:'または、ここにドロップ',orPaste:'JSONを貼り付けても開けます',pasteLabel:'レポートのJSON',loadExample:'サンプルを読み込む',openPasted:'貼り付けた結果を開く',demoTag:'サンプル',demoLabel:'意図的に壊したテストサイトの、実際の検査結果です。',demoExtra:'利用者のサイトを検査した結果ではありません。',loadedFile:'読み込んだレポート',localReport:'ローカルの検査結果',reloadExample:'再読み込み',fixNew:'今回増えた要修正：{n}件',fixCurrent:'修正が必要な問題：{n}件',existingTitle:'新しい重大な問題はありません',incompleteTitle:'まだ確認できていない項目があります',clearTitle:'壊れたリンク先は見つかりませんでした',needsAttention:'修正が必要です',reviewNeeded:'確認が必要です',checkedScope:'今回検査できた範囲の結果',existingEyebrow:'以前からの問題が残っています',newVerdict:'今回の変更で増えた、確認済みの不具合です。下の根拠から修正を始められます。',currentVerdict:'実際に確認できた不具合です。項目を開くと、どこからリンクされているか確認できます。',existingVerdict:'以前からのエラーが{n}件残っています。公開前に内容を確認してください。',incompleteVerdict:'すべての項目は確認できていません。結果がないことは、修正された証拠にはなりません。',clearVerdict:'今回の検査では、確定したリンク切れはありません。対象範囲と警告も確認してください。',pagesChecked:'取得したページ',destinations:'検査したリンク先',affectedPages:'影響するページ',unverified:'確認できなかった項目',baseline:'比較元',current:'現在',checked:'検査日時',coverageIncomplete:'検査は一部未完了です。',coverageIncompleteText:'確認できなかったページやリンク先があります。',coverageReview:'範囲を確認',coverageComplete:'指定した検査が完了しました。',coverageCompleteText:'設定した範囲と、取得したHTMLについての結果です。',issues:'問題',pages:'ページ',links:'リンク先',groupedHint:'同じリンク先の問題をまとめて表示',added:'新規',existing:'継続',resolved:'解消',notRechecked:'再確認できず',allIssues:'すべての問題',searchIssues:'問題・URL・HTMLを検索…',searchPages:'ページのURL・タイトルを検索…',searchLinks:'リンク先・結果を検索…',queueLabel:'修正する項目',queueCount:'{n}件',pageCount:'{n}ページ',refCount:'{n}か所',severityError:'エラー',severityWarning:'警告',severityInfo:'情報',copyUrl:'URLをコピー',targetLabel:'リンク先',statusUnknown:'HTTP応答なし',redirects:'転送の経路',finalUrl:'最終URL',responseType:'応答の種類',suggestedFix:'修正の手がかり',sourceEvidence:'根拠となるHTML',servedHtml:'行番号は取得したHTML内の位置です',line:'{n}行目',openSourcePage:'リンク元を開く',copyFix:'修正メモをコピー',copyFixHint:'開発者やIssueへ、そのまま渡せます。',noEvidence:'この問題を参照するHTMLは記録されていません。対象URLと検査範囲を確認してください。',historicalEvidence:'ここに表示する根拠は、比較元の検査記録です。',resolvedHint:'今回、再確認できた範囲では、この問題は解消しています。',notRecheckedHint:'修正されたと判断するための現在の根拠が足りません。',emptyNew:'この表示に新しい問題はありません',emptyResolved:'確認できた解消項目はありません',emptyUnverified:'再確認できなかった以前の問題はありません',emptyIssues:'この条件に一致する問題はありません',emptySearch:'別の言葉で検索するか、表示する区分を変えてください。',emptyClean:'「ページ」と「リンク先」で、何を確認したか詳しく見られます。',selectIssue:'問題を選んで確認',selectIssueHint:'該当するHTMLと、修正の手がかりを表示します。',pageTitle:'ページ／タイトル',httpStatus:'HTTP',parseState:'HTML',references:'リンク数',anchors:'ページ内の目印',destinationHeader:'リンク先',resultHeader:'結果',typeHeader:'応答の種類',notChecked:'未検査',complete:'解析済み',truncated:'途中まで',unavailable:'取得できず','not-html':'HTML以外',ok:'正常',broken:'不具合',skipped:'対象外',unverifiedResult:'未確認',showingRows:'{total}件中{visible}件の{kind}を表示',pageRows:'ページ',linkRows:'リンク先',noPages:'一致するページがありません',noLinks:'一致するリンク先がありません',coverageTitle:'検査範囲と設定',coverageShort:'HTTPと取得したHTML',scopeDetails:'対象範囲',coverageNotes:'検査の補足',startUrl:'開始URL',scopePath:'対象フォルダー',pagesLimit:'ページ上限',checksLimit:'リンク先上限',externalChecks:'外部リンクの検査',robotsRespected:'robots.txt',enabled:'有効',disabled:'無効',respected:'尊重',notRespected:'無視',cancelled:'中断',pageLimitHit:'ページ上限に到達',checkLimitHit:'リンク先上限に到達',skippedCount:'対象外の項目',noCoverageNotes:'追加の補足はありません。',previousCoverage:'比較元の検査にも、確認できなかった範囲があります。',coverageDisclaimer:'HTTPの成功は、JavaScript・フォーム・購入操作・見た目の動作を保証しません。表示する行番号は返されたHTMLの位置で、リポジトリ内のファイル位置ではありません。',noReport:'レポートを開いて始める',noReportHint:'サンプルを読み込むか、ローカルで検査したJSONファイルを開いてください。',demoUnavailable:'サンプルを読み込めませんでした。保存済みのJSONを開くか、ローカルアプリで検査できます。',copied:'コピーしました。',copyFailed:'コピーできませんでした。文字を選択して手動でコピーしてください。',reportLoaded:'レポートを開きました。',downloaded:'書き出しを用意しました。',noExport:'先にレポートを開いてください。',invalidReport:'PageGateのschemaVersion 1のレポートとして読み込めません。',invalidJson:'JSONを読み取れませんでした。引用符・カンマ・括弧を確認してください。',tooLarge:'ファイルが大きすぎます。上限は20MBです。',pasteEmpty:'先にJSONを貼り付けてください。',loadFailed:'レポートを読み込めませんでした。',urlInvalid:'http://またはhttps://で始まる完全なURLを入力してください。',urlCredentials:'ユーザー名やパスワードを含むURLは使えません。',criticalInvalid:'必須リンクは、id・label・sourcePath・destinationと正のminOccurrencesを含む配列にしてください。',noBaseline:'比較元にするレポートを先に開いてください。',scanStarting:'検査を開始しています…',scanBaseline:'比較元のサイトを検査中',scanCurrent:'現在のサイトを検査中',scanRunning:'公開前チェックを実行中',scanDone:'検査が完了しました',scanCancelled:'検査を中断しました',scanFailed:'検査を完了できませんでした',cancelCheck:'検査を中断',cancelling:'中断しています…',progressPages:'取得したページ',progressChecks:'検査したリンク先',progressFindings:'検出した問題',waitingPage:'最初の応答を待っています…',boundedHint:'完了した検査だけを数えています。ページが見つかると、検査対象も増えます。',cancelledHint:'途中の結果を残しました。未完了の項目は未確認のままです。',viewResults:'結果を見る',scanUnavailable:'実際のサイト検査にはローカルアプリを起動してください。',connectionFailed:'ローカルサーバーに接続できません。起動しているか確認してください。',requestFailed:'通信に失敗しました（{status}）。',scanInProgress:'検査はすでに実行中です。',loadedBaseline:'読み込んだ比較元：{url}',cancelFailed:'中断できませんでした。すでに完了している可能性があります。',ruleHttp:'リンク先のページが見つかりません',ruleServer:'リンク先でサーバーエラーが発生',ruleRedirect:'転送を完了できません',ruleAnchor:'ページ内リンクの目印がありません',ruleRoute:'以前のページが見つかりません',ruleCritical:'必要なリンクがありません',ruleAsset:'画像やスクリプトの代わりにHTMLが返されています',ruleUnverified:'リンク先を確認できませんでした',fixHttp:'不足しているページやファイルを戻すか、リンク元を正しいURLに修正してください。',fixServer:'リンク先のサーバーを確認し、正常な応答に戻ってから再検査してください。',fixRedirect:'循環や長すぎる転送を修正し、リンクを最終URLへ向けてください。',fixAnchor:'移動先のHTMLに対応するid/nameを戻すか、リンク元の#以降を修正してください。',fixRoute:'このURLのページを戻すか、意図した移動先への転送を設定してください。',fixCritical:'指定ページに必要なリンクを戻してください。意図した変更ならルールを更新してください。',fixAsset:'本来の画像・JS・CSSを正しい種類で返してください。共通のHTMLページに置き換わっていないか確認してください。',fixUnverified:'記録された理由を確認し、アクセス権やネットワークを整えてから再検査してください。',briefHeading:'PageGate 修正メモ',briefRule:'ルール',briefSeverity:'重要度',briefSource:'リンク元ページ',briefEvidence:'取得したHTMLの根拠',briefNext:'修正の手がかり',briefCoverage:'検査範囲',briefIncomplete:'未完了 — 未確認の項目を成功扱いにしないでください。',briefComplete:'設定した範囲内で完了しました。',briefGenerated:'作成日時',htmlExportTitle:'PageGate 公開前チェック',noFindings:'この区分に問題はありません。',downloadError:'書き出しファイルを取得できませんでした。',reportReadOnly:'保存された検査結果です。ここに表示したサイトへの通信は行いません。',noSourceLine:'位置の記録なし',sourceFallback:'リンク元ページ',responseReason:'理由',demoFixture:'意図的に壊したテストサイト',runningLabel:'検査中',cancelledLabel:'途中の結果',finishedLabel:'完了',allCount:'合計{n}件',removedReference:'リンクの削除を解消と判断するには、以前のリンク元ページを完全に再取得する必要があります。'
+  }
+};
+
+Object.assign(dictionary.en,{baselineCoverage:'Baseline coverage',currentCoverage:'Current coverage',coverageFinished:'Complete',coverageNotFinished:'Incomplete',baselineNotes:'Notes from the baseline check',contractInherit:'Leave empty to keep a saved baseline’s rules. Enter [] to remove them.',originalDetail:'Original analyzer message'});
+Object.assign(dictionary.ja,{baselineCoverage:'比較元の検査範囲',currentCoverage:'現在の検査範囲',coverageFinished:'完了',coverageNotFinished:'未完了',baselineNotes:'比較元の検査の補足',contractInherit:'空欄なら保存済み比較元のルールを引き継ぎます。[] を入れるとルールを解除します。',originalDetail:'解析結果の原文'});
+
+let initialLanguage = 'en';
+try { initialLanguage = localStorage.getItem('pagegate-language') === 'ja' ? 'ja' : 'en'; } catch {}
+const state = { lang:initialLanguage, mode:'static', token:null, report:null, label:'', isDemo:false, view:'report', explorer:'issues', filter:'added', query:'', selectedKey:null, jobId:null, exportJobId:null, job:null, running:false, cancelling:false, pollGeneration:0, toastTimer:null };
+const t = (key, values = {}) => (dictionary[state.lang][key] ?? dictionary.en[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? ''));
+const pluralValues = n => ({n:number(n),plural:Number(n) === 1 ? '' : 's'});
+const scanOf = report => report?.kind === 'comparison' ? report.current : report;
+const baselineOf = report => report?.kind === 'comparison' ? report.baseline : null;
+const currentScan = () => scanOf(state.report);
+const asArray = value => Array.isArray(value) ? value : [];
+const stripHash = value => { try { const u = new URL(value);u.hash='';return u.href; } catch { return String(value ?? '').split('#')[0]; } };
+const safeUrl = value => { try {const u=new URL(value);return ['http:','https:'].includes(u.protocol) && !u.username && !u.password ? u.href : null;} catch {return null;} };
+const displayPath = value => { try {const u=new URL(value);return `${u.pathname}${u.search}${u.hash}` || '/';} catch{return String(value ?? '');} };
+const displaySite = value => {try {const u=new URL(value);return `${u.host}${u.pathname === '/' ? '' : u.pathname}${u.search}`;} catch{return String(value ?? '');}};
+const urlLink = (url,label,cls='') => {const safe=safeUrl(url);return safe?`<a class="${escapeHtml(cls)}" href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label ?? url)}</a>`:`<span class="${escapeHtml(cls)}">${escapeHtml(label ?? url)}</span>`;};
+const dateLabel = date => {const d=new Date(date);return Number.isFinite(d.getTime())?new Intl.DateTimeFormat(state.lang==='ja'?'ja-JP':'en-US',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).format(d):'—';};
+const ruleMap = {'http-error':['ruleHttp','fixHttp'],'server-error':['ruleServer','fixServer'],'redirect-error':['ruleRedirect','fixRedirect'],'missing-anchor':['ruleAnchor','fixAnchor'],'missing-route':['ruleRoute','fixRoute'],'critical-link-missing':['ruleCritical','fixCritical'],'asset-type-mismatch':['ruleAsset','fixAsset'],'check-unverified':['ruleUnverified','fixUnverified']};
+const findingTitle = finding => state.lang==='ja' && ruleMap[finding.rule] ? t(ruleMap[finding.rule][0]) : finding.title || t(ruleMap[finding.rule]?.[0] || 'issues');
+const findingFix = finding => state.lang==='ja' && ruleMap[finding.rule] ? t(ruleMap[finding.rule][1]) : finding.fix || t(ruleMap[finding.rule]?.[1] || 'fixUnverified');
+const severityLabel = severity => t(severity === 'error'?'severityError':severity === 'warning'?'severityWarning':'severityInfo');
+
+function findingDetail(entry){
+  const f=entry.finding;if(state.lang!=='ja')return f.detail;
+  const check=checkFor(entry),status=check?.status?`HTTP ${check.status}`:null;
+  switch(f.rule){
+    case 'http-error':return `リンク先が${status||'ページやファイルが見つからない応答'}を返しました。この検査では、参照されているページやファイルを取得できませんでした。`;
+    case 'server-error':return `リンク先が${status||'サーバーエラーの応答'}を返しました。サーバー側のエラーとして記録しています。`;
+    case 'redirect-error':return `転送先をたどる処理が完了せず、必要な応答を取得できませんでした。${check?.redirectChain?.length?`${check.redirectChain.length}件の転送履歴を記録しています。`:''}下の転送経路と記録された理由を確認してください。`;
+    case 'missing-anchor':{
+      let fragment='';try{fragment=new URL(f.targetUrl).hash.slice(1);try{fragment=decodeURIComponent(fragment);}catch{}}catch{}
+      return `リンク先のHTMLを最後まで読み取りましたが、${fragment?`「${fragment}」に対応する`:'指定された'}id、または旧形式のアンカー名が見つかりませんでした。JavaScriptで後から作る移動先は、この検査の対象外です。`;
+    }
+    case 'missing-route':return `再確認する対象として指定されたURLが、${status||'ページが見つからない応答'}を返しました。現在のナビゲーションからリンクが消えていても、この経路は検査に含めています。`;
+    case 'critical-link-missing':{
+      const contract=asArray(entry.scan.config?.criticalLinks).find(rule=>rule&&f.stableKey===`critical-link-missing|${rule.id}`);
+      const matches=entry.scan.references.filter(ref=>ref.kind==='link'&&stripHash(ref.sourceUrl)===stripHash(f.sourceUrl)&&ref.targetUrl===f.targetUrl).length;
+      return contract?`指定ページからこのリンク先へのリンクが${matches}件見つかりましたが、ルールでは最低${contract.minOccurrences??1}件が必要です。取得したHTML内のリンクだけを数えています。`:'指定ページで、必要なリンク先の条件を満たせませんでした。取得したHTML内のリンクを確認した結果です。';
+    }
+    case 'asset-type-mismatch':{
+      const names={image:'画像',script:'JavaScript',stylesheet:'CSS',media:'メディア',iframe:'埋め込みページ',link:'リンク'};
+      const kinds=[...new Set(evidenceFor(entry).map(ref=>names[ref.kind]||ref.kind))].join('・')||'ファイル';
+      return `${kinds}として参照されているURLが、${status?`${status}で` : ''}${check?.contentType||'HTML'}を返しました。HTTPの成功だけでは、必要なファイルを取得できたことにはなりません。`;
+    }
+    case 'check-unverified':{
+      if([401,403].includes(check?.status))return `リンク先が${status}を返し、アクセスが許可されませんでした。内容を確認できていないため、リンク切れとは判定していません。`;
+      if(check?.status===429)return 'リンク先がHTTP 429を返し、アクセス回数が制限されました。内容を確認できていないため、リンク切れとは判定していません。';
+      return `${status?`${status}の応答はありましたが、`:'リンク先への通信で、'}確認に必要な情報を取得できませんでした。下に記録した理由を確認してください。リンク切れと確定した結果ではありません。`;
+    }
+    default:return f.detail;
+  }
+}
+function originalDetail(entry){return state.lang==='ja'&&entry.finding.detail&&ruleMap[entry.finding.rule]?`<details class="raw-detail"><summary>${escapeHtml(t('originalDetail'))}</summary><p>${escapeHtml(entry.finding.detail)}</p></details>`:'';}
+
+function translateStatic(){
+  document.documentElement.lang=state.lang;
+  document.title=state.lang==='ja'?'PageGate — 公開前に、直す場所を確認':'PageGate — Check what changed';
+  $$('[data-i18n]').forEach(el=>{el.textContent=t(el.dataset.i18n);});
+  $$('[data-i18n-title]').forEach(el=>{el.title=t(el.dataset.i18nTitle);});
+  $('[data-i18n="criticalHelp"]').textContent=`${t('criticalHelp')} ${t('contractInherit')}`;
+  $('#language-button').textContent=state.lang==='ja'?'English':'日本語';
+  $('#language-button').setAttribute('aria-label',state.lang==='ja'?'Switch to English':'日本語に切り替え');
+  renderMode();
+  updateBaselineControl();
+}
+
+function setView(view){
+  state.view=view==='scan'?'scan':'report';
+  $('#report-view').hidden=state.view!=='report';
+  $('#scan-view').hidden=state.view!=='scan';
+  $$('.main-nav [data-view]').forEach(button=>{const active=button.dataset.view===state.view;button.classList.toggle('active',active);button.setAttribute('aria-current',active?'page':'false');});
+  window.scrollTo({top:0,behavior:'auto'});
+}
+
+function renderMode(){
+  const local=state.mode==='local';
+  $('#mode-pill').classList.toggle('local',local);
+  $('#mode-pill').innerHTML=`<i></i><span>${escapeHtml(t(local?'localMode':'staticMode'))}</span>`;
+  $('#static-callout').hidden=local;
+  $('#static-start').hidden=local;
+  $('#local-start').hidden=!local;
+}
+
+function notify(message,error=false){
+  clearTimeout(state.toastTimer);
+  const toast=$('#toast');toast.textContent=message;toast.classList.toggle('error',error);toast.hidden=false;
+  state.toastTimer=setTimeout(()=>{toast.hidden=true;},3500);
+}
+
+async function copyText(text){
+  try {
+    if(navigator.clipboard?.writeText) await navigator.clipboard.writeText(String(text));
+    else {
+      const area=document.createElement('textarea');area.value=String(text);area.style.position='fixed';area.style.top='-9999px';document.body.append(area);area.select();const success=document.execCommand('copy');area.remove();if(!success)throw new Error('copy');
+    }
+    notify(t('copied'));
+  }catch{notify(t('copyFailed'),true);}
+}
+
+function showInlineError(selector,message){const el=$(selector);el.textContent=message;el.hidden=!message;}
+
+function validateScan(scan){
+  if(!scan || typeof scan!=='object' || scan.schemaVersion!==1 || scan.kind!=='scan' || typeof scan.startUrl!=='string' || !scan.coverage || typeof scan.coverage.complete!=='boolean') return false;
+  const nullableString=value=>value==null||typeof value==='string';
+  const nullableNumber=value=>value==null||Number.isFinite(value);
+  const position=value=>value==null||Number.isInteger(value)&&value>0;
+  if(!['cancelled','pageLimitReached','checkLimitReached'].every(key=>typeof scan.coverage[key]==='boolean'))return false;
+  if(!['pagesFetched','checksPerformed','skipped','unverified'].every(key=>Number.isInteger(scan.coverage[key])&&scan.coverage[key]>=0))return false;
+  if(!Array.isArray(scan.coverage.notes)||!scan.coverage.notes.every(note=>typeof note==='string'))return false;
+  for(const key of ['pages','checks','references','findings'])if(!Array.isArray(scan[key]))return false;
+  if(scan.pages.length>50000||scan.checks.length>100000||scan.references.length>200000||scan.findings.length>100000)return false;
+  if(!scan.pages.every(p=>p && typeof p.url==='string' && nullableString(p.finalUrl) && nullableNumber(p.status) && typeof p.title==='string' && Array.isArray(p.ids) && p.ids.every(id=>typeof id==='string') && Array.isArray(p.referenceIds) && p.referenceIds.every(id=>typeof id==='string') && ['complete','truncated','unavailable','not-html'].includes(p.parseState)))return false;
+  if(!scan.references.every(r=>r && typeof r.id==='string' && typeof r.sourceUrl==='string' && typeof r.targetUrl==='string' && typeof r.snippet==='string' && typeof r.text==='string' && typeof r.tag==='string' && typeof r.attribute==='string' && position(r.line) && position(r.column)))return false;
+  if(!scan.checks.every(c=>c && typeof c.requestedUrl==='string' && nullableString(c.finalUrl) && nullableNumber(c.status) && nullableString(c.contentType) && nullableString(c.reason) && ['ok','broken','unverified','skipped'].includes(c.outcome) && Array.isArray(c.redirectChain) && c.redirectChain.every(hop=>hop && typeof hop.url==='string' && nullableNumber(hop.status) && nullableString(hop.location))))return false;
+  return scan.findings.every(validateFinding);
+}
+function validateFinding(f){return !!f && typeof f==='object' && typeof f.stableKey==='string' && typeof f.rule==='string' && typeof f.targetUrl==='string' && typeof f.sourceUrl==='string' && typeof f.title==='string' && typeof f.detail==='string' && typeof f.fix==='string' && ['error','warning','info'].includes(f.severity) && Array.isArray(f.evidenceIds) && f.evidenceIds.every(id=>typeof id==='string');}
+function validateReport(report){
+  if(!report || report.schemaVersion!==1)return false;
+  if(report.kind==='scan')return validateScan(report);
+  return report.kind==='comparison' && validateScan(report.baseline) && validateScan(report.current) && report.delta && ['added','existing','resolved','notRechecked'].every(key=>Array.isArray(report.delta[key])&&report.delta[key].every(validateFinding));
+}
+function parseReport(text){
+  if(new Blob([text]).size>MAX_IMPORT_BYTES)throw new Error(t('tooLarge'));
+  let report;try{report=JSON.parse(text);}catch{throw new Error(t('invalidJson'));}
+  if(!validateReport(report))throw new Error(t('invalidReport'));
+  return report;
+}
+function setReport(report,{label='',isDemo=false,jobId=null}={}){
+  state.report=report;state.label=label;state.isDemo=isDemo||report.example?.source==='fixture';state.exportJobId=jobId;state.explorer='issues';state.filter=report.kind==='comparison'?'added':'all';state.query='';state.selectedKey=null;
+  renderReport();updateBaselineControl();
+}
+function updateBaselineControl(){
+  const checkbox=$('#use-loaded-baseline');checkbox.disabled=!state.report;
+  if(!state.report)checkbox.checked=false;
+  $('#baseline-url').disabled=checkbox.checked;
+  $('#baseline-url').required=false;
+  $('#loaded-baseline-hint').textContent=state.report?t('loadedBaseline',{url:currentScan().startUrl}):t('useLoadedHint');
+}
+
+async function loadExample({showError=true}={}){
+  try{
+    const response=await fetch('./examples/demo.json',{cache:'no-cache'});
+    if(!response.ok)throw new Error(t('loadFailed'));
+    const report=parseReport(await response.text());setReport(report,{isDemo:true});return true;
+  }catch(error){
+    if(!state.report)renderEmptyReport(t('demoUnavailable'));
+    if(showError)notify(t('demoUnavailable'),true);
+    return false;
+  }
+}
+
+function reportGroups(){
+  if(!state.report)return [];
+  if(state.report.kind==='comparison')return ['added','existing','resolved','notRechecked'].map(group=>({group,findings:state.report.delta[group],scan:['resolved','notRechecked'].includes(group)?state.report.baseline:state.report.current}));
+  return [{group:'all',findings:state.report.findings,scan:state.report}];
+}
+function entriesForFilter(){
+  const group=reportGroups().find(g=>g.group===state.filter)||reportGroups()[0];
+  if(!group)return [];
+  const weights={error:0,warning:1,info:2};
+  return group.findings.map((finding,index)=>({finding,index,group:group.group,scan:group.scan,key:`${group.group}:${index}`})).sort((a,b)=>(weights[a.finding.severity]-weights[b.finding.severity])||String(a.finding.targetUrl).localeCompare(String(b.finding.targetUrl)));
+}
+function evidenceFor(entry){const ids=new Set(entry.finding.evidenceIds);return entry.scan.references.filter(ref=>ids.has(ref.id));}
+function checkFor(entry){const target=stripHash(entry.finding.targetUrl);return entry.scan.checks.find(check=>stripHash(check.requestedUrl)===target)||entry.scan.checks.find(check=>stripHash(check.finalUrl)===target)||null;}
+function affectedPages(findings,scan){const refs=new Map(scan.references.map(ref=>[ref.id,ref]));const pages=new Set();for(const f of findings){for(const id of f.evidenceIds){const ref=refs.get(id);if(ref)pages.add(ref.sourceUrl);}if(f.sourceUrl)pages.add(f.sourceUrl);}return pages.size;}
+function hasIncompleteCoverage(){return !currentScan()?.coverage.complete || (baselineOf(state.report)&&!baselineOf(state.report).coverage.complete) || (state.report?.kind==='comparison'&&state.report.delta.notRechecked.length>0);}
+
+function verdict(){
+  const scan=currentScan();const comparison=state.report.kind==='comparison';const newErrors=(comparison?state.report.delta.added:scan.findings).filter(f=>f.severity==='error').length;const allErrors=scan.findings.filter(f=>f.severity==='error').length;
+  if(newErrors)return {tone:'error',icon:'alert',eyebrow:t('needsAttention'),title:t(comparison?'fixNew':'fixCurrent',pluralValues(newErrors)),description:t(comparison?'newVerdict':'currentVerdict')};
+  if(hasIncompleteCoverage())return {tone:'warning',icon:'info',eyebrow:t('reviewNeeded'),title:t('incompleteTitle'),description:t('incompleteVerdict')};
+  if(allErrors)return {tone:'warning',icon:'alert',eyebrow:t('existingEyebrow'),title:t('existingTitle'),description:t('existingVerdict',pluralValues(allErrors))};
+  return {tone:'success',icon:'check',eyebrow:t('checkedScope'),title:t('clearTitle'),description:t('clearVerdict')};
+}
+
+function renderReport(){
+  if(!state.report){renderEmptyReport();return;}
+  const scan=currentScan(),base=baselineOf(state.report),v=verdict(),cov=scan.coverage;
+  const label=$('#report-label');label.hidden=false;
+  label.innerHTML=state.isDemo?`<span class="demo-tag">${escapeHtml(t('demoTag'))}</span>${icon('info')}<span><strong>${escapeHtml(t('demoLabel'))}</strong> ${escapeHtml(t('demoExtra'))}</span><button type="button" data-reload-example>${escapeHtml(t('reloadExample'))}</button>`:`${icon('file')}<span>${escapeHtml(state.exportJobId?t('localReport'):t('loadedFile'))}${state.label?`: <strong>${escapeHtml(state.label)}</strong>`:''} · ${escapeHtml(t('reportReadOnly'))}</span>`;
+  $('#report-content').innerHTML=`
+    <section class="report-summary" aria-label="${escapeHtml(t('reportTitle'))}">
+      <div class="verdict-main ${v.tone}"><div class="verdict-icon">${icon(v.icon)}</div><div><div class="verdict-eyebrow">${escapeHtml(v.eyebrow)}</div><h2>${escapeHtml(v.title)}</h2><p>${escapeHtml(v.description)}</p></div></div>
+      <div class="summary-metrics">${metric(cov.pagesFetched,'pagesChecked','file')}${metric(cov.checksPerformed,'destinations','link')}${metric(affectedPages(scan.findings.filter(f=>f.severity==='error'),scan),'affectedPages','layers')}${metric(cov.unverified,'unverified','clock')}</div>
+      <div class="report-context">${base?`<div class="context-site"><span class="context-label">${escapeHtml(t('baseline'))}</span>${urlLink(base.startUrl,displaySite(base.startUrl),'context-url')}</div>${icon('arrow').replace('class="icon"','class="icon context-arrow"')}`:''}<div class="context-site"><span class="context-label">${escapeHtml(t('current'))}</span>${urlLink(scan.startUrl,displaySite(scan.startUrl),'context-url')}</div><span class="context-time">${icon('clock')}${escapeHtml(t('checked'))} ${escapeHtml(dateLabel(scan.finishedAt||scan.startedAt))}</span></div>
+    </section>
+    ${hasIncompleteCoverage()?`<div class="coverage-banner">${icon('info')}<span><strong>${escapeHtml(t('coverageIncomplete'))}</strong> ${escapeHtml(t('coverageIncompleteText'))}</span><button type="button" data-open-coverage>${escapeHtml(t('coverageReview'))}</button></div>`:''}
+    <section class="report-workbench" id="report-workbench" aria-label="${escapeHtml(t('issues'))}"></section>
+    ${renderCoverage(scan,base)}`;
+  renderWorkbench();
+}
+function metric(value,label,iconName){return `<div class="metric">${icon(iconName)}<div class="metric-number">${number(value)}</div><div class="metric-label">${escapeHtml(t(label))}</div></div>`;}
+function renderEmptyReport(message=''){
+  $('#report-label').hidden=true;
+  $('#report-content').innerHTML=`<div class="report-workbench"><div class="empty-state full"><div class="empty-icon">${icon('file')}</div><h3>${escapeHtml(t('noReport'))}</h3><p>${escapeHtml(message||t('noReportHint'))}</p><div class="start-actions"><button type="button" class="button primary" data-import>${escapeHtml(t('openReport'))}</button><button type="button" class="button secondary" data-reload-example>${escapeHtml(t('loadExample'))}</button></div></div></div>`;
+}
+function renderWorkbench(){
+  if(!state.report)return;
+  const scan=currentScan();const issueCount=scan.findings.length;const labels=[['issues','alert',issueCount],['pages','file',scan.pages.length],['links','link',scan.checks.length]];
+  $('#report-workbench').innerHTML=`<div class="workbench-header"><div class="section-tabs" role="tablist" aria-label="${escapeHtml(t('reportNav'))}">${labels.map(([name,iconName,count])=>`<button type="button" role="tab" aria-selected="${state.explorer===name}" class="section-tab ${state.explorer===name?'active':''}" data-explorer="${name}">${icon(iconName)}<span>${escapeHtml(t(name))}</span><span class="count">${number(count)}</span></button>`).join('')}</div><span class="workbench-note">${escapeHtml(t('groupedHint'))}</span></div><div class="workbench-tools">${state.explorer==='issues'?`<div class="filter-tabs" role="tablist" aria-label="${escapeHtml(t('issues'))}">${reportGroups().map(group=>`<button type="button" role="tab" aria-selected="${state.filter===group.group}" class="filter-tab ${state.filter===group.group?'active':''}" data-filter="${group.group}"><span>${escapeHtml(t(group.group==='all'?'allIssues':group.group))}</span><span class="filter-count">${number(group.findings.length)}</span></button>`).join('')}</div>`:`<span class="tiny-label">${escapeHtml(t('allCount',{n:number(state.explorer==='pages'?scan.pages.length:scan.checks.length)}))}</span>`}<label class="search-field">${icon('search')}<input id="report-search" type="search" value="${escapeHtml(state.query)}" placeholder="${escapeHtml(t(state.explorer==='issues'?'searchIssues':state.explorer==='pages'?'searchPages':'searchLinks'))}" aria-label="${escapeHtml(t(state.explorer==='issues'?'searchIssues':state.explorer==='pages'?'searchPages':'searchLinks'))}"></label></div><div id="workbench-results"></div>`;
+  renderResults();
+}
+function renderResults(){
+  if(state.explorer!=='issues'){renderInventory();return;}
+  const query=state.query.trim().toLowerCase();
+  const entries=entriesForFilter().filter(entry=>!query||[findingTitle(entry.finding),entry.finding.rule,entry.finding.targetUrl,entry.finding.sourceUrl,findingDetail(entry),entry.finding.detail,...evidenceFor(entry).map(ref=>`${ref.sourceUrl} ${ref.text} ${ref.snippet}`)].join(' ').toLowerCase().includes(query));
+  if(!entries.some(entry=>entry.key===state.selectedKey))state.selectedKey=entries[0]?.key||null;
+  const selected=entries.find(entry=>entry.key===state.selectedKey);
+  if(!entries.length){
+    const title=query?'emptyIssues':state.filter==='added'?'emptyNew':state.filter==='resolved'?'emptyResolved':state.filter==='notRechecked'?'emptyUnverified':'emptyIssues';
+    $('#workbench-results').innerHTML=`<div class="workbench-body"><div class="empty-state full"><div class="empty-icon">${icon(query?'search':'check')}</div><h3>${escapeHtml(t(title))}</h3><p>${escapeHtml(t(query?'emptySearch':'emptyClean'))}</p>${!query?`<button type="button" class="button ghost" data-explorer="pages">${escapeHtml(t('pages'))}${icon('arrow')}</button>`:''}</div></div>`;return;
+  }
+  $('#workbench-results').innerHTML=`<div class="workbench-body"><div class="issue-list" aria-label="${escapeHtml(t('queueLabel'))}"><div class="list-caption"><span>${escapeHtml(t('queueLabel'))}</span><span>${escapeHtml(t('queueCount',pluralValues(entries.length)))}</span></div>${entries.map(renderIssueRow).join('')}</div><article class="issue-detail" id="issue-detail">${renderIssueDetail(selected)}</article></div>`;
+}
+function renderIssueRow(entry){
+  const f=entry.finding,refs=evidenceFor(entry),check=checkFor(entry),sourceCount=new Set(refs.map(r=>r.sourceUrl)).size||Number(Boolean(f.sourceUrl));
+  const historical=['resolved','notRechecked'].includes(entry.group),tone=historical?entry.group:f.severity;
+  return `<button type="button" class="issue-row ${entry.key===state.selectedKey?'selected':''}" data-issue-key="${entry.key}" aria-pressed="${entry.key===state.selectedKey}"><span class="issue-status ${tone}">${icon(entry.group==='resolved'?'check':entry.group==='notRechecked'?'clock':f.severity==='error'?'alert':'info')}</span><span class="issue-row-main"><span class="issue-row-head"><h3>${escapeHtml(findingTitle(f))}</h3>${icon('chevron').replace('class="icon"','class="icon row-chevron"')}</span><span class="target-path" title="${escapeHtml(f.targetUrl)}">${escapeHtml(displayPath(f.targetUrl))}</span><span class="issue-row-meta">${check?.status?`<span class="mini-status">HTTP ${escapeHtml(check.status)}</span>`:''}<span>${icon('file')}${escapeHtml(t('pageCount',pluralValues(sourceCount)))}</span><span class="severity-label ${f.severity}">${escapeHtml(historical?t(entry.group):severityLabel(f.severity))}</span></span></span></button>`;
+}
+function renderIssueDetail(entry){
+  if(!entry)return '';
+  const f=entry.finding,check=checkFor(entry),refs=evidenceFor(entry);const historical=['resolved','notRechecked'].includes(entry.group);const sourceCount=new Set(refs.map(ref=>ref.sourceUrl)).size;
+  return `<div class="detail-topline"><span class="pill ${entry.group==='resolved'?'success':entry.group==='notRechecked'?'neutral':f.severity==='error'?'error':f.severity==='warning'?'warning':'neutral'}">${icon(entry.group==='resolved'?'check':historical?'clock':f.severity==='error'?'alert':'info')}${escapeHtml(historical?t(entry.group):severityLabel(f.severity))}</span><span class="pill neutral">${escapeHtml(f.rule)}</span><span class="detail-id">${String(entry.index+1).padStart(2,'0')}</span></div>
+    <h2>${escapeHtml(findingTitle(f))}</h2><p class="issue-description">${escapeHtml(findingDetail(entry))}</p>${originalDetail(entry)}
+    ${historical?`<p class="historical-note">${escapeHtml(t(entry.group==='resolved'?'resolvedHint':'notRecheckedHint'))} ${escapeHtml(t('historicalEvidence'))}</p>`:''}
+    <div class="target-box"><div class="tiny-label">${escapeHtml(t('targetLabel'))}</div><div class="target-url-line">${urlLink(f.targetUrl,f.targetUrl)}<button type="button" class="icon-button" data-copy-url="${escapeHtml(f.targetUrl)}" title="${escapeHtml(t('copyUrl'))}">${icon('copy')}</button></div><div class="target-meta"><span>${check?.status?`HTTP ${escapeHtml(check.status)}`:escapeHtml(t('statusUnknown'))}</span>${check?.contentType?`<span>${escapeHtml(check.contentType)}</span>`:''}${check?.reason?`<span>${escapeHtml(check.reason)}</span>`:''}</div>${check?.finalUrl&&stripHash(check.finalUrl)!==stripHash(f.targetUrl)?`<p class="inventory-note">${escapeHtml(t('finalUrl'))}: ${urlLink(check.finalUrl,check.finalUrl)}</p>`:''}${renderRedirects(check)}</div>
+    <div class="fix-card">${icon('arrow')}<div><h3>${escapeHtml(t('suggestedFix'))}</h3><p>${escapeHtml(findingFix(f))}</p></div></div>
+    <section class="evidence-section"><div class="evidence-heading"><h3>${icon('file')}${escapeHtml(t('sourceEvidence'))}${sourceCount?`<span class="pill neutral">${escapeHtml(t('pageCount',pluralValues(sourceCount)))}</span>`:''}</h3><span>${escapeHtml(t('servedHtml'))}</span></div>${refs.length?refs.map((ref,i)=>renderEvidence(ref,i)).join(''):`<div class="no-evidence">${escapeHtml(t('noEvidence'))}${f.sourceUrl?`<p style="margin-top:7px">${urlLink(f.sourceUrl,f.sourceUrl)}</p>`:''}</div>`}</section>
+    <div class="detail-actions"><button type="button" class="button primary" data-copy-brief="${entry.key}">${icon('copy')}${escapeHtml(t('copyFix'))}</button><small>${escapeHtml(t('copyFixHint'))}</small></div>`;
+}
+function renderEvidence(ref,index){
+  const position=Number.isFinite(ref.line)&&ref.line>0?t('line',{n:ref.line}):t('noSourceLine');
+  return `<details class="evidence-card" ${index===0?'open':''}><summary>${icon('chevron')}<span class="evidence-source" title="${escapeHtml(ref.sourceUrl)}">${escapeHtml(displaySite(ref.sourceUrl))}</span><span class="line-tag">${escapeHtml(position)}</span></summary><div class="evidence-card-body"><pre class="source-code"><code>${escapeHtml(ref.snippet)}</code></pre><div class="evidence-info"><span class="evidence-text">${escapeHtml(ref.text||`${ref.tag||''}[${ref.attribute||''}]`)}</span>${urlLink(ref.sourceUrl,t('openSourcePage'),'text-link')}</div></div></details>`;
+}
+function renderRedirects(check){
+  if(!check?.redirectChain?.length)return '';
+  return `<details class="redirect-details"><summary>${escapeHtml(t('redirects'))} (${number(check.redirectChain.length)})</summary><ol class="redirect-chain">${check.redirectChain.map(hop=>`<li><b>${escapeHtml(hop.status??'—')}</b><code>${escapeHtml(hop.url)}${hop.location?` → ${escapeHtml(hop.location)}`:''}</code></li>`).join('')}</ol></details>`;
+}
+
+function renderInventory(){
+  const scan=currentScan(),isPages=state.explorer==='pages',query=state.query.trim().toLowerCase(),all=isPages?scan.pages:scan.checks;
+  const rows=all.filter(row=>!query||(isPages?`${row.url} ${row.finalUrl} ${row.title} ${row.status} ${row.parseState}`:`${row.requestedUrl} ${row.finalUrl} ${row.status} ${row.outcome} ${row.contentType} ${row.reason}`).toLowerCase().includes(query));
+  const refsByTarget=new Map();for(const ref of scan.references){const key=stripHash(ref.targetUrl);refsByTarget.set(key,(refsByTarget.get(key)||0)+1);}
+  let table='';
+  if(isPages){table=`<thead><tr><th>${escapeHtml(t('pageTitle'))}</th><th>${escapeHtml(t('httpStatus'))}</th><th>${escapeHtml(t('parseState'))}</th><th>${escapeHtml(t('references'))}</th><th>${escapeHtml(t('anchors'))}</th></tr></thead><tbody>${rows.map(page=>`<tr><td><span class="inventory-title">${escapeHtml(page.title||displayPath(page.url))}</span>${urlLink(page.url,page.url,'inventory-url')}${page.finalUrl&&page.finalUrl!==page.url?`<span class="inventory-note">→ ${escapeHtml(page.finalUrl)}</span>`:''}</td><td><span class="pill ${(page.status===404||page.status===410||page.status>=500)?'error':(page.status>=200&&page.status<400)?'success':'neutral'}">${escapeHtml(page.status??'—')}</span></td><td><span class="pill ${page.parseState==='complete'?'success':'neutral'}">${escapeHtml(t(page.parseState))}</span></td><td>${number(page.referenceIds.length)}</td><td>${number(page.ids.length)}</td></tr>`).join('')}</tbody>`;}
+  else{table=`<thead><tr><th>${escapeHtml(t('destinationHeader'))}</th><th>${escapeHtml(t('httpStatus'))}</th><th>${escapeHtml(t('resultHeader'))}</th><th>${escapeHtml(t('typeHeader'))}</th></tr></thead><tbody>${rows.map(check=>`<tr><td>${urlLink(check.requestedUrl,check.requestedUrl,'inventory-url')}${check.finalUrl&&check.finalUrl!==check.requestedUrl?`<p class="inventory-note">→ ${escapeHtml(check.finalUrl)}</p>`:''}<p class="inventory-note">${escapeHtml(t('refCount',pluralValues(refsByTarget.get(stripHash(check.requestedUrl))||0)))}${check.reason?` · ${escapeHtml(check.reason)}`:''}</p>${renderRedirects(check)}</td><td><span class="pill ${check.outcome==='broken'?'error':check.outcome==='ok'?'success':'neutral'}">${escapeHtml(check.status??'—')}</span></td><td><span class="pill ${check.outcome==='broken'?'error':check.outcome==='ok'?'success':check.outcome==='unverified'?'warning':'neutral'}">${escapeHtml(t(check.outcome==='unverified'?'unverifiedResult':check.outcome))}</span></td><td>${escapeHtml(check.contentType?.split(';')[0]||'—')}</td></tr>`).join('')}</tbody>`;}
+  $('#workbench-results').innerHTML=`<div class="inventory-wrap">${rows.length?`<table class="inventory-table">${table}</table>`:`<div class="empty-state"><div class="empty-icon">${icon('search')}</div><h3>${escapeHtml(t(isPages?'noPages':'noLinks'))}</h3><p>${escapeHtml(t('emptySearch'))}</p></div>`}</div><div class="table-counts">${escapeHtml(t('showingRows',{visible:number(rows.length),total:number(all.length),kind:t(isPages?'pageRows':'linkRows')}))}</div>`;
+}
+function renderCoverage(scan,base){
+  const c=scan.coverage,config=scan.config||{},notes=[...asArray(c.notes).map(String)];
+  if(c.cancelled)notes.unshift(t('cancelled'));if(c.pageLimitReached)notes.unshift(t('pageLimitHit'));if(c.checkLimitReached)notes.unshift(t('checkLimitHit'));if(base&&!base.coverage.complete)notes.push(t('previousCoverage'));
+  const fields=[[t('startUrl'),scan.startUrl],[t('scopePath'),config.basePath||'/'],[t('pagesLimit'),`${number(c.pagesFetched)} / ${number(config.maxPages||40)}`],[t('checksLimit'),`${number(c.checksPerformed)} / ${number(config.maxChecks||400)}`],[t('externalChecks'),t(config.checkExternal?'enabled':'disabled')],[t('robotsRespected'),t(config.respectRobots!==false?'respected':'notRespected')],[t('skippedCount'),number(c.skipped)],[t('unverified'),number(c.unverified)]];
+  const baseNotes=base?[...asArray(base.coverage.notes)]:[];
+  if(base?.coverage.cancelled)baseNotes.unshift(t('cancelled'));if(base?.coverage.pageLimitReached)baseNotes.unshift(t('pageLimitHit'));if(base?.coverage.checkLimitReached)baseNotes.unshift(t('checkLimitHit'));
+  const baselineBlock=base?`<div class="baseline-coverage"><h4>${escapeHtml(t('baselineCoverage'))} <span class="pill ${base.coverage.complete?'success':'warning'}">${escapeHtml(t(base.coverage.complete?'coverageFinished':'coverageNotFinished'))}</span></h4><p>${escapeHtml(base.startUrl)}</p><p>${escapeHtml(t('pagesChecked'))}: ${number(base.coverage.pagesFetched)} · ${escapeHtml(t('destinations'))}: ${number(base.coverage.checksPerformed)} · ${escapeHtml(t('unverified'))}: ${number(base.coverage.unverified)}</p><ul>${baseNotes.map(note=>`<li>${escapeHtml(note)}</li>`).join('')}</ul></div>`:'';
+  return `<details class="coverage-details" id="coverage-details"><summary>${icon('info')}<span>${escapeHtml(t('coverageTitle'))}</span><span class="coverage-summary-note">${escapeHtml(t('coverageShort'))}</span>${icon('chevron').replace('class="icon"','class="icon chevron"')}</summary><div class="coverage-content"><div><h4>${escapeHtml(t(base?'currentCoverage':'scopeDetails'))} <span class="pill ${c.complete?'success':'warning'}">${escapeHtml(t(c.complete?'coverageFinished':'coverageNotFinished'))}</span></h4><dl>${fields.map(([name,value])=>`<dt>${escapeHtml(name)}</dt><dd style="overflow-wrap:anywhere;max-width:310px;text-align:right">${escapeHtml(value)}</dd>`).join('')}</dl></div><div><h4>${escapeHtml(t('coverageNotes'))}</h4><ul>${notes.length?notes.map(note=>`<li>${escapeHtml(note)}</li>`).join(''):`<li>${escapeHtml(t('noCoverageNotes'))}</li>`}</ul></div>${baselineBlock}<p class="scope-note">${escapeHtml(t('coverageDisclaimer'))}</p></div></details>`;
+}
+
+function openImport(){showInlineError('#import-error','');$('#report-paste').value='';$('#report-file').value='';$('#import-dialog').showModal();}
+function closeImport(){$('#import-dialog').close();}
+async function importFile(file){
+  if(!file)return;
+  try{if(file.size>MAX_IMPORT_BYTES)throw new Error(t('tooLarge'));const report=parseReport(await file.text());setReport(report,{label:file.name});closeImport();setView('report');notify(t('reportLoaded'));}catch(error){showInlineError('#import-error',error.message||t('loadFailed'));}
+}
+function importPasted(){
+  try{const text=$('#report-paste').value.trim();if(!text)throw new Error(t('pasteEmpty'));setReport(parseReport(text));closeImport();setView('report');notify(t('reportLoaded'));}catch(error){showInlineError('#import-error',error.message||t('loadFailed'));}
+}
+
+function requireHttpUrl(text){let url;try{url=new URL(text);}catch{throw new Error(t('urlInvalid'));}if(!['http:','https:'].includes(url.protocol))throw new Error(t('urlInvalid'));if(url.username||url.password)throw new Error(t('urlCredentials'));return url.href;}
+function readScanConfig(){
+  const startUrl=requireHttpUrl($('#current-url').value.trim());let criticalLinks=[];const rules=$('#critical-links').value.trim();
+  if(rules){try{criticalLinks=JSON.parse(rules);}catch{throw new Error(t('criticalInvalid'));}if(!Array.isArray(criticalLinks)||!criticalLinks.every(r=>r&&typeof r.id==='string'&&typeof r.label==='string'&&typeof r.sourcePath==='string'&&typeof r.destination==='string'&&(r.minOccurrences==null||Number.isInteger(r.minOccurrences)&&r.minOccurrences>0)))throw new Error(t('criticalInvalid'));}
+  const config={startUrl,maxPages:Number($('#max-pages').value),maxChecks:Number($('#max-checks').value),concurrency:4,timeoutMs:8000,checkExternal:$('#check-external').checked,allowPrivate:$('#allow-private').checked,respectRobots:$('#respect-robots').checked};
+  if(rules)config.criticalLinks=criticalLinks;
+  const basePath=$('#base-path').value.trim();if(basePath)config.basePath=basePath;
+  let baseline=null;
+  if($('#use-loaded-baseline').checked){if(!state.report)throw new Error(t('noBaseline'));baseline=currentScan();}
+  else if($('#baseline-url').value.trim())baseline={...config,startUrl:requireHttpUrl($('#baseline-url').value.trim())};
+  return {current:config,baseline};
+}
+async function apiRequest(path,options={}){
+  let response;try{response=await fetch(`./api/${path}`,options);}catch{throw new Error(t('connectionFailed'));}
+  let body;try{body=await response.json();}catch{throw new Error(t('requestFailed',{status:response.status}));}
+  if(!response.ok)throw new Error(body.error||t('requestFailed',{status:response.status}));
+  return body;
+}
+async function startScan(event){
+  event.preventDefault();if(state.mode!=='local'){notify(t('scanUnavailable'),true);return;}if(state.running){notify(t('scanInProgress'),true);return;}
+  showInlineError('#scan-error','');
+  try{
+    const payload=readScanConfig();state.running=true;state.cancelling=false;state.job={state:'running',phase:'starting',progress:{}};$('#start-button').disabled=true;renderProgress();$('#progress-panel').scrollIntoView({behavior:'smooth',block:'center'});
+    const job=await apiRequest('jobs',{method:'POST',headers:{'Content-Type':'application/json','X-PageGate-Token':state.token},body:JSON.stringify(payload)});
+    if(!job.id)throw new Error(t('requestFailed',{status:'invalid job'}));
+    state.jobId=job.id;const generation=++state.pollGeneration;pollJob(job.id,generation);
+  }catch(error){state.running=false;state.job={state:'error',progress:{},error:error.message};$('#start-button').disabled=false;showInlineError('#scan-error',error.message);renderProgress();}
+}
+async function pollJob(id,generation){
+  let failures=0;
+  while(state.running&&generation===state.pollGeneration){
+    try{
+      const job=await apiRequest(`jobs/${encodeURIComponent(id)}`);if(generation!==state.pollGeneration)return;failures=0;state.job=job;renderProgress();
+      if(['done','cancelled','error'].includes(job.state)){
+        if(job.report&&!validateReport(job.report))throw new Error(t('invalidReport'));
+        state.running=false;state.cancelling=false;$('#start-button').disabled=false;
+        if(job.report){setReport(job.report,{jobId:id});setView('report');notify(t(job.state==='cancelled'?'scanCancelled':'scanDone'));}
+        if(job.error)showInlineError('#scan-error',job.error);
+        renderProgress();return;
+      }
+    }catch(error){
+      failures++;if(failures>=3){state.running=false;$('#start-button').disabled=false;state.job={...state.job,state:'error',error:error.message};showInlineError('#scan-error',error.message);renderProgress();return;}
+    }
+    await new Promise(resolve=>setTimeout(resolve,800));
+  }
+}
+async function cancelScan(){
+  if(!state.jobId||!state.running||state.cancelling)return;
+  state.cancelling=true;renderProgress();
+  try{await apiRequest(`jobs/${encodeURIComponent(state.jobId)}/cancel`,{method:'POST',headers:{'X-PageGate-Token':state.token}});}catch(error){state.cancelling=false;notify(error.message||t('cancelFailed'),true);renderProgress();}
+}
+function renderProgress(){
+  const panel=$('#progress-panel');if(!state.job){panel.hidden=true;return;}panel.hidden=false;
+  const job=state.job,p=job.progress||{},phase=job.phase||p.phase;const title=job.state==='done'?t('scanDone'):job.state==='cancelled'?t('scanCancelled'):job.state==='error'?t('scanFailed'):phase==='baseline'?t('scanBaseline'):phase==='current'?t('scanCurrent'):phase==='starting'?t('scanStarting'):t('scanRunning');
+  panel.innerHTML=`<div class="progress-heading">${state.running?'<span class="spinner"></span>':`<span class="pill ${job.state==='error'?'error':job.state==='cancelled'?'warning':'success'}">${icon(job.state==='error'?'alert':job.state==='cancelled'?'clock':'check')}</span>`}<div><h2>${escapeHtml(title)}</h2><p>${escapeHtml(job.state==='cancelled'?t('cancelledHint'):p.message||t('boundedHint'))}</p></div>${state.running?`<button class="button danger small" type="button" data-cancel ${state.cancelling?'disabled':''}>${icon('stop')}${escapeHtml(t(state.cancelling?'cancelling':'cancelCheck'))}</button>`:job.report?`<button class="button secondary small" type="button" data-view="report">${escapeHtml(t('viewResults'))}${icon('arrow')}</button>`:''}</div><div class="progress-stats"><div><strong>${number(p.pages)}</strong><span>${escapeHtml(t('progressPages'))}</span></div><div><strong>${number(p.checks)}</strong><span>${escapeHtml(t('progressChecks'))}</span></div><div><strong>${number(p.findings)}</strong><span>${escapeHtml(t('progressFindings'))}</span></div></div><div class="progress-url">${escapeHtml(p.url||t('waitingPage'))}</div>${job.error?`<p class="progress-note">${escapeHtml(job.error)}</p>`:''}${state.running?'<div class="progress-indicator"></div>':''}`;
+}
+
+function markdownSafe(value){return String(value??'').replace(/([\\`*_{}\[\]<>])/g,'\\$1').replace(/\r?\n/g,' ');}
+function codeFence(source){const runs=String(source??'').match(/`+/g)||[];const fence='`'.repeat(Math.max(3,...runs.map(run=>run.length+1)));return `${fence}html\n${source}\n${fence}`;}
+function fixBrief(entry){
+  const f=entry.finding,check=checkFor(entry),refs=evidenceFor(entry);let text=`## ${markdownSafe(findingTitle(f))}\n\n${markdownSafe(findingDetail(entry))}\n\n- ${t('briefRule')}: ${markdownSafe(f.rule)}\n- ${t('briefSeverity')}: ${severityLabel(f.severity)}\n- ${t('targetLabel')}: ${markdownSafe(f.targetUrl)}\n- HTTP: ${check?.status??t('statusUnknown')}\n`;
+  if(check?.finalUrl)text+=`- ${t('finalUrl')}: ${markdownSafe(check.finalUrl)}\n`;
+  if(check?.reason)text+=`- ${t('responseReason')}: ${markdownSafe(check.reason)}\n`;
+  text+=`\n### ${t('briefNext')}\n\n${markdownSafe(findingFix(f))}\n`;
+  if(['resolved','notRechecked'].includes(entry.group))text+=`\n${t('historicalEvidence')}\n`;
+  for(const ref of refs)text+=`\n### ${t('briefEvidence')}\n\n${t('briefSource')}: ${markdownSafe(ref.sourceUrl)}\n\n${Number.isFinite(ref.line)&&ref.line>0?t('line',{n:ref.line}):t('noSourceLine')} · ${t('servedHtml')}\n\n${codeFence(ref.snippet)}\n`;
+  if(!refs.length)text+=`\n${t('noEvidence')}\n${f.sourceUrl?`${t('briefSource')}: ${markdownSafe(f.sourceUrl)}\n`:''}`;
+  return text;
+}
+function makeMarkdown(){
+  const scan=currentScan(),v=verdict();let text=`# ${t('htmlExportTitle')}\n\n**${markdownSafe(v.title)}**\n\n${markdownSafe(v.description)}\n\n${t('current')}: ${markdownSafe(scan.startUrl)}\n`;
+  if(baselineOf(state.report))text+=`${t('baseline')}: ${markdownSafe(baselineOf(state.report).startUrl)}\n`;
+  text+=`${t('briefGenerated')}: ${markdownSafe(scan.finishedAt||scan.startedAt)}\n\n## ${t('briefCoverage')}\n\n${hasIncompleteCoverage()?t('briefIncomplete'):t('briefComplete')}\n\n- ${t('pagesChecked')}: ${scan.coverage.pagesFetched}\n- ${t('destinations')}: ${scan.coverage.checksPerformed}\n- ${t('unverified')}: ${scan.coverage.unverified}\n\n${t('coverageDisclaimer')}\n`;
+  if(state.isDemo)text+=`\n> ${t('demoLabel')} ${t('demoExtra')}\n`;
+  for(const [label,report] of [[t('currentCoverage'),scan],[t('baselineCoverage'),baselineOf(state.report)]]){
+    if(!report)continue;const coverage=report.coverage;
+    text+=`\n### ${label}: ${t(coverage.complete?'coverageFinished':'coverageNotFinished')}\n\n${markdownSafe(report.startUrl)}\n\n- ${t('pagesChecked')}: ${coverage.pagesFetched}\n- ${t('destinations')}: ${coverage.checksPerformed}\n- ${t('unverified')}: ${coverage.unverified}\n`;
+    if(coverage.cancelled)text+=`- ${t('cancelled')}\n`;if(coverage.pageLimitReached)text+=`- ${t('pageLimitHit')}\n`;if(coverage.checkLimitReached)text+=`- ${t('checkLimitHit')}\n`;
+    for(const note of asArray(coverage.notes))text+=`- ${markdownSafe(note)}\n`;
+  }
+  for(const group of reportGroups()){text+=`\n# ${t(group.group==='all'?'allIssues':group.group)} (${group.findings.length})\n\n`;if(!group.findings.length)text+=`${t('noFindings')}\n`;for(let index=0;index<group.findings.length;index++)text+=fixBrief({finding:group.findings[index],scan:group.scan,group:group.group,index})+'\n';}
+  return text;
+}
+function makeHtml(){
+  const scan=currentScan(),v=verdict();const groups=reportGroups().map(group=>`<section><h2>${escapeHtml(t(group.group==='all'?'allIssues':group.group))} <small>${number(group.findings.length)}</small></h2>${group.findings.length?group.findings.map((f,index)=>{const entry={finding:f,scan:group.scan,group:group.group,index},check=checkFor(entry);return `<article><span class="badge">${escapeHtml(severityLabel(f.severity))} · ${escapeHtml(f.rule)}</span><h3>${escapeHtml(findingTitle(f))}</h3><p>${escapeHtml(findingDetail(entry))}</p>${originalDetail(entry)}<dl><dt>${escapeHtml(t('targetLabel'))}</dt><dd>${urlLink(f.targetUrl,f.targetUrl)}</dd><dt>HTTP</dt><dd>${escapeHtml(check?.status??t('statusUnknown'))}</dd></dl>${check?.reason?`<p>${escapeHtml(t('responseReason'))}: ${escapeHtml(check.reason)}</p>`:''}${renderRedirects(check)}<div class="fix"><b>${escapeHtml(t('suggestedFix'))}</b><p>${escapeHtml(findingFix(f))}</p></div>${['resolved','notRechecked'].includes(group.group)?`<p>${escapeHtml(t('historicalEvidence'))}</p>`:''}${evidenceFor(entry).map(ref=>`<h4>${escapeHtml(t('sourceEvidence'))}</h4><p>${urlLink(ref.sourceUrl,ref.sourceUrl)} · ${escapeHtml(Number.isFinite(ref.line)&&ref.line>0?t('line',{n:ref.line}):t('noSourceLine'))}</p><pre><code>${escapeHtml(ref.snippet)}</code></pre>`).join('')}</article>`;}).join(''):`<p>${escapeHtml(t('noFindings'))}</p>`}</section>`).join('');
+  const coverageBlocks=[[t('currentCoverage'),scan],[t('baselineCoverage'),baselineOf(state.report)]].filter(([,report])=>report).map(([label,report])=>`<section><h2>${escapeHtml(label)} <small>${escapeHtml(t(report.coverage.complete?'coverageFinished':'coverageNotFinished'))}</small></h2><p>${escapeHtml(report.startUrl)}</p><p>${escapeHtml(t('pagesChecked'))}: ${number(report.coverage.pagesFetched)} · ${escapeHtml(t('destinations'))}: ${number(report.coverage.checksPerformed)} · ${escapeHtml(t('unverified'))}: ${number(report.coverage.unverified)}</p><ul>${report.coverage.cancelled?`<li>${escapeHtml(t('cancelled'))}</li>`:''}${report.coverage.pageLimitReached?`<li>${escapeHtml(t('pageLimitHit'))}</li>`:''}${report.coverage.checkLimitReached?`<li>${escapeHtml(t('checkLimitHit'))}</li>`:''}${asArray(report.coverage.notes).map(note=>`<li>${escapeHtml(note)}</li>`).join('')}</ul></section>`).join('');
+  return `<!doctype html><html lang="${state.lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"><title>${escapeHtml(t('htmlExportTitle'))}</title><style>body{font:16px/1.65 system-ui,sans-serif;color:#1d2943;background:#f4f5f9;margin:0}main{max-width:1000px;margin:auto;padding:36px 24px}header,section{background:white;border:1px solid #e0e4ed;border-radius:12px;padding:26px;margin-bottom:20px}header{border-top:5px solid #5658df}h1{font-size:30px;letter-spacing:-1px;margin:0 0 12px}h2{font-size:22px;margin:0 0 15px}h3{font-size:18px;margin:9px 0}h4{font-size:12px;margin:19px 0 6px}p{margin:8px 0;color:#6c7890}a{color:#5257c8;overflow-wrap:anywhere}article{padding:20px 0;border-top:1px solid #e9ecf3}article:first-of-type{border-top:0}pre{background:#1c253b;color:#d3daf5;padding:16px;border-radius:7px;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.7 monospace}dl{display:grid;grid-template-columns:120px 1fr;gap:8px}dt{color:#8a94a7;font-size:12px}dd{margin:0;overflow-wrap:anywhere}small{font-size:12px;color:#939caf}table{width:100%;border-collapse:collapse;font-size:12px}td,th{text-align:left;padding:10px 7px;border-bottom:1px solid #e9ecf3;overflow-wrap:anywhere}th{font-size:12px;color:#8994a8}.badge{background:#eef0fb;padding:4px 7px;border-radius:4px;color:#6a7196;font-size:12px}.fix{background:#f0f1fc;border-radius:7px;padding:13px 15px;margin:14px 0}.fix b{font-size:12px}.fixture{background:#fff4dd;padding:9px 12px;border-radius:6px}.muted{color:#8791a4}details{margin-top:10px}.redirect-chain{padding-left:15px}.redirect-chain code{font-size:12px;overflow-wrap:anywhere}.redirect-chain b{margin-right:8px}@media(max-width:600px){main{padding:15px}header,section{padding:18px}dl{grid-template-columns:1fr;gap:3px}h1{font-size:25px}}@media print{body{background:white}header,section{border:0;padding:10px 0}article{break-inside:avoid}a{color:inherit}}</style></head><body><main><header><span class="badge">PAGEGATE · ${escapeHtml(t('brandSub'))}</span><h1>${escapeHtml(v.title)}</h1><p>${escapeHtml(v.description)}</p>${state.isDemo?`<p class="fixture">${escapeHtml(t('demoLabel'))} ${escapeHtml(t('demoExtra'))}</p>`:''}<dl>${baselineOf(state.report)?`<dt>${escapeHtml(t('baseline'))}</dt><dd>${urlLink(baselineOf(state.report).startUrl,baselineOf(state.report).startUrl)}</dd>`:''}<dt>${escapeHtml(t('current'))}</dt><dd>${urlLink(scan.startUrl,scan.startUrl)}</dd><dt>${escapeHtml(t('briefGenerated'))}</dt><dd>${escapeHtml(scan.finishedAt||scan.startedAt)}</dd><dt>${escapeHtml(t('pagesChecked'))}</dt><dd>${number(scan.coverage.pagesFetched)}</dd><dt>${escapeHtml(t('destinations'))}</dt><dd>${number(scan.coverage.checksPerformed)}</dd></dl><p><b>${escapeHtml(hasIncompleteCoverage()?t('briefIncomplete'):t('briefComplete'))}</b></p><p class="muted">${escapeHtml(t('coverageDisclaimer'))}</p></header>${coverageBlocks}${groups}<section><h2>${escapeHtml(t('pages'))}</h2><table><thead><tr><th>${escapeHtml(t('pageTitle'))}</th><th>HTTP</th><th>${escapeHtml(t('parseState'))}</th></tr></thead><tbody>${scan.pages.map(p=>`<tr><td>${escapeHtml(p.title||'')}<br>${urlLink(p.url,p.url)}</td><td>${escapeHtml(p.status??'—')}</td><td>${escapeHtml(t(p.parseState))}</td></tr>`).join('')}</tbody></table></section><section><h2>${escapeHtml(t('links'))}</h2><table><thead><tr><th>${escapeHtml(t('destinationHeader'))}</th><th>HTTP</th><th>${escapeHtml(t('resultHeader'))}</th></tr></thead><tbody>${scan.checks.map(c=>`<tr><td>${urlLink(c.requestedUrl,c.requestedUrl)}${c.reason?`<br>${escapeHtml(c.reason)}`:''}</td><td>${escapeHtml(c.status??'—')}</td><td>${escapeHtml(t(c.outcome==='unverified'?'unverifiedResult':c.outcome))}</td></tr>`).join('')}</tbody></table></section><p class="muted">PageGate ${escapeHtml(scan.toolVersion||'0.1.0')} · ${escapeHtml(t('reportReadOnly'))}</p></main></body></html>`;
+}
+function saveBlob(blob,name){const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=name;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+async function exportReport(format){
+  $('#export-menu').open=false;if(!state.report){notify(t('noExport'),true);return;}
+  const extension=format==='markdown'?'md':format;
+  try{
+    if(state.mode==='local'&&state.exportJobId){const response=await fetch(`./api/jobs/${encodeURIComponent(state.exportJobId)}/export?format=${encodeURIComponent(format)}`);if(!response.ok)throw new Error(t('downloadError'));saveBlob(await response.blob(),`pagegate-report.${extension}`);}
+    else{const value=format==='json'?JSON.stringify(state.report,null,2):format==='markdown'?makeMarkdown():makeHtml();const type=format==='json'?'application/json':format==='markdown'?'text/markdown':'text/html';saveBlob(new Blob([value],{type:`${type};charset=utf-8`}),`pagegate-report.${extension}`);}
+    notify(t('downloaded'));
+  }catch(error){notify(error.message||t('downloadError'),true);}
+}
+
+document.addEventListener('click',async event=>{
+  const button=event.target.closest('button,[data-view]');
+  if(!button)return;
+  if(button.hasAttribute('data-view')){setView(button.dataset.view);return;}
+  if(button.hasAttribute('data-import')){openImport();return;}
+  if(button.hasAttribute('data-copy-command')){await copyText(START_COMMAND);return;}
+  if(button.hasAttribute('data-export')){await exportReport(button.dataset.export);return;}
+  if(button.hasAttribute('data-filter')){state.filter=button.dataset.filter;state.selectedKey=null;renderWorkbench();return;}
+  if(button.hasAttribute('data-explorer')){state.explorer=button.dataset.explorer;state.query='';renderWorkbench();return;}
+  if(button.hasAttribute('data-issue-key')){state.selectedKey=button.dataset.issueKey;renderResults();return;}
+  if(button.hasAttribute('data-copy-url')){await copyText(button.dataset.copyUrl);return;}
+  if(button.hasAttribute('data-copy-brief')){const entry=entriesForFilter().find(e=>e.key===button.dataset.copyBrief);if(entry)await copyText(fixBrief(entry));return;}
+  if(button.hasAttribute('data-open-coverage')){const details=$('#coverage-details');details.open=true;details.scrollIntoView({behavior:'smooth',block:'nearest'});return;}
+  if(button.hasAttribute('data-reload-example')){await loadExample();return;}
+  if(button.hasAttribute('data-cancel')){await cancelScan();return;}
+});
+document.addEventListener('input',event=>{if(event.target.id==='report-search'){state.query=event.target.value;renderResults();}});
+document.addEventListener('keydown',event=>{
+  if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+  const active=event.target;if(active.getAttribute?.('role')!=='tab')return;
+  const tabs=$$('[role="tab"]',active.parentElement);const index=tabs.indexOf(active);if(index<0)return;event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?tabs.length-1:(index+(event.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;tabs[next].click();
+  const selector=tabs[next].dataset.filter?`[data-filter="${tabs[next].dataset.filter}"]`:`[data-explorer="${tabs[next].dataset.explorer}"]`;$(selector)?.focus();
+});
+$('#language-button').addEventListener('click',()=>{state.lang=state.lang==='en'?'ja':'en';try{localStorage.setItem('pagegate-language',state.lang);}catch{}translateStatic();if(state.report)renderReport();else renderEmptyReport();renderProgress();});
+$('#close-import').addEventListener('click',closeImport);
+$('#import-dialog').addEventListener('click',event=>{if(event.target===$('#import-dialog')){const r=event.target.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)closeImport();}});
+$('#report-file').addEventListener('change',event=>importFile(event.target.files?.[0]));
+$('#import-paste').addEventListener('click',importPasted);
+$('#load-demo').addEventListener('click',async()=>{if(await loadExample()){closeImport();setView('report');}});
+$('#file-drop').addEventListener('dragover',event=>{event.preventDefault();event.currentTarget.classList.add('dragover');});
+$('#file-drop').addEventListener('dragleave',event=>{event.currentTarget.classList.remove('dragover');});
+$('#file-drop').addEventListener('drop',event=>{event.preventDefault();event.currentTarget.classList.remove('dragover');importFile(event.dataTransfer.files?.[0]);});
+$('#use-loaded-baseline').addEventListener('change',updateBaselineControl);
+$('#scan-form').addEventListener('submit',startScan);
+document.addEventListener('click',event=>{if(!event.target.closest('#export-menu'))$('#export-menu').open=false;});
+
+async function detectLocalMode(){
+  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),2500);
+  try{const response=await fetch('./api/status',{signal:controller.signal,cache:'no-store'});if(response.ok&&response.headers.get('content-type')?.includes('application/json')){const result=await response.json();if(result.mode==='local'&&typeof result.token==='string'){state.mode='local';state.token=result.token;$('#version-label').textContent=result.version||'0.1.0';}}}catch{}finally{clearTimeout(timeout);renderMode();}
+}
+translateStatic();setView(location.hash==='#scan'?'scan':'report');
+await Promise.allSettled([detectLocalMode(),loadExample({showError:false})]);

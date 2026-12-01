@@ -1,0 +1,49 @@
+name: Check a website
+on:
+  workflow_dispatch:
+    inputs:
+      current_url:
+        description: 'Current or preview URL (https://...)'
+        required: true
+        type: string
+      baseline_url:
+        description: 'Production URL to compare against (optional)'
+        required: false
+        type: string
+      max_pages:
+        description: 'Maximum pages per site'
+        type: choice
+        options: ['40', '100']
+        default: '40'
+      external:
+        description: 'Also check external destinations'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Check the requested website
+        run: node scripts/ci-scan.mjs
+        env:
+          PAGEGATE_CURRENT_URL: ${{ inputs.current_url }}
+          PAGEGATE_BASELINE_URL: ${{ inputs.baseline_url }}
+          PAGEGATE_MAX_PAGES: ${{ inputs.max_pages }}
+          PAGEGATE_EXTERNAL: ${{ inputs.external }}
+      - name: Save report even when problems are found
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pagegate-report
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 14
