@@ -2,13 +2,25 @@
 
 **サイトを更新したときに、今回壊れた場所と、直す場所を見つける道具です。**
 
-本番URLと更新版URLを入れると、切れたリンク・消えたページ・読み込めない画像などを調べます。結果には、参照元ページ、リンクの文字、配信されたHTMLの行番号と抜粋が付きます。
+URLを1本入力して「検査する」を押すと、切れたリンク・消えたページ・読み込めない画像などを調べ、その画面に結果を表示します。同じサイトの前回の結果があれば、その結果と比較できます。参照元ページとリンクの文字を先に示し、必要なときだけHTMLの行番号と抜粋を開けます。
 
 [画面とレポートを見る](https://dcftradingcrypt.github.io/pagegate/) · [English](README.md) · [検査の仕様](docs/checks.md) · [GitHub上位100件の調査](research/TOP100.ja.md)
 
-![PageGateの画面](docs/screenshot-ja.jpg)
+![PageGateの画面](docs/screenshot-start-ja.jpg)
 
-## 使い始める
+## ブラウザで使う
+
+[管理されたWeb版](https://pagegate-check.dcftrading.chatgpt.site)は、所有者のChatGPTアカウントで利用するインスタンスです。アクセス権のあるアカウントで開き、URLを貼って検査します。GitHub Actionsの操作や報告書のダウンロードは不要です。
+
+- `https://`は省略できます。
+- 比較先と詳細設定は、必要なときだけ開きます。
+- 直近10件の結果をそのブラウザへ保存します。履歴から結果を開き直し、「前回と比較して検査」で再検査できます。
+- 検査中はタブを開いたままにしてください。中止した場合は途中までの結果として表示します。
+- Web版は対象URLをサーバーへ送り、サーバーが公開サイトのHTMLを取得します。解析と比較はブラウザで行います。有料AI APIは使いません。
+
+自分の環境へ配置する方法は [Web版の構成と配置](docs/hosted.md) を参照してください。公開GitHub Pagesは、引き続きサンプルと保存済み報告書を閲覧する場所です。
+
+## 自分のPCで使う
 
 Node.js 22以上とGitが入っていれば、WindowsのPowerShell、Mac/Linuxのターミナルで次を実行します。
 
@@ -16,7 +28,7 @@ Node.js 22以上とGitが入っていれば、WindowsのPowerShell、Mac/Linux�
 npx --yes --package=github:dcftradingcrypt/pagegate pagegate serve
 ```
 
-ブラウザで **http://127.0.0.1:4390/** を開きます。日本語へ切り替え、調べたいURLと、比較したい本番URLを入力して開始します。比較せず一つのサイトを調べることもできます。
+ブラウザで **http://127.0.0.1:4390/** を開き、調べたいURLを入れて開始します。比較したい本番URLは、比較の設定を開くと入力できます。Web版と同じ履歴機能が使えます。
 
 このコマンドは、このGitHubリポジトリのコードを取得します。npmで単に `npx pagegate` と実行する案内ではありません。現在、npmの同名パッケージとして公開していません。
 
@@ -98,7 +110,7 @@ node bin/pagegate.mjs scan http://localhost:3000 --allow-private --baseline repo
 
 サイト上の行番号は、**取得したHTMLの行**です。Reactなどの元ソースの行番号を推測して表示することはありません。
 
-公開ページはレポートを見る場所です。実際にURLを検査するには、PC上のアプリかGitHubの実行画面を使います。
+公開GitHub Pagesはレポートを見る場所です。実際のURL検査は、Web版・PC上のアプリ・GitHubの実行画面で利用できます。Web版は公開サイトのみを対象にし、サイト全体の上限は40ページ・400URLです。
 
 ## 開発・検証
 

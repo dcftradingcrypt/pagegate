@@ -2,13 +2,25 @@
 
 **Catch what your website update broke — and see exactly where to fix it.**
 
-Compare a production site with a preview, or check against a saved snapshot. PageGate finds newly broken links, missing pages, missing anchors, and failed assets, then groups them into a repair queue with the referring HTML and line numbers.
+Paste a URL and start a check. Results appear in the same page. Recheck from browser history to compare with the last saved scan, or expand the optional comparison settings to compare production with a preview. PageGate groups broken links, missing pages, anchors, and failed assets into a repair queue. See the link text and source page first; expand the HTML evidence when needed.
 
 [Open the report demo](https://dcftradingcrypt.github.io/pagegate/) · [日本語](README.ja.md) · [How checks work](docs/checks.md) · [GitHub TOP100 research](research/TOP100.ja.md)
 
-![PageGate release report](docs/screenshot-en.jpg)
+![PageGate release report](docs/screenshot-start-en.jpg)
 
-## Start in one command
+## Use the web app
+
+The [managed web instance](https://pagegate-check.dcftrading.chatgpt.site) is private to its owner's ChatGPT account. Authorized visitors can paste a URL and check it in place, without Actions, terminal commands, or report downloads.
+
+- A missing `https://` prefix is filled in automatically.
+- Comparison and advanced options stay collapsed until needed.
+- The last ten scans are saved in that browser. Open a result or recheck against it from history.
+- Keep the tab open during a check. Cancellation leaves an explicitly incomplete result.
+- The web app sends target URLs to its server, which fetches public website HTML. Parsing and comparison run in the browser. It uses no AI API.
+
+See [hosted architecture and deployment](docs/hosted.md) to run your own instance. The public GitHub Pages site remains a sample/report viewer.
+
+## Use it on your computer
 
 Requires **Node.js 22+ and Git**. On Windows, paste this into PowerShell; on macOS/Linux, use your terminal:
 
@@ -16,7 +28,7 @@ Requires **Node.js 22+ and Git**. On Windows, paste this into PowerShell; on mac
 npx --yes --package=github:dcftradingcrypt/pagegate pagegate serve
 ```
 
-Open **http://127.0.0.1:4390/**. Enter your preview/current URL and, optionally, the production URL. Run the check, inspect the newly introduced problems, and export the repair brief.
+Open **http://127.0.0.1:4390/** and paste the URL to check. Optional production comparison is inside the comparison settings. Results and browser history use the same interface as the hosted app.
 
 This command installs from **this GitHub repository**. PageGate is not published under the unqualified `pagegate` name on npm. For a reproducible installation, replace the GitHub reference with a reviewed commit SHA.
 
@@ -117,7 +129,7 @@ Paths are relative to the site's base path. An absolute external destination kee
 - Public targets by default. Local/private sites require `--allow-private`. Credentials in URLs are rejected. It has no authenticated-site or custom-cookie mode.
 - The local server listens only on loopback. Direct DNS/network access is required; HTTP proxy environments are not supported in this first release.
 
-The public demo is a **report viewer**. Its sample comes from real HTTP scans of the included intentionally broken fixture. Arbitrary URL scanning is performed by the local app or the GitHub workflow, not by pretending a static page can bypass browser CORS restrictions.
+The public GitHub Pages demo is a **report viewer**. Its sample comes from real HTTP scans of the included intentionally broken fixture. URL checks run in the hosted app, local app, or GitHub workflow. The hosted app uses a same-origin server endpoint for public HTTP requests and caps a scan at 40 pages and 400 destinations.
 
 ## Export and share
 

@@ -274,7 +274,7 @@ export async function scanSite(input, { signal, onProgress } = {}) {
   if (!config.checkExternal) note('External destinations were listed but not checked.');
   note('Checks use server-delivered HTML and HTTP responses. JavaScript is not executed.');
   const report = {
-    schemaVersion: 1, kind: 'scan', toolVersion: '0.1.0',
+    schemaVersion: 1, kind: 'scan', toolVersion: '0.2.0',
     startUrl: config.startUrl, effectiveOrigin, startedAt, finishedAt: new Date().toISOString(), config,
     pages: [...pages.values()].sort((a, b) => a.url.localeCompare(b.url)),
     checks: [...checks.values()].sort((a, b) => a.requestedUrl.localeCompare(b.requestedUrl)),

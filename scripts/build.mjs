@@ -19,4 +19,4 @@ for (const name of ['app.js','styles.css']) {
   html=html.replaceAll(`"./${name}"`,`"./${versioned}"`).replaceAll(`"${name}"`,`"${versioned}"`);
 }
 await writeFile(path.join(out,'index.html'),html);
-console.log('Built static report viewer in dist/. Scanning runs in the local app.');
+console.log('Built static report viewer in dist/. Scanning runs in the hosted or local app.');

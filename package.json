@@ -1,23 +1,55 @@
 {
   "name": "pagegate",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Catch what your website update broke. Production-to-preview checks with exact link evidence and repair briefs.",
   "type": "module",
-  "bin": { "pagegate": "bin/pagegate.mjs" },
-  "engines": { "node": ">=22" },
+  "bin": {
+    "pagegate": "bin/pagegate.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "start": "node bin/pagegate.mjs serve",
     "test": "node --test",
     "build": "node scripts/build.mjs",
+    "build:hosted": "node scripts/build-hosted.mjs",
     "verify": "npm test && npm run build",
     "demo:generate": "node scripts/generate-demo.mjs"
   },
-  "dependencies": { "ipaddr.js": "2.5.0", "parse5": "8.1.1" },
-  "files": ["bin/", "src/", "web/", "README.md", "README.ja.md", "LICENSE", "examples/contracts.json"],
-  "repository": { "type": "git", "url": "https://github.com/dcftradingcrypt/pagegate.git" },
+  "dependencies": {
+    "ipaddr.js": "2.5.0",
+    "parse5": "8.1.1"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "web/",
+    "README.md",
+    "README.ja.md",
+    "LICENSE",
+    "examples/contracts.json"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dcftradingcrypt/pagegate.git"
+  },
   "homepage": "https://dcftradingcrypt.github.io/pagegate/",
-  "bugs": { "url": "https://github.com/dcftradingcrypt/pagegate/issues" },
-  "keywords": ["broken-links", "website", "qa", "release", "crawler", "preview", "cli"],
-  "license": "MIT"
+  "bugs": {
+    "url": "https://github.com/dcftradingcrypt/pagegate/issues"
+  },
+  "keywords": [
+    "broken-links",
+    "website",
+    "qa",
+    "release",
+    "crawler",
+    "preview",
+    "cli"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
 }

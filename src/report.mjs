@@ -1,5 +1,5 @@
 const MAX_ITEMS = 150000;
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 export const GROUPS = ['added', 'existing', 'resolved', 'notRechecked'];
 const labels = { added: 'New problems', existing: 'Still present', resolved: 'Confirmed resolved', notRechecked: 'Not rechecked' };
 export function validateReport(value) {

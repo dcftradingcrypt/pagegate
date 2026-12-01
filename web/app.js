@@ -17,9 +17,16 @@ const dictionary = {
 Object.assign(dictionary.en,{baselineCoverage:'Baseline coverage',currentCoverage:'Current coverage',coverageFinished:'Complete',coverageNotFinished:'Incomplete',baselineNotes:'Notes from the baseline check',contractInherit:'Leave empty to keep a saved baseline’s rules. Enter [] to remove them.',originalDetail:'Original analyzer message',runOnGitHub:'Run on GitHub',githubAccessNote:'Repository access or your own fork required.'});
 Object.assign(dictionary.ja,{baselineCoverage:'比較元の検査範囲',currentCoverage:'現在の検査範囲',coverageFinished:'完了',coverageNotFinished:'未完了',baselineNotes:'比較元の検査の補足',contractInherit:'空欄なら保存済み比較元のルールを引き継ぎます。[] を入れるとルールを解除します。',originalDetail:'解析結果の原文',runOnGitHub:'GitHubで検査',githubAccessNote:'リポジトリへのアクセス権限、または自分のフォークが必要です。'});
 
-let initialLanguage = 'en';
-try { initialLanguage = localStorage.getItem('pagegate-language') === 'ja' ? 'ja' : 'en'; } catch {}
-const state = { lang:initialLanguage, mode:'static', token:null, report:null, label:'', isDemo:false, view:'report', explorer:'issues', filter:'added', query:'', selectedKey:null, jobId:null, exportJobId:null, job:null, running:false, cancelling:false, pollGeneration:0, toastTimer:null };
+Object.assign(dictionary.en,{
+  scanNav:'Check a website',reportNav:'Results',scanTitle:'Paste a URL. Find what needs fixing.',scanSubtitle:'Check broken links and missing pages, then see exactly where to fix them.',currentUrl:'Website URL',runCheck:'Check website',quickHelp:'A website address is all you need. Results appear here when the check finishes.',comparisonOptions:'Compare with another version',scopeOptions:'Check settings',scopeDefault:'Up to {n} pages',comparePrevious:'Compare with the previous check',previousChecked:'Checked {date}',hostedMode:'Online checker',hostedPrivacy:'PageGate fetches public URLs. Results stay in this browser. Keep this tab open during the check.',localPrivacy:'Checks run on your computer. Results are saved in this browser.',quickBenefitLinks:'Broken links & files',quickBenefitCompare:'Changes since last time',quickBenefitFix:'The exact place to fix',historyTitle:'Recent checks',historyHint:'Your last 10 checks, saved in this browser.',historyEmpty:'Your checks will appear here. Next time, compare with one click.',historyOpen:'View results',historyRecheck:'Compare & check again',historyIssues:'{n} to fix',historyUnknown:'{n} unverified',historyClear:'No confirmed errors',historyTemporary:'History could not be saved on this browser. You can still view and export the result.',recheck:'Check again',onlineOpen:'Open the web app',onlineAccess:'Access permission is required for this hosted app. The source and local app are open to everyone.',onlineTitle:'Check a website without installing anything.',onlineText:'Open the online checker, enter your URL, and read the results on the same screen.',localAlternative:'Use the app on your computer',localReport:'Website check',connectionFailed:'PageGate could not be reached. Check your connection and try again.',runFailed:'The check could not finish. Your earlier results are still available.',historySaved:'Saved in this browser',historySession:'Available in this session',showHtml:'Show HTML details',noReport:'Your results will appear here',noReportHint:'Start with a website URL, or open a saved report.',viewExample:'See an example',staticCallout:'The online checker is ready to use.',retainedResults:'Previous results remain available while the new check runs.'
+});
+Object.assign(dictionary.ja,{
+  scanNav:'サイトを検査',reportNav:'検査結果',scanTitle:'URLを入れて、直す場所を確認。',scanSubtitle:'リンク切れや消えたページを見つけ、修正に必要な情報をその場で確認できます。',currentUrl:'検査するサイトのURL',runCheck:'検査する',quickHelp:'サイトのアドレスだけで始められます。終わると、この画面に結果が出ます。',comparisonOptions:'別のサイト・更新前の状態と比べる',scopeOptions:'検査の設定',scopeDefault:'最大{n}ページ',comparePrevious:'前回の結果と比較する',previousChecked:'前回の検査：{date}',hostedMode:'オンラインで検査',hostedPrivacy:'PageGateが公開URLを取得し、結果はこのブラウザーに保存します。検査中はこのタブを開いておいてください。',localPrivacy:'このパソコンで検査し、結果はこのブラウザーに保存します。',quickBenefitLinks:'リンク・ファイルの取得失敗',quickBenefitCompare:'前回から増えた問題',quickBenefitFix:'修正する場所と手がかり',historyTitle:'最近の検査',historyHint:'直近10件を、このブラウザーに保存します。',historyEmpty:'検査すると、ここに履歴が残ります。次回はワンクリックで比較できます。',historyOpen:'結果を見る',historyRecheck:'前回と比較して検査',historyIssues:'要修正 {n}件',historyUnknown:'未確認 {n}件',historyClear:'確定エラーなし',historyTemporary:'このブラウザーには履歴を保存できませんでした。今回の結果は表示・書き出しできます。',recheck:'もう一度検査',onlineOpen:'Web版を開く',onlineAccess:'Web版の利用にはアクセス権が必要です。ソースとPC版は一般公開しています。',onlineTitle:'インストールせず、サイトを検査。',onlineText:'オンライン版を開いてURLを入れると、その場で検査結果を見られます。',localAlternative:'自分のパソコンで使う場合',localReport:'サイトの検査結果',connectionFailed:'PageGateに接続できませんでした。接続を確認して、もう一度お試しください。',runFailed:'検査を完了できませんでした。以前の結果はそのまま残っています。',historySaved:'このブラウザーに保存済み',historySession:'この画面の履歴',showHtml:'HTMLの詳細を見る',severityError:'要修正',severityWarning:'要確認',severityInfo:'補足',sourceEvidence:'このリンクがある場所',servedHtml:'HTMLの詳細も確認できます',ruleHttp:'リンク先が見つかりません',ruleServer:'リンク先のサーバーがエラーを返しました',ruleRoute:'以前あったページが見つかりません',ruleAnchor:'ページ内の移動先が見つかりません',ruleCritical:'必要なリンクが見つかりません',noReport:'検査結果がここに表示されます',noReportHint:'サイトのURLを入れて検査するか、保存済みの結果を開いてください。',viewExample:'結果のサンプルを見る',staticCallout:'オンライン版ですぐに検査できます。',retainedResults:'検査中も、以前の結果を確認できます。'
+});
+
+let initialLanguage = navigator.language?.startsWith('ja') ? 'ja' : 'en';
+try { const savedLanguage=localStorage.getItem('pagegate-language');if(['ja','en'].includes(savedLanguage))initialLanguage=savedLanguage; } catch {}
+const state = { lang:initialLanguage, mode:'static', token:null, report:null, label:'', isDemo:false, view:'scan', history:[], historyPersistent:true, forcedBaseline:null, inheritedBasePath:null, hostedController:null, explorer:'issues', filter:'added', query:'', selectedKey:null, jobId:null, exportJobId:null, job:null, running:false, cancelling:false, pollGeneration:0, toastTimer:null };
 const t = (key, values = {}) => (dictionary[state.lang][key] ?? dictionary.en[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? ''));
 const pluralValues = n => ({n:number(n),plural:Number(n) === 1 ? '' : 's'});
 const scanOf = report => report?.kind === 'comparison' ? report.current : report;
@@ -69,6 +76,82 @@ function findingDetail(entry){
 }
 function originalDetail(entry){return state.lang==='ja'&&entry.finding.detail&&ruleMap[entry.finding.rule]?`<details class="raw-detail"><summary>${escapeHtml(t('originalDetail'))}</summary><p>${escapeHtml(entry.finding.detail)}</p></details>`:'';}
 
+let historyDbPromise;
+function openHistoryDb(){
+  if(historyDbPromise)return historyDbPromise;
+  historyDbPromise=new Promise((resolve,reject)=>{
+    if(!globalThis.indexedDB){reject(new Error('History storage unavailable'));return;}
+    const request=indexedDB.open('pagegate-history',1);
+    request.onupgradeneeded=()=>{if(!request.result.objectStoreNames.contains('checks'))request.result.createObjectStore('checks',{keyPath:'id'});};
+    request.onsuccess=()=>resolve(request.result);
+    request.onerror=()=>reject(request.error||new Error('History storage unavailable'));
+    request.onblocked=()=>reject(new Error('History storage blocked'));
+  });
+  return historyDbPromise;
+}
+function cleanHistory(entries){
+  return entries.filter(entry=>entry&&typeof entry.id==='string'&&typeof entry.createdAt==='string'&&validateReport(entry.report))
+    .sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).slice(0,10);
+}
+async function loadHistory(){
+  try{
+    const db=await openHistoryDb();
+    const entries=await new Promise((resolve,reject)=>{const request=db.transaction('checks','readonly').objectStore('checks').getAll();request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
+    state.history=cleanHistory([...state.history,...entries.filter(entry=>!state.history.some(current=>current.id===entry.id))]);
+  }catch{state.historyPersistent=false;}
+  renderHistory();updatePreviousBaseline();
+}
+async function rememberScan(report){
+  const entry={id:globalThis.crypto?.randomUUID?.()||`${Date.now()}-${Math.random().toString(36).slice(2)}`,createdAt:scanOf(report).finishedAt||new Date().toISOString(),report};
+  state.history=cleanHistory([entry,...state.history]);renderHistory();updatePreviousBaseline();
+  try{
+    const db=await openHistoryDb();
+    const saved=await new Promise((resolve,reject)=>{
+      const transaction=db.transaction('checks','readwrite'),store=transaction.objectStore('checks');let items;
+      const request=store.getAll();
+      request.onsuccess=()=>{
+        items=cleanHistory([entry,...request.result.filter(item=>item.id!==entry.id)]);
+        const keep=new Set(items.map(item=>item.id));for(const old of request.result)if(!keep.has(old.id))store.delete(old.id);store.put(entry);
+      };
+      transaction.oncomplete=()=>resolve(items);
+      transaction.onerror=()=>reject(transaction.error);transaction.onabort=()=>reject(transaction.error);
+    });
+    state.history=saved;state.historyPersistent=true;
+  }catch{state.historyPersistent=false;}
+  renderHistory();updatePreviousBaseline();
+}
+function matchingPrevious(){
+  let url;try{url=requireHttpUrl($('#current-url').value);}catch{return null;}
+  if(state.forcedBaseline&&stripHash(state.forcedBaseline.startUrl)===url)return state.forcedBaseline;
+  return scanOf(state.history.find(entry=>stripHash(scanOf(entry.report).startUrl)===url)?.report)||null;
+}
+function updatePreviousBaseline(){
+  const previous=matchingPrevious(),row=$('#previous-baseline-row');
+  row.hidden=!previous;
+  const manual=$('#use-loaded-baseline').checked||!!$('#baseline-url').value.trim();
+  $('#use-previous-baseline').disabled=manual;
+  row.classList.toggle('muted',manual);
+  $('#previous-baseline-hint').textContent=previous?t('previousChecked',{date:dateLabel(previous.finishedAt||previous.startedAt)}):'';
+}
+function renderHistory(){
+  const panel=$('#history-panel');panel.hidden=state.mode==='static'&&!state.history.length;
+  panel.innerHTML=`<div class="history-heading"><div><h2 id="history-title">${icon('clock')}${escapeHtml(t('historyTitle'))}</h2><p>${escapeHtml(t(state.historyPersistent?'historyHint':'historyTemporary'))}</p></div><span class="history-count">${number(state.history.length)} / 10</span></div>${state.history.length?`<div class="history-list">${state.history.map(entry=>{
+    const report=scanOf(entry.report),errors=report.findings.filter(finding=>finding.severity==='error').length,unknown=report.coverage.unverified;
+    return `<article class="history-row"><div class="history-site"><strong title="${escapeHtml(report.startUrl)}">${escapeHtml(displaySite(report.startUrl))}</strong><span>${escapeHtml(dateLabel(entry.createdAt))} · ${escapeHtml(t('pageCount',pluralValues(report.coverage.pagesFetched)))}</span></div><div class="history-status"><span class="pill ${errors?'error':report.coverage.complete?'success':'warning'}">${escapeHtml(errors?t('historyIssues',{n:number(errors)}):report.coverage.complete?t('historyClear'):t('coverageNotFinished'))}</span>${unknown?`<span>${escapeHtml(t('historyUnknown',{n:number(unknown)}))}</span>`:''}</div><div class="history-actions"><button class="button secondary small" type="button" data-history-open="${escapeHtml(entry.id)}">${escapeHtml(t('historyOpen'))}</button>${state.mode!=='static'?`<button class="button subtle small" type="button" data-history-recheck="${escapeHtml(entry.id)}" ${state.running?'disabled':''}>${escapeHtml(t('historyRecheck'))}</button>`:''}</div></article>`;
+  }).join('')}</div>`:`<p class="history-empty">${escapeHtml(t('historyEmpty'))}</p>`}`;
+}
+async function recheckScan(scan){
+  if(state.running){setView('scan');notify(t('scanInProgress'));return;}
+  const config=scan.config||{};
+  $('#current-url').value=scan.startUrl;$('#baseline-url').value='';$('#use-loaded-baseline').checked=false;$('#use-previous-baseline').checked=true;
+  for(const [key,id,fallback] of [['maxPages','max-pages',40],['maxChecks','max-checks',400]]){$(`#${id}`).value=String(Math.min(Number(config[key])||fallback,Number($(`#${id}`).max)));}
+  $('#check-external').checked=!!config.checkExternal;$('#allow-private').checked=state.mode==='local'&&!!config.allowPrivate;$('#respect-robots').checked=config.respectRobots!==false;
+  const defaultPath=new URL('.',scan.startUrl).pathname;
+  const inheritedPath=config.basePath&&config.basePath!==defaultPath?config.basePath:'';
+  $('#base-path').value=inheritedPath;state.inheritedBasePath=inheritedPath||null;$('#critical-links').value=Array.isArray(config.criticalLinks)?JSON.stringify(config.criticalLinks,null,2):'';
+  state.forcedBaseline=scan;updateBaselineControl();$('#scope-default').textContent=t('scopeDefault',{n:$('#max-pages').value});setView('scan');await startScan();
+}
+
 function translateStatic(){
   document.documentElement.lang=state.lang;
   document.title=state.lang==='ja'?'PageGate — 公開前に、直す場所を確認':'PageGate — Check what changed';
@@ -90,12 +173,23 @@ function setView(view){
 }
 
 function renderMode(){
-  const local=state.mode==='local';
-  $('#mode-pill').classList.toggle('local',local);
-  $('#mode-pill').innerHTML=`<i></i><span>${escapeHtml(t(local?'localMode':'staticMode'))}</span>`;
-  $('#static-callout').hidden=local;
-  $('#static-start').hidden=local;
-  $('#local-start').hidden=!local;
+  const active=state.mode!=='static',hosted=state.mode==='hosted';
+  $('#mode-pill').classList.toggle('local',active);
+  $('#mode-pill').innerHTML=`<i></i><span>${escapeHtml(t(hosted?'hostedMode':active?'localMode':'staticMode'))}</span>`;
+  $('#static-callout').hidden=active;
+  $('#static-start').hidden=active;
+  $('#local-start').hidden=!active;
+  $('#quick-benefits').hidden=!active;
+  $('#private-address-option').hidden=hosted;
+  if(hosted)$('#allow-private').checked=false;
+  $('#scan-privacy').textContent=t(hosted?'hostedPrivacy':'localPrivacy');
+  $('#scope-default').textContent=t('scopeDefault',{n:$('#max-pages').value});
+  $('[data-recheck-current]').hidden=!active||!state.report||state.isDemo;
+  const online=safeUrl($('meta[name="pagegate-app-url"]')?.content);
+  $$('[data-online-link]').forEach(link=>{link.hidden=!online;if(online)link.href=online;});
+  $('#online-start').hidden=!online;
+  $('#local-setup').open=!online;
+  renderHistory();
 }
 
 function notify(message,error=false){
@@ -145,7 +239,7 @@ function parseReport(text){
 }
 function setReport(report,{label='',isDemo=false,jobId=null}={}){
   state.report=report;state.label=label;state.isDemo=isDemo||report.example?.source==='fixture';state.exportJobId=jobId;state.explorer='issues';state.filter=report.kind==='comparison'?'added':'all';state.query='';state.selectedKey=null;
-  renderReport();updateBaselineControl();
+  renderReport();updateBaselineControl();$('[data-recheck-current]').hidden=state.mode==='static'||state.isDemo;
 }
 function updateBaselineControl(){
   const checkbox=$('#use-loaded-baseline');checkbox.disabled=!state.report;
@@ -153,6 +247,7 @@ function updateBaselineControl(){
   $('#baseline-url').disabled=checkbox.checked;
   $('#baseline-url').required=false;
   $('#loaded-baseline-hint').textContent=state.report?t('loadedBaseline',{url:currentScan().startUrl}):t('useLoadedHint');
+  updatePreviousBaseline();
 }
 
 async function loadExample({showError=true}={}){
@@ -195,7 +290,7 @@ function renderReport(){
   if(!state.report){renderEmptyReport();return;}
   const scan=currentScan(),base=baselineOf(state.report),v=verdict(),cov=scan.coverage;
   const label=$('#report-label');label.hidden=false;
-  label.innerHTML=state.isDemo?`<span class="demo-tag">${escapeHtml(t('demoTag'))}</span>${icon('info')}<span><strong>${escapeHtml(t('demoLabel'))}</strong> ${escapeHtml(t('demoExtra'))}</span><button type="button" data-reload-example>${escapeHtml(t('reloadExample'))}</button>`:`${icon('file')}<span>${escapeHtml(state.exportJobId?t('localReport'):t('loadedFile'))}${state.label?`: <strong>${escapeHtml(state.label)}</strong>`:''} · ${escapeHtml(t('reportReadOnly'))}</span>`;
+  label.innerHTML=state.isDemo?`<span class="demo-tag">${escapeHtml(t('demoTag'))}</span>${icon('info')}<span><strong>${escapeHtml(t('demoLabel'))}</strong> ${escapeHtml(t('demoExtra'))}</span><button type="button" data-reload-example>${escapeHtml(t('reloadExample'))}</button>`:`${icon('file')}<span>${escapeHtml(state.exportJobId||state.job?.report===state.report?t('localReport'):t('loadedFile'))}${state.label?`: <strong>${escapeHtml(state.label)}</strong>`:''} · ${escapeHtml(t('reportReadOnly'))}</span>`;
   $('#report-content').innerHTML=`
     <section class="report-summary" aria-label="${escapeHtml(t('reportTitle'))}">
       <div class="verdict-main ${v.tone}"><div class="verdict-icon">${icon(v.icon)}</div><div><div class="verdict-eyebrow">${escapeHtml(v.eyebrow)}</div><h2>${escapeHtml(v.title)}</h2><p>${escapeHtml(v.description)}</p></div></div>
@@ -248,7 +343,7 @@ function renderIssueDetail(entry){
 }
 function renderEvidence(ref,index){
   const position=Number.isFinite(ref.line)&&ref.line>0?t('line',{n:ref.line}):t('noSourceLine');
-  return `<details class="evidence-card" ${index===0?'open':''}><summary>${icon('chevron')}<span class="evidence-source" title="${escapeHtml(ref.sourceUrl)}">${escapeHtml(displaySite(ref.sourceUrl))}</span><span class="line-tag">${escapeHtml(position)}</span></summary><div class="evidence-card-body"><pre class="source-code"><code>${escapeHtml(ref.snippet)}</code></pre><div class="evidence-info"><span class="evidence-text">${escapeHtml(ref.text||`${ref.tag||''}[${ref.attribute||''}]`)}</span>${urlLink(ref.sourceUrl,t('openSourcePage'),'text-link')}</div></div></details>`;
+  return `<details class="evidence-card" ${index===0?'open':''}><summary>${icon('chevron')}<span class="evidence-source" title="${escapeHtml(ref.sourceUrl)}">${escapeHtml(displaySite(ref.sourceUrl))}</span><span class="line-tag">${escapeHtml(position)}</span></summary><div class="evidence-card-body"><div class="evidence-info"><span class="evidence-text">${escapeHtml(ref.text||`${ref.tag||''}[${ref.attribute||''}]`)}</span>${urlLink(ref.sourceUrl,t('openSourcePage'),'text-link')}</div><details class="html-evidence"><summary>${escapeHtml(t('showHtml'))}</summary><pre class="source-code"><code>${escapeHtml(ref.snippet)}</code></pre></details></div></details>`;
 }
 function renderRedirects(check){
   if(!check?.redirectChain?.length)return '';
@@ -284,7 +379,15 @@ function importPasted(){
   try{const text=$('#report-paste').value.trim();if(!text)throw new Error(t('pasteEmpty'));setReport(parseReport(text));closeImport();setView('report');notify(t('reportLoaded'));}catch(error){showInlineError('#import-error',error.message||t('loadFailed'));}
 }
 
-function requireHttpUrl(text){let url;try{url=new URL(text);}catch{throw new Error(t('urlInvalid'));}if(!['http:','https:'].includes(url.protocol))throw new Error(t('urlInvalid'));if(url.username||url.password)throw new Error(t('urlCredentials'));return url.href;}
+function requireHttpUrl(text){
+  let value=String(text).trim();
+  if(value.startsWith('//'))value=`https:${value}`;
+  else if(!/^[a-z][a-z\d+.-]*:/i.test(value)||/^[^/:?#]+:\d+(?:[/?#]|$)/.test(value))value=`https://${value}`;
+  let url;try{url=new URL(value);}catch{throw new Error(t('urlInvalid'));}
+  if(!['http:','https:'].includes(url.protocol))throw new Error(t('urlInvalid'));
+  if(url.username||url.password)throw new Error(t('urlCredentials'));
+  url.hash='';return url.href;
+}
 function readScanConfig(){
   const startUrl=requireHttpUrl($('#current-url').value.trim());let criticalLinks=[];const rules=$('#critical-links').value.trim();
   if(rules){try{criticalLinks=JSON.parse(rules);}catch{throw new Error(t('criticalInvalid'));}if(!Array.isArray(criticalLinks)||!criticalLinks.every(r=>r&&typeof r.id==='string'&&typeof r.label==='string'&&typeof r.sourcePath==='string'&&typeof r.destination==='string'&&(r.minOccurrences==null||Number.isInteger(r.minOccurrences)&&r.minOccurrences>0)))throw new Error(t('criticalInvalid'));}
@@ -293,7 +396,9 @@ function readScanConfig(){
   const basePath=$('#base-path').value.trim();if(basePath)config.basePath=basePath;
   let baseline=null;
   if($('#use-loaded-baseline').checked){if(!state.report)throw new Error(t('noBaseline'));baseline=currentScan();}
-  else if($('#baseline-url').value.trim())baseline={...config,startUrl:requireHttpUrl($('#baseline-url').value.trim())};
+  else if($('#baseline-url').value.trim()){baseline={...config,startUrl:requireHttpUrl($('#baseline-url').value.trim())};delete baseline.basePath;}
+  else if($('#use-previous-baseline').checked)baseline=matchingPrevious();
+  if(state.mode==='hosted')config.allowPrivate=false;
   return {current:config,baseline};
 }
 async function apiRequest(path,options={}){
@@ -303,14 +408,27 @@ async function apiRequest(path,options={}){
   return body;
 }
 async function startScan(event){
-  event.preventDefault();if(state.mode!=='local'){notify(t('scanUnavailable'),true);return;}if(state.running){notify(t('scanInProgress'),true);return;}
+  event?.preventDefault();if(state.mode==='static'){notify(t('scanUnavailable'),true);return;}if(state.running){notify(t('scanInProgress'),true);return;}
   showInlineError('#scan-error','');
   try{
-    const payload=readScanConfig();state.running=true;state.cancelling=false;state.job={state:'running',phase:'starting',progress:{}};$('#start-button').disabled=true;renderProgress();$('#progress-panel').scrollIntoView({behavior:'smooth',block:'center'});
+    const payload=readScanConfig();$('#current-url').value=payload.current.startUrl;
+    state.running=true;state.cancelling=false;state.jobId=null;state.job={state:'running',phase:'starting',progress:{}};$('#start-button').disabled=true;renderHistory();renderProgress();setView('scan');$('#progress-panel').scrollIntoView({behavior:'smooth',block:'nearest'});
+    if(state.mode==='hosted'){
+      const controller=new AbortController();state.hostedController=controller;
+      const {runHostedCheck}=await import('./runner.js');
+      const report=await runHostedCheck(payload,{signal:controller.signal,onProgress:progress=>{state.job={state:'running',phase:progress.phase,progress};renderProgress();}});
+      if(!validateReport(report))throw new Error(t('invalidReport'));
+      const cancelled=controller.signal.aborted;
+      state.job={...state.job,state:cancelled?'cancelled':'done',report};state.running=false;state.cancelling=false;state.hostedController=null;$('#start-button').disabled=false;
+      finishScan(report,{cancelled});renderProgress();return;
+    }
     const job=await apiRequest('jobs',{method:'POST',headers:{'Content-Type':'application/json','X-PageGate-Token':state.token},body:JSON.stringify(payload)});
     if(!job.id)throw new Error(t('requestFailed',{status:'invalid job'}));
-    state.jobId=job.id;const generation=++state.pollGeneration;pollJob(job.id,generation);
-  }catch(error){state.running=false;state.job={state:'error',progress:{},error:error.message};$('#start-button').disabled=false;showInlineError('#scan-error',error.message);renderProgress();}
+    state.jobId=job.id;if(state.cancelling){state.cancelling=false;await cancelScan();}const generation=++state.pollGeneration;pollJob(job.id,generation);
+  }catch(error){state.running=false;state.cancelling=false;state.hostedController=null;state.job={state:'error',progress:state.job?.progress||{},error:error.message||t('runFailed')};$('#start-button').disabled=false;showInlineError('#scan-error',state.job.error);renderHistory();renderProgress();}
+}
+function finishScan(report,{jobId=null,cancelled=false}={}){
+  state.forcedBaseline=null;setReport(report,{jobId});void rememberScan(report);setView('report');notify(t(cancelled?'scanCancelled':'scanDone'));renderHistory();
 }
 async function pollJob(id,generation){
   let failures=0;
@@ -320,25 +438,28 @@ async function pollJob(id,generation){
       if(['done','cancelled','error'].includes(job.state)){
         if(job.report&&!validateReport(job.report))throw new Error(t('invalidReport'));
         state.running=false;state.cancelling=false;$('#start-button').disabled=false;
-        if(job.report){setReport(job.report,{jobId:id});setView('report');notify(t(job.state==='cancelled'?'scanCancelled':'scanDone'));}
+        if(job.report)finishScan(job.report,{jobId:id,cancelled:job.state==='cancelled'});
         if(job.error)showInlineError('#scan-error',job.error);
-        renderProgress();return;
+        renderHistory();renderProgress();return;
       }
     }catch(error){
-      failures++;if(failures>=3){state.running=false;$('#start-button').disabled=false;state.job={...state.job,state:'error',error:error.message};showInlineError('#scan-error',error.message);renderProgress();return;}
+      failures++;if(failures>=3){state.running=false;state.cancelling=false;$('#start-button').disabled=false;state.job={...state.job,state:'error',error:error.message};showInlineError('#scan-error',error.message);renderHistory();renderProgress();return;}
     }
     await new Promise(resolve=>setTimeout(resolve,800));
   }
 }
 async function cancelScan(){
-  if(!state.jobId||!state.running||state.cancelling)return;
+  if(!state.running||state.cancelling)return;
   state.cancelling=true;renderProgress();
-  try{await apiRequest(`jobs/${encodeURIComponent(state.jobId)}/cancel`,{method:'POST',headers:{'X-PageGate-Token':state.token}});}catch(error){state.cancelling=false;notify(error.message||t('cancelFailed'),true);renderProgress();}
+  if(state.mode==='hosted'){state.hostedController?.abort();return;}
+  if(!state.jobId)return;
+  try{await apiRequest(`jobs/${encodeURIComponent(state.jobId)}/cancel`,{method:'POST',headers:{'Content-Type':'application/json','X-PageGate-Token':state.token},body:'{}'});}catch(error){state.cancelling=false;notify(error.message||t('cancelFailed'),true);renderProgress();}
 }
 function renderProgress(){
-  const panel=$('#progress-panel');if(!state.job){panel.hidden=true;return;}panel.hidden=false;
-  const job=state.job,p=job.progress||{},phase=job.phase||p.phase;const title=job.state==='done'?t('scanDone'):job.state==='cancelled'?t('scanCancelled'):job.state==='error'?t('scanFailed'):phase==='baseline'?t('scanBaseline'):phase==='current'?t('scanCurrent'):phase==='starting'?t('scanStarting'):t('scanRunning');
-  panel.innerHTML=`<div class="progress-heading">${state.running?'<span class="spinner"></span>':`<span class="pill ${job.state==='error'?'error':job.state==='cancelled'?'warning':'success'}">${icon(job.state==='error'?'alert':job.state==='cancelled'?'clock':'check')}</span>`}<div><h2>${escapeHtml(title)}</h2><p>${escapeHtml(job.state==='cancelled'?t('cancelledHint'):p.message||t('boundedHint'))}</p></div>${state.running?`<button class="button danger small" type="button" data-cancel ${state.cancelling?'disabled':''}>${icon('stop')}${escapeHtml(t(state.cancelling?'cancelling':'cancelCheck'))}</button>`:job.report?`<button class="button secondary small" type="button" data-view="report">${escapeHtml(t('viewResults'))}${icon('arrow')}</button>`:''}</div><div class="progress-stats"><div><strong>${number(p.pages)}</strong><span>${escapeHtml(t('progressPages'))}</span></div><div><strong>${number(p.checks)}</strong><span>${escapeHtml(t('progressChecks'))}</span></div><div><strong>${number(p.findings)}</strong><span>${escapeHtml(t('progressFindings'))}</span></div></div><div class="progress-url">${escapeHtml(p.url||t('waitingPage'))}</div>${job.error?`<p class="progress-note">${escapeHtml(job.error)}</p>`:''}${state.running?'<div class="progress-indicator"></div>':''}`;
+  $('#scan-form').setAttribute('aria-busy',String(state.running));
+  const panel=$('#progress-panel');if(!state.job||!state.running&&['done','cancelled'].includes(state.job.state)){panel.hidden=true;return;}panel.hidden=false;
+  const job=state.job,p=job.progress||{},phase=job.phase||p.phase;const progressUrl=p.url||scanOf(job.report)?.startUrl||(state.running?t('waitingPage'):'');const title=job.state==='done'?t('scanDone'):job.state==='cancelled'?t('scanCancelled'):job.state==='error'?t('scanFailed'):phase==='baseline'?t('scanBaseline'):phase==='current'?t('scanCurrent'):phase==='starting'?t('scanStarting'):t('scanRunning');
+  panel.innerHTML=`<div class="progress-heading">${state.running?'<span class="spinner"></span>':`<span class="pill ${job.state==='error'?'error':job.state==='cancelled'?'warning':'success'}">${icon(job.state==='error'?'alert':job.state==='cancelled'?'clock':'check')}</span>`}<div><h2>${escapeHtml(title)}</h2><p>${escapeHtml(job.state==='cancelled'?t('cancelledHint'):job.state==='done'?t('scanDone'):t('boundedHint'))}</p></div>${state.running?`<button class="button danger small" type="button" data-cancel ${state.cancelling?'disabled':''}>${icon('stop')}${escapeHtml(t(state.cancelling?'cancelling':'cancelCheck'))}</button>`:job.report?`<button class="button secondary small" type="button" data-view="report">${escapeHtml(t('viewResults'))}</button>`:''}</div><div class="progress-stats"><div><strong>${number(p.pages)}</strong><span>${escapeHtml(t('progressPages'))}</span></div><div><strong>${number(p.checks)}</strong><span>${escapeHtml(t('progressChecks'))}</span></div><div><strong>${number(p.findings)}</strong><span>${escapeHtml(t('progressFindings'))}</span></div></div>${progressUrl?`<div class="progress-url">${escapeHtml(progressUrl)}</div>`:''}${job.error?`<p class="progress-note">${escapeHtml(job.error)}</p>`:''}${state.running?'<div class="progress-indicator"></div>':''}`;
 }
 
 function markdownSafe(value){return String(value??'').replace(/([\\`*_{}\[\]<>])/g,'\\$1').replace(/\r?\n/g,' ');}
@@ -387,6 +508,10 @@ document.addEventListener('click',async event=>{
   const button=event.target.closest('button,[data-view]');
   if(!button)return;
   if(button.hasAttribute('data-view')){setView(button.dataset.view);return;}
+  if(button.hasAttribute('data-history-open')){const entry=state.history.find(item=>item.id===button.dataset.historyOpen);if(entry){setReport(entry.report,{label:t(state.historyPersistent?'historySaved':'historySession')});setView('report');}return;}
+  if(button.hasAttribute('data-history-recheck')){const entry=state.history.find(item=>item.id===button.dataset.historyRecheck);if(entry)await recheckScan(scanOf(entry.report));return;}
+  if(button.hasAttribute('data-recheck-current')){if(currentScan())await recheckScan(currentScan());return;}
+  if(button.hasAttribute('data-load-example')){if(await loadExample())setView('report');return;}
   if(button.hasAttribute('data-import')){openImport();return;}
   if(button.hasAttribute('data-copy-command')){await copyText(START_COMMAND);return;}
   if(button.hasAttribute('data-export')){await exportReport(button.dataset.export);return;}
@@ -399,7 +524,13 @@ document.addEventListener('click',async event=>{
   if(button.hasAttribute('data-reload-example')){await loadExample();return;}
   if(button.hasAttribute('data-cancel')){await cancelScan();return;}
 });
-document.addEventListener('input',event=>{if(event.target.id==='report-search'){state.query=event.target.value;renderResults();}});
+document.addEventListener('input',event=>{
+  if(event.target.id==='report-search'){state.query=event.target.value;renderResults();}
+  if(event.target.id==='current-url'){state.forcedBaseline=null;if(state.inheritedBasePath&&$('#base-path').value===state.inheritedBasePath)$('#base-path').value='';state.inheritedBasePath=null;updatePreviousBaseline();}
+  if(event.target.id==='base-path')state.inheritedBasePath=null;
+  if(event.target.id==='baseline-url')updatePreviousBaseline();
+  if(event.target.id==='max-pages')$('#scope-default').textContent=t('scopeDefault',{n:event.target.value});
+});
 document.addEventListener('keydown',event=>{
   if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
   const active=event.target;if(active.getAttribute?.('role')!=='tab')return;
@@ -417,11 +548,22 @@ $('#file-drop').addEventListener('dragleave',event=>{event.currentTarget.classLi
 $('#file-drop').addEventListener('drop',event=>{event.preventDefault();event.currentTarget.classList.remove('dragover');importFile(event.dataTransfer.files?.[0]);});
 $('#use-loaded-baseline').addEventListener('change',updateBaselineControl);
 $('#scan-form').addEventListener('submit',startScan);
+window.addEventListener('beforeunload',event=>{if(state.running){event.preventDefault();event.returnValue='';}});
 document.addEventListener('click',event=>{if(!event.target.closest('#export-menu'))$('#export-menu').open=false;});
 
 async function detectLocalMode(){
-  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),2500);
-  try{const response=await fetch('./api/status',{signal:controller.signal,cache:'no-store'});if(response.ok&&response.headers.get('content-type')?.includes('application/json')){const result=await response.json();if(result.mode==='local'&&typeof result.token==='string'){state.mode='local';state.token=result.token;$('#version-label').textContent=result.version||'0.1.0';}}}catch{}finally{clearTimeout(timeout);renderMode();}
+  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),5000);
+  try{
+    const response=await fetch('./api/status',{signal:controller.signal,cache:'no-store'});
+    if(response.ok&&response.headers.get('content-type')?.includes('application/json')){
+      const result=await response.json();
+      if(result.mode==='hosted'||result.mode==='local'&&typeof result.token==='string'){
+        state.mode=result.mode;state.token=result.token||null;$('#version-label').textContent=result.version||'0.2.0';
+        for(const [key,id] of [['maxPages','max-pages'],['maxChecks','max-checks']]){const limit=result.limits?.[key];if(Number.isInteger(limit)&&limit>0){$(`#${id}`).max=String(limit);$(`#${id}`).value=String(Math.min(Number($(`#${id}`).value),limit));}}
+      }
+    }
+  }catch{}finally{clearTimeout(timeout);renderMode();}
 }
-translateStatic();setView(location.hash==='#scan'?'scan':'report');
-await Promise.allSettled([detectLocalMode(),loadExample({showError:false})]);
+translateStatic();setView(location.hash==='#report'?'report':'scan');renderEmptyReport();
+await Promise.allSettled([detectLocalMode(),loadHistory()]);
+if(location.hash==='#example'){await loadExample({showError:false});setView('report');}
