@@ -130,8 +130,41 @@ test('bounded concurrency does not overshoot check or page limits', async (t) =>
   assert.equal(actualChecks, 3);
   assert.equal(report.coverage.checksPerformed, 3);
   assert.equal(report.pages.length, 2);
+  assert.equal(report.pages.filter((page) => page.parseState === 'complete').length, 2);
   assert.equal(report.coverage.pageLimitReached, true);
   assert.equal(report.coverage.checkLimitReached, true);
+  assert.equal(report.coverage.complete, false);
+});
+
+test('linked images and videos do not consume HTML page slots, regardless of file extension', async (t) => {
+  const assets = ['/hero.webp', '/download?video=1', '/thumbnail', '/clip.mp4'];
+  const { url } = await fixture(t, (req, res) => {
+    if (req.url === '/') {
+      html(res, `${assets.map((path) => `<a href="${path}">Media</a>`).join('')}<a href="/guide">Guide</a><a href="/looks-like-image.png">HTML page</a>`);
+      return;
+    }
+    if (assets.includes(req.url)) {
+      res.writeHead(200, { 'Content-Type': req.url.includes('video') || req.url.endsWith('.mp4') ? 'video/mp4' : 'image/webp' });
+      res.end('fixture asset');
+      return;
+    }
+    html(res, '<h1 id="content">An actual HTML route</h1>');
+  });
+  const report = await scanSite({ startUrl: url, allowPrivate: true, maxPages: 3, maxChecks: 20, concurrency: 4 });
+  assert.deepEqual(report.pages.map((page) => new URL(page.url).pathname).sort(), ['/', '/guide', '/looks-like-image.png']);
+  assert.equal(report.pages.every((page) => page.parseState === 'complete'), true);
+  for (const path of assets) assert.equal(report.checks.find((check) => check.requestedUrl === `${url}${path}`).outcome, 'ok');
+  assert.equal(report.coverage.checksPerformed, 7);
+  assert.equal(report.coverage.pageLimitReached, false);
+  assert.equal(report.coverage.complete, true);
+});
+
+test('a non-HTML entry is still recorded and cannot appear as a complete website scan', async (t) => {
+  const { url } = await fixture(t, (_req, res) => { res.writeHead(200, { 'Content-Type': 'video/mp4' }); res.end('video'); });
+  const report = await scanSite({ startUrl: url, allowPrivate: true, maxPages: 1 });
+  assert.equal(report.pages.length, 1);
+  assert.equal(report.pages[0].parseState, 'not-html');
+  assert.equal(report.checks[0].outcome, 'ok');
   assert.equal(report.coverage.complete, false);
 });
 

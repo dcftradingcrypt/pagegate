@@ -100,7 +100,6 @@ export async function scanSite(input, { signal, onProgress } = {}) {
   const robotsCache = new Map();
   const tasks = new Map();
   const queue = [];
-  const pageReservations = new Set([config.startUrl]);
   let checksPerformed = 0;
   const coverage = {
     complete: true, cancelled: false, pageLimitReached: false,
@@ -177,12 +176,6 @@ export async function scanSite(input, { signal, onProgress } = {}) {
     try { url = normalizeHttpUrl(value); } catch { return; }
     if (new URL(url).origin !== effectiveOrigin && !config.checkExternal) { recordExternal(url); return; }
     asPage = asPage && withinScope(url);
-    if (asPage && !pageReservations.has(url)) {
-      if (pageReservations.size >= config.maxPages) {
-        coverage.pageLimitReached = true;
-        asPage = false;
-      } else pageReservations.add(url);
-    }
     if (pages.has(url) || (tasks.has(url) && (!asPage || tasks.get(url).page))) return;
     const existing = tasks.get(url);
     if (existing && !existing.done) { existing.page ||= asPage; return; }
@@ -196,6 +189,15 @@ export async function scanSite(input, { signal, onProgress } = {}) {
     const check = result.check;
     const successful = check.status >= 200 && check.status < 300;
     const html = HTML_TYPES.has(check.contentType);
+    // An <a> can point to a video, image, PDF, or download. Charge the page
+    // budget only after the response is known, rather than guessing by its URL.
+    if (url !== config.startUrl && successful && !html) return;
+    // An unrequested URL is retained in checks; it must not take a page slot
+    // from an HTML response that is still arriving in another worker.
+    if (url !== config.startUrl && ['check-limit', 'cancelled'].includes(check.reason)) return;
+    // No await separates this guard from pages.set, so concurrent responses
+    // cannot reserve more HTML/unavailable pages than the configured maximum.
+    if (pages.size >= config.maxPages) { coverage.pageLimitReached = true; return; }
     let parseState = successful && html ? (result.truncated ? 'truncated' : check.outcome === 'ok' ? 'complete' : 'unavailable') : successful ? 'not-html' : 'unavailable';
     let extracted = { title: '', ids: [], references: [] };
     if (parseState === 'complete') {
