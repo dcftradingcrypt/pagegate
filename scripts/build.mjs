@@ -1,4 +1,5 @@
-import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -7,6 +8,15 @@ await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
 await cp(path.join(root, 'web'), out, { recursive: true });
 await writeFile(path.join(out, '.nojekyll'), '');
-const html = await readFile(path.join(out, 'index.html'), 'utf8');
+let html = await readFile(path.join(out, 'index.html'), 'utf8');
 if (!html.includes('PageGate')) throw new Error('Missing app entry');
+// A new HTML deployment must not reuse an older cached translation/controller.
+for (const name of ['app.js','styles.css']) {
+  const bytes=await readFile(path.join(out,name));
+  const extension=path.extname(name),hash=createHash('sha256').update(bytes).digest('hex').slice(0,12);
+  const versioned=`${path.basename(name,extension)}.${hash}${extension}`;
+  await rename(path.join(out,name),path.join(out,versioned));
+  html=html.replaceAll(`"./${name}"`,`"./${versioned}"`).replaceAll(`"${name}"`,`"${versioned}"`);
+}
+await writeFile(path.join(out,'index.html'),html);
 console.log('Built static report viewer in dist/. Scanning runs in the local app.');
