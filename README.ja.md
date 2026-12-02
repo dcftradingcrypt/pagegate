@@ -1,38 +1,60 @@
 # PageGate
 
-**サイトを更新したときに、今回壊れた場所と、直す場所を見つける道具です。**
+**サイトの「直すべきところ」を見つける道具です。リンク切れも、SEOの改善候補も、前回からの変化も、一つの画面で確認できます。**
 
-URLを1本入力して「検査する」を押すと、切れたリンク・消えたページ・読み込めない画像などを調べ、その画面に結果を表示します。同じサイトの前回の結果があれば、その結果と比較できます。参照元ページとリンクの文字を先に示し、必要なときだけHTMLの行番号と抜粋を開けます。
+アプリを開いてURLを入れると、**どのページを、なぜ、どう直すか**を表示します。配布版には実行に必要なものを同梱しています。利用登録、APIキー、Node.jsやGitのインストールは不要です。有料AI APIも使いません。
 
-[画面とレポートを見る](https://dcftradingcrypt.github.io/pagegate/) · [English](README.md) · [検査の仕様](docs/checks.md) · [GitHub上位100件の調査](research/TOP100.ja.md)
+**[PageGateをダウンロード](https://github.com/dcftradingcrypt/pagegate/releases/latest)** · [結果のサンプルを見る](https://dcftradingcrypt.github.io/pagegate/) · [English](README.md)
 
-![PageGateの画面](docs/screenshot-start-ja.jpg)
+![PageGateのSEO検査と改善候補](docs/screenshot-audit-ja.jpg)
 
-## ブラウザで使う
+## 使い方は3つ
 
-[管理されたWeb版](https://pagegate-check.dcftrading.chatgpt.site)は、所有者のChatGPTアカウントで利用するインスタンスです。アクセス権のあるアカウントで開き、URLを貼って検査します。GitHub Actionsの操作や報告書のダウンロードは不要です。
+1. 自分のPC用のファイルをダウンロードし、展開します。
+2. `PageGate` フォルダの起動ファイルを開きます。いつものブラウザが開きます。
+3. 調べたいサイトのURLを入れ、**「検査する」**を押します。その画面に結果が出ます。
 
-- `https://`は省略できます。
-- 比較先と詳細設定は、必要なときだけ開きます。
-- 直近10件の結果をそのブラウザへ保存します。履歴から結果を開き直し、「前回と比較して検査」で再検査できます。
-- 検査中はタブを開いたままにしてください。中止した場合は途中までの結果として表示します。
-- Web版は対象URLをサーバーへ送り、サーバーが公開サイトのHTMLを取得します。解析と比較はブラウザで行います。有料AI APIは使いません。
+| PC | ダウンロード | 開くファイル |
+| --- | --- | --- |
+| Windows x64 | [PageGate-Windows-x64.zip](https://github.com/dcftradingcrypt/pagegate/releases/latest/download/PageGate-Windows-x64.zip) | `Start PageGate.cmd` |
+| Mac・Appleシリコン | [PageGate-macOS-arm64.zip](https://github.com/dcftradingcrypt/pagegate/releases/latest/download/PageGate-macOS-arm64.zip) | `Start PageGate.command` |
+| Mac・Intel | [PageGate-macOS-x64.zip](https://github.com/dcftradingcrypt/pagegate/releases/latest/download/PageGate-macOS-x64.zip) | `Start PageGate.command` |
+| Linux x64 | [PageGate-Linux-x64.tar.gz](https://github.com/dcftradingcrypt/pagegate/releases/latest/download/PageGate-Linux-x64.tar.gz) | `./PageGate.sh` を実行 |
 
-自分の環境へ配置する方法は [Web版の構成と配置](docs/hosted.md) を参照してください。公開GitHub Pagesは、引き続きサンプルと保存済み報告書を閲覧する場所です。
+利用中は起動時のウィンドウを開いておき、終わるときに閉じるかCtrl+Cを押します。配布物は署名付きインストーラーではなく、必要な実行環境をまとめたフォルダです。初回にOSの確認が出る場合があります。[起動方法と困ったときの説明](docs/desktop.md)も用意しています。
 
-## 自分のPCで使う
+検査は自分のPC上で行い、指定したサイトへアクセスします。結果を分析サービスへ送る仕組みはありません。直近10件をそのブラウザに保存し、履歴の**「前回と比較して検査」**から、直した箇所を再確認できます。
 
-Node.js 22以上とGitが入っていれば、WindowsのPowerShell、Mac/Linuxのターミナルで次を実行します。
+## 何を改善できるか
+
+| 調べる項目 | 分かること・次にすること |
+| --- | --- |
+| ページのタイトル・説明文 | 空欄、未設定、複数指定、他ページとの重複を見つけ、書き直すページを確認 |
+| 検索への公開設定 | HTMLやHTTPヘッダーの `noindex` を見つけ、検索に出さない設定が意図どおりか確認 |
+| 正規URLの指定 | 未設定、不正なURL、複数指定の食い違いなどを確認 |
+| 見出し・画像の説明 | 主見出しや画像の代替文の不足を確認。飾り画像の `alt=""` は自動で不具合扱いにしない |
+| 言語・スマホ向けの設定 | 読み上げやスマホ表示に関係するHTML設定を確認 |
+| 構造化データ | JSON-LDの構文ミスを、該当する記述と一緒に表示 |
+| リンク・画像・転送・ページ内リンク | 実際に取得できなかったURLと、直す元のページを表示 |
+| 消えたページ・大事なリンク | メニューから外した旧ページや、守るよう指定したリンクも再確認 |
+
+指摘には**優先度・根拠・該当ページ・直し方**を付け、SEO項目からは公式の説明も開けます。ページ一覧では、取得したタイトルや説明文、検索設定を見比べられます。
+
+検索に出さないページもあるため、設定を一律に悪いとは判定しません。独自の「SEO点数」で順位を予測することもしません。SEOの改善候補と、実際のリンク切れなどの不具合を分けて表示します。
+
+前回と比べると、**今回見つかった指摘／残っている指摘／改善を確認した指摘／再確認できなかった指摘**に分かれます。読み込めなかったページを「改善済み」にすることはありません。
+
+[検査の仕様](docs/checks.md) · [SEOの判定根拠と限界](docs/seo.md) · [GitHub上位100件の調査](research/TOP100.ja.md)
+
+## Node.jsを使う場合・開発する場合
+
+すでに **Node.js 22以上とGit** があれば、次のコマンドで起動できます。
 
 ```sh
-npx --yes --package=github:dcftradingcrypt/pagegate pagegate serve
+npx --yes --package=github:dcftradingcrypt/pagegate pagegate serve --open
 ```
 
-ブラウザで **http://127.0.0.1:4390/** を開き、調べたいURLを入れて開始します。比較したい本番URLは、比較の設定を開くと入力できます。Web版と同じ履歴機能が使えます。
-
-このコマンドは、このGitHubリポジトリのコードを取得します。npmで単に `npx pagegate` と実行する案内ではありません。現在、npmの同名パッケージとして公開していません。
-
-コードを手元に置く場合はこちらです。
+このGitHubリポジトリのコードを使います。npmで単に `npx pagegate` と実行する案内ではありません。ソースから使う場合はこちらです。
 
 ```sh
 git clone https://github.com/dcftradingcrypt/pagegate.git
@@ -41,34 +63,19 @@ npm ci --ignore-scripts
 npm start
 ```
 
-有料API、APIキー、ユーザー登録は不要です。検査は起動したPC上で行い、調べた内容を分析サービスへ送信しません。
+## GitHub Actionsから使う場合
 
-## どんな仕事を減らすか
+リポジトリをForkし、**Actions → Check a website → Run workflow** にURLを入力して実行できます。所有者はそのまま実行できます。完了後、Artifactsの **pagegate-report** を開き、HTML報告書を見るかJSONを公開ビューアーに読み込みます。
 
-| よくある事故 | 出てくる結果 |
-| --- | --- |
-| 申込ボタンのURLに入力ミスがある | 壊れたURLと、そのボタンがあるページ・HTML行 |
-| 料金ページを消し、メニューからも外してしまった | 以前のページ一覧を使って、消えたURLを再確認 |
-| 共通フッターのリンクが全ページで切れている | 同じ原因を一つにまとめ、影響する場所を一覧表示 |
-| 画像URLが画像ではなくエラーページを返す | HTTP 200でも、明らかなHTMLへの置き換わりを検出 |
-| 見出しのIDを変えた | 存在しない見出しへ飛ぼうとするリンクを表示 |
-| 大事なダウンロード先が別のURLに変わった | 登録した「守るリンク」が消えたことを表示 |
-
-**今回増えた問題／前から残っている問題／直ったことを確認した問題／今回は再確認できなかった問題**を分けます。通信できなかっただけの場所を、直ったとは表示しません。
-
-## PCに入れずGitHubから使う
-
-このリポジトリをForkし、**Actions → Check a website → Run workflow** を開きます。調べたいURLと、必要なら本番URLを入力して実行します。完了後、Artifactsの **pagegate-report** をダウンロードし、`pagegate.html` を開きます。
-
-リポジトリの所有者は、そのまま同じ画面から実行できます。GitHubの実行権限とActionsの利用条件に従います。結果には検査先のURLやHTML抜粋が入るため、GitHubへ保存したくない場合はPC上のアプリを使ってください。自動の定期実行は設定していません。
+GitHubの実行権限とActionsの利用条件に従います。結果には検査先URLやHTML抜粋が入るため、GitHubへ保存したくない検査はPC上のアプリを使ってください。定期実行は設定していません。
 
 ## 結果を渡す
 
-- **HTML**：一つのファイルで開ける報告書。スクリプトは含みません。
-- **Markdown**：開発担当者に渡す修正メモ。参照元とHTML抜粋が付きます。
-- **JSON**：詳しい結果。次回の比較に利用できます。
+- **HTML**：一つのファイルで開ける報告書。画面の言語に合わせて日本語でも保存できます。
+- **Markdown**：開発担当者に渡す修正メモ。直し方とHTMLの根拠が付きます。
+- **JSON**：次回の比較にも使える詳しい結果。
 
-公開ページでは、JSONファイルを読み込むか、内容を貼り付けて確認できます。公開デモには、付属のテストサイトを実際に検査した結果を使っています。意図的に壊した架空サイトの結果であり、実在する企業サイトの不具合ではありません。
+公開ページのサンプルは、付属のテストサイトを実際に検査した結果です。SEO設定やリンクを意図的に壊した架空サイトであり、実在する企業の不具合ではありません。
 
 ## 大事なリンクを守る
 
@@ -100,17 +107,17 @@ node bin/pagegate.mjs scan https://preview.example.com --baseline https://exampl
 node bin/pagegate.mjs scan http://localhost:3000 --allow-private --baseline reports/previous.json
 ```
 
-初期設定ではJSONとHTMLを `reports/` に保存します。比較時は、新しい確定エラーがある場合だけ終了コード1を返します。未完了・確認不能は2、選んだ範囲で新しい確定エラーがない場合は0です。前からある問題は比較レポートに残ります。
+初期設定ではJSONとHTMLを `reports/` に保存します。比較時は、新しい確定エラーがある場合だけ終了コード1を返します。未完了・確認不能は2、選んだ範囲で新しい確定エラーがない場合は0です。前からある問題は比較レポートに残ります。SEOや使いやすさの改善候補だけでは終了コード1にはしません。0はSEOの合格や、サイトの全機能が動くことを意味しません。
 
 ## 調べられる範囲
 
-配信されたHTMLとHTTP応答を検査します。JavaScriptを動かした後にだけ現れるリンク、ログイン、フォーム送信、予約・購入の完了は検査しません。画像そのものの破損や、すべての「見た目だけ404」も判定できません。
+配信されたHTMLとHTTP応答を検査します。検索エンジンに実際に登録されているか、検索順位、キーワード需要、文章の質、Core Web Vitalsは測定しません。JavaScriptを動かした後にだけ現れるリンク、ログイン、フォーム送信、予約・購入の完了は検査しません。画像そのものの破損や、すべての「見た目だけ404」も判定できません。
 
 初期設定は40ページ・400の検査先・同時4通信です。外部サイトのリンクは一覧へ記録し、明示的に有効にした場合だけ通信します。robots.txtに従い、403・429・タイムアウトなどは「確認不能」として残します。localhostや社内ネットワークは `--allow-private` を指定した場合だけ利用できます。プロキシ必須のネットワークには初版では対応していません。
 
 サイト上の行番号は、**取得したHTMLの行**です。Reactなどの元ソースの行番号を推測して表示することはありません。
 
-公開GitHub Pagesはレポートを見る場所です。実際のURL検査は、Web版・PC上のアプリ・GitHubの実行画面で利用できます。Web版は公開サイトのみを対象にし、サイト全体の上限は40ページ・400URLです。
+公開GitHub Pagesはサンプルと報告書を見る場所です。実際のURL検査には配布版アプリかGitHub Actionsを使います。自分のサーバーへ配置したい場合は [Web版の配置方法](docs/hosted.md) を参照してください。
 
 ## 開発・検証
 
@@ -123,4 +130,4 @@ npm run build
 
 実HTTPテストサイトで、ページ消失、共有リンク、画像、見出し、リダイレクト、上限、中断、通信不能、比較、保存まで確認しています。仕様と限界は [docs/checks.md](docs/checks.md) を参照してください。
 
-MITライセンス。サイト検査の既存製品としてSiteOne、Lychee、Linkinatorがあります。PageGateは、更新前後を比べて修正へ進む流れに集中した初版です。機能全般で既存製品より優れているという主張や、スター数・収益の保証はしていません。
+MITライセンス。サイト検査の既存製品としてSiteOne、Lychee、Linkinatorがあります。PageGateは、サイトを調べ、SEOとリンクの改善候補を確認し、前回と比べて修正を進める流れをまとめたアプリです。

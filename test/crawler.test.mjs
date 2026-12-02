@@ -63,7 +63,7 @@ test('intentional external exclusion does not make an otherwise complete scope i
   const report = await scanSite({ startUrl: url, allowPrivate: true });
   assert.equal(report.coverage.complete, true);
   assert.equal(report.coverage.unverified, 0);
-  assert.equal(report.findings.length, 0);
+  assert.equal(report.findings.filter((finding) => !finding.auditVersion).length, 0);
 });
 
 test('prior routes are requested even after their navigation disappears, and stay inside basePath', async (t) => {

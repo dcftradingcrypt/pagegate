@@ -24,6 +24,7 @@ export function createFetchUrl(requestOnce) {
     check: {
       requestedUrl, finalUrl: currentUrl, status: response.status ?? null,
       contentType: response.contentType ?? null, outcome, reason, redirectChain,
+      xRobotsTag: response.xRobotsTag ?? [], linkHeader: response.linkHeader ?? [],
     },
     body: response.body ?? '', truncated: response.truncated ?? false,
   });

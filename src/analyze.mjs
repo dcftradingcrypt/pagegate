@@ -2,6 +2,7 @@ import {
   canonicalSiteUrl, effectiveFragment, findCheck, findPage, hasAnchor, isCompletePage,
   isSuccessful, pageReferences, resolveSitePath, withoutFragment,
 } from './compare.mjs';
+import { analyzeSeo } from './seo.mjs';
 
 const HTML_TYPES = new Set(['text/html', 'application/xhtml+xml']);
 const ASSET_KINDS = new Set(['image', 'script', 'stylesheet']);
@@ -130,5 +131,7 @@ export function analyzeReport(report) {
   }
 
   const severityOrder = { error: 0, warning: 1, info: 2 };
-  return [...findings.values()].sort((left, right) => severityOrder[left.severity] - severityOrder[right.severity] || left.rule.localeCompare(right.rule) || left.targetUrl.localeCompare(right.targetUrl));
+  const priorityOrder = { high: 0, medium: 1, low: 2 };
+  return [...findings.values(), ...analyzeSeo(report)].sort((left, right) => severityOrder[left.severity] - severityOrder[right.severity]
+    || (priorityOrder[left.priority] ?? 1) - (priorityOrder[right.priority] ?? 1) || left.rule.localeCompare(right.rule) || left.targetUrl.localeCompare(right.targetUrl));
 }

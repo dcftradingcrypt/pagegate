@@ -4,7 +4,7 @@ export async function startFixture({port=0}={}) {
   const server=http.createServer((req,res)=>{
     const pathname=new URL(req.url,'http://fixture.test').pathname;
     hits.set(pathname,(hits.get(pathname)||0)+1);
-    const send=(status,type,body)=>{res.writeHead(status,{'Content-Type':type});res.end(body);};
+    const send=(status,type,body,headers={})=>{res.writeHead(status,{'Content-Type':type,...headers});res.end(body);};
     if(pathname==='/robots.txt')return send(200,'text/plain','User-agent: *\nAllow: /\n');
     if(pathname==='/')return send(200,'text/html','<!doctype html><title>PageGate fixture server</title><a href="/live/">Production</a><a href="/preview/">Preview</a>');
     const isPreview=pathname.startsWith('/preview/'),base=isPreview?'/preview/':'/live/';
@@ -15,13 +15,19 @@ export async function startFixture({port=0}={}) {
     if(route==='assets/app.js')return isPreview?send(200,'text/html','<!doctype html><title>Fallback HTML</title>Missing JavaScript routed to HTML'):send(200,'text/javascript','console.log("fixture");');
     if(route==='pricing/'&&isPreview)return send(404,'text/html','<!doctype html><title>Page removed</title><h1>Not found</h1>');
     if(!['','help/','pricing/','about/','start/'].includes(route))return send(404,'text/html','<!doctype html><title>404</title><h1>Not found</h1>');
-    const title=({'':'Northstar — team scheduling','help/':'Help','pricing/':'Pricing','about/':'About','start/':'Start a workspace'})[route];
-    const content=route===''?`<h1>One place for every shift.</h1>\n    <p>Local HTTP test fixture; intentionally broken preview.</p>\n    <a class="cta" href="${base}${isPreview?'singup/':'start/'}">Start free</a>\n    <a href="https://downloads.example.org/pagegate-demo/app-${isPreview?'v2':'v1'}.zip">Download desktop app</a>\n    <img alt="Team schedule" src="${base}assets/${isPreview?'hero-old.svg':'hero.svg'}">\n    <a href="${base}help/#billing">Billing questions</a>`:route==='help/'?`<h1>Help center</h1>\n    <h2 id="${isPreview?'payments':'billing'}">Billing</h2>\n    <p>How to manage your subscription.</p>`:route==='pricing/'?'<h1>Pricing</h1><p>Free to try.</p>':`<h1>${title}</h1>`;
+    const title=isPreview&&['help/','start/'].includes(route)?'Northstar':({'':'Northstar — team scheduling','help/':'Help — Northstar','pricing/':'Pricing — Northstar','about/':'About Northstar','start/':'Start a workspace — Northstar'})[route];
+    const description=({'':'Plan and share team shifts with Northstar. See scheduling tools and start a workspace.','help/':'Find answers about Northstar billing, subscriptions, and team scheduling.','pricing/':'Compare Northstar scheduling plans and choose a plan for your team.','about/':'Learn about the team behind Northstar and how to contact us.','start/':'Create a Northstar workspace and invite your scheduling team.'})[route];
+    const canonical=`http://${req.headers.host}${base}${route}`;
+    const content=route===''?`<h1>One place for every shift.</h1>\n    <p>Local HTTP test fixture; intentionally broken preview.</p>\n    <a class="cta" href="${base}${isPreview?'singup/':'start/'}">Start free</a>\n    <a href="https://downloads.example.org/pagegate-demo/app-${isPreview?'v2':'v1'}.zip">Download desktop app</a>\n    <img ${isPreview?'':'alt="Team schedule"'} src="${base}assets/${isPreview?'hero-old.svg':'hero.svg'}">\n    <a href="${base}help/#billing">Billing questions</a>`:route==='help/'?`<h1>Help center</h1>\n    <h2 id="${isPreview?'payments':'billing'}">Billing</h2>\n    <p>How to manage your subscription.</p>`:route==='pricing/'?'<h1>Pricing</h1><p>Free to try.</p>':`<h1>${title}</h1>`;
     const html=`<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <title>${title}</title>
+  ${isPreview&&route===''?'':`<meta name="description" content="${description}">`}
+  ${isPreview&&route===''?'':'<meta name="viewport" content="width=device-width, initial-scale=1">'}
+  <link rel="canonical" href="${isPreview&&route==='help/'?'javascript:alert(1)':canonical}">
+  ${isPreview&&route==='help/'?'<script type="application/ld+json">{"@type":"FAQPage", invalid}</script>':''}
   <link rel="stylesheet" href="${base}assets/site.css">
   <script src="${base}assets/app.js" defer></script>
 </head>
@@ -43,7 +49,7 @@ export async function startFixture({port=0}={}) {
   </footer>
 </body>
 </html>`;
-    send(200,'text/html; charset=utf-8',html);
+    send(200,'text/html; charset=utf-8',html.replace(/^ +$/gm,''),isPreview&&route==='about/'?{'X-Robots-Tag':'noindex'}:{});
   });
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});
   return {url:`http://127.0.0.1:${server.address().port}/`,hits,close:()=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();})};

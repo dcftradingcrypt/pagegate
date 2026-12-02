@@ -14,7 +14,7 @@ async function readJson(req) {
   for await (const chunk of req) { size+=chunk.length; if(size>16*1024*1024) throw new Error('Request exceeds 16 MB.'); chunks.push(chunk); }
   try{return JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw new Error('The request must contain valid JSON.');}
 }
-export async function startServer({port=4390,host='127.0.0.1'}={}) {
+export async function startServer({port=4390,host='127.0.0.1',portFallback=false}={}) {
   if(host!=='127.0.0.1') throw new Error('The local app binds to 127.0.0.1 only.');
   if(!Number.isInteger(Number(port))||Number(port)<0||Number(port)>65535) throw new Error('Invalid local port.');
   const token=randomBytes(32).toString('hex'), jobs=new Map();
@@ -45,7 +45,8 @@ export async function startServer({port=4390,host='127.0.0.1'}={}) {
         if(req.method==='POST'&&match[2]==='cancel') {job.controller.abort();return send(200,{id:job.id,state:job.state});}
         if(req.method==='GET'&&match[2]==='export') {
           if(!job.report) return send(409,{error:'The report is not ready yet.'});
-          const format=url.searchParams.get('format')||'json', renderer={json:r=>JSON.stringify(r,null,2),html:renderHtml,markdown:renderMarkdown}[format];
+          const lang=url.searchParams.get('lang')==='ja'?'ja':'en';
+          const format=url.searchParams.get('format')||'json', renderer={json:r=>JSON.stringify(r,null,2),html:r=>renderHtml(r,{lang}),markdown:r=>renderMarkdown(r,{lang})}[format];
           if(!renderer) return send(400,{error:'Use json, html, or markdown.'});
           const ext={json:'json',html:'html',markdown:'md'}[format];
           return send(200,renderer(job.report),{'Content-Type':format==='json'?mime['.json']:format==='html'?mime['.html']:'text/markdown; charset=utf-8','Content-Disposition':`attachment; filename="pagegate-report.${ext}"`});
@@ -65,8 +66,16 @@ export async function startServer({port=4390,host='127.0.0.1'}={}) {
     } catch(error) { if(!res.headersSent) send(400,{error:error.message}); else res.end(); }
   });
   server.requestTimeout=30000;server.headersTimeout=15000;
-  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(Number(port),host,resolve);});
+  const listen=listenPort=>new Promise((resolve,reject)=>{
+    const failed=error=>{server.removeListener('listening',ready);reject(error);};
+    const ready=()=>{server.removeListener('error',failed);resolve();};
+    server.once('error',failed);server.once('listening',ready);server.listen(listenPort,host);
+  });
+  try{await listen(Number(port));}catch(error){
+    if(!portFallback||Number(port)===0||error.code!=='EADDRINUSE')throw error;
+    await listen(0);
+  }
   actualPort=server.address().port;
   const close=async()=>{for(const job of jobs.values()) job.controller.abort();await new Promise(resolve=>{server.close(resolve);server.closeIdleConnections();});};
-  return {server,url:`http://${host}:${actualPort}/`,close};
+  return {server,url:`http://${host}:${actualPort}/`,usedFallback:Number(port)!==0&&actualPort!==Number(port),close};
 }

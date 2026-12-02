@@ -26,7 +26,9 @@ export function createBrowserFetchUrl(fetchImpl = globalThis.fetch.bind(globalTh
       if (!result || !Number.isInteger(result.status) || result.status < 100 || result.status > 599 ||
           typeof result.body !== 'string' || typeof result.truncated !== 'boolean' ||
           !(result.contentType === null || typeof result.contentType === 'string') ||
-          !(result.location === null || typeof result.location === 'string')) {
+          !(result.location === null || typeof result.location === 'string') ||
+          (result.xRobotsTag != null && (!Array.isArray(result.xRobotsTag) || result.xRobotsTag.some((value) => typeof value !== 'string'))) ||
+          (result.linkHeader != null && (!Array.isArray(result.linkHeader) || result.linkHeader.some((value) => typeof value !== 'string')))) {
         throw failure('service-unavailable');
       }
       return result;

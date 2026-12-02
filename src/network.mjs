@@ -71,7 +71,7 @@ export async function requestOnce(urlString, options) {
       const transport = url.protocol === 'https:' ? https : http;
       const req = transport.request(url, {
         method: 'GET', agent: false, signal, family: pinned.family,
-        headers: { 'User-Agent': 'PageGate/0.2.0', Accept: '*/*', 'Accept-Encoding': 'identity' },
+        headers: { 'User-Agent': 'PageGate/0.3.0', Accept: '*/*', 'Accept-Encoding': 'identity' },
         lookup(_hostname, lookupOptions, callback) {
           if (lookupOptions?.all) callback(null, [pinned]);
           else callback(null, pinned.address, pinned.family);
@@ -82,6 +82,8 @@ export async function requestOnce(urlString, options) {
         const result = {
           status: res.statusCode ?? 0, contentType,
           location: typeof res.headers.location === 'string' ? res.headers.location : null,
+          xRobotsTag: res.headersDistinct['x-robots-tag'] ?? [],
+          linkHeader: res.headersDistinct.link ?? [],
           body: '', truncated: false,
         };
         const read = !REDIRECTS.has(result.status) &&

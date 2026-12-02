@@ -7,10 +7,11 @@ import { runCheck } from '../src/run.mjs';
 import { compareReports } from '../src/compare.mjs';
 import { validateReport, renderHtml, renderMarkdown, reportSummary, gateExitCode, VERSION } from '../src/report.mjs';
 import { startServer } from '../src/server.mjs';
+import { openLocalBrowser } from '../src/desktop.mjs';
 
-const help=`PageGate ${VERSION} — catch what a website update broke.
+const help=`PageGate ${VERSION} — website health and SEO checks, with clear fixes.
 
-  pagegate serve [--port 4390]
+  pagegate serve [--open] [--port 4390]
   pagegate scan <current-url> [--baseline <production-url-or-json>]
   pagegate compare <baseline.json> <current.json>
 
@@ -20,6 +21,9 @@ Examples:
   pagegate compare reports/before.json reports/after.json --html comparison.html
 
 Options:
+  --open                   Open the local app in your default browser
+  --no-open                Keep the browser closed (desktop/headless use)
+  --strict-port            Fail if the chosen local port is already in use
   --out <file>              JSON result (default reports/pagegate.json)
   --html <file>             Portable HTML (default reports/pagegate.html)
   --markdown <file>         Repair brief for an issue or developer
@@ -42,7 +46,7 @@ Exit codes: 0 no new confirmed errors in completed scope; 1 confirmed errors;
 errors; existing errors remain visible. HTTP/served HTML only: no JS rendering,
 logins, form submissions, or purchase verification. No API keys or account.
 `;
-const boolean=['help','version','external','allow-private','ignore-robots','json','quiet','strictPort'];
+const boolean=['help','version','external','allow-private','ignore-robots','json','quiet','strictPort','strict-port','open','no-open'];
 const strings=['baseline','out','html','markdown','contracts','max-pages','max-checks','timeout','concurrency','base-path','baseline-base-path','port','host'];
 async function save(file,content){await mkdir(path.dirname(path.resolve(file)),{recursive:true});await writeFile(file,content);}
 async function loadReport(file){return validateReport(JSON.parse(await readFile(file,'utf8')));}
@@ -52,9 +56,12 @@ async function main(){
   const [command,...args]=positionals;
   if(values.help||!command){console.log(help);return;}
   if(command==='serve'){
-    const app=await startServer({port:Number(values.port||4390),host:values.host||'127.0.0.1'});
-    console.log(`\nPageGate is ready: ${app.url}\nOpen this address in your browser. Scans run on this computer.\nPress Ctrl+C to stop.\n`);
-    let closing=false; const stop=async()=>{if(closing)return;closing=true;await app.close();process.exitCode=0;};process.on('SIGINT',stop);process.on('SIGTERM',stop);return;
+    const app=await startServer({port:Number(values.port??4390),host:values.host||'127.0.0.1',portFallback:!!values.open&&!values.strictPort&&!values['strict-port']});
+    console.log(`\nPageGate ${VERSION} is ready: ${app.url}\nScans run on this computer. Keep this window open while using PageGate.\nClose this window or press Ctrl+C to stop.\n\nPageGate を起動しました。ブラウザーで上のアドレスを開いて使えます。\n使用中はこのウィンドウを開いたままにしてください。閉じると終了します。\n`);
+    if(app.usedFallback)console.log('The usual port is busy; the address above uses a free port.\n通常のポートが使用中のため、別の空きポートで起動しました。\n');
+    let closing=false; const stop=async()=>{if(closing)return;closing=true;await app.close();process.exitCode=0;};process.on('SIGINT',stop);process.on('SIGTERM',stop);
+    if(values.open&&!values['no-open']&&!await openLocalBrowser(app.url))console.log(`The browser could not open automatically. Open ${app.url} in your browser.\n自動で開かない場合は、このアドレスをブラウザーに貼り付けてください。\n`);
+    return;
   }
   let report;
   if(command==='compare'){

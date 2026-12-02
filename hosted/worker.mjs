@@ -86,7 +86,7 @@ export function createWorker(assets, { fetchImpl = globalThis.fetch.bind(globalT
     async fetch(request) {
       const local = new URL(request.url);
       if (local.pathname === '/api/status' && request.method === 'GET') {
-        return json({ mode: 'hosted', version: '0.2.0', limits: { maxPages: 40, maxChecks: 400 }, capabilities: { allowPrivate: false } });
+        return json({ mode: 'hosted', version: '0.3.0', limits: { maxPages: 40, maxChecks: 400 }, capabilities: { allowPrivate: false } });
       }
       if (local.pathname === '/api/fetch') {
         if (request.method !== 'POST') return json({ error: 'Use POST.' }, 405);
@@ -116,12 +116,16 @@ export function createWorker(assets, { fetchImpl = globalThis.fetch.bind(globalT
             const response = await fetchImpl(target.href, {
               method: 'GET',
               redirect: 'manual',
-              headers: { 'User-Agent': 'PageGate/0.2.0', Accept: '*/*', 'Accept-Encoding': 'identity' },
+              headers: { 'User-Agent': 'PageGate/0.3.0', Accept: '*/*', 'Accept-Encoding': 'identity' },
               signal: controller.signal,
             });
             const rawType = response.headers.get('Content-Type') ?? '';
             const contentType = rawType.split(';')[0].trim().toLowerCase() || null;
-            const result = { status: response.status, contentType, location: response.headers.get('Location'), body: '', truncated: false };
+            const result = {
+              status: response.status, contentType, location: response.headers.get('Location'), body: '', truncated: false,
+              xRobotsTag: response.headers.has('X-Robots-Tag') ? [response.headers.get('X-Robots-Tag')] : [],
+              linkHeader: response.headers.has('Link') ? [response.headers.get('Link')] : [],
+            };
             const shouldRead = !REDIRECTS.has(result.status) && (readMode === 'text' || HTML_TYPES.has(contentType));
             if (shouldRead) {
               const content = await boundedBytes(response.body, maxBytes, controller.signal);

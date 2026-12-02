@@ -1,0 +1,169 @@
+name: Build portable downloads
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - package.json
+      - .github/workflows/release.yml
+      - scripts/build-desktop.mjs
+      - scripts/archive-desktop.py
+      - scripts/smoke-desktop.mjs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pagegate-portable-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-22.04
+    outputs:
+      needed: ${{ steps.version.outputs.needed }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Check whether this version is already published
+        id: version
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const fs = require('node:fs');
+            const version = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
+            if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Portable releases require a stable package version.');
+            const tag = `v${version}`;
+            let release;
+            try { release = (await github.rest.repos.getReleaseByTag({ ...context.repo, tag })).data; }
+            catch (error) { if (error.status !== 404) throw error; }
+            core.setOutput('tag', tag);
+            core.setOutput('needed', !release || release.draft ? 'true' : 'false');
+            core.info(release && !release.draft ? `${tag} is already published; its files will not be replaced.` : `Build and verify ${tag}.`);
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            arch: x64
+            name: Windows-x64
+          - os: macos-15
+            arch: arm64
+            name: macOS-arm64
+          - os: macos-15-intel
+            arch: x64
+            name: macOS-x64
+          - os: ubuntu-22.04
+            arch: x64
+            name: Linux-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          architecture: ${{ matrix.arch }}
+          cache: npm
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: npm ci --ignore-scripts
+      - run: npm run verify
+      - run: npm run build:hosted
+      - run: npm run build:desktop
+      - run: python scripts/archive-desktop.py
+      - name: Start the extracted download and run a real scan
+        run: npm run test:desktop -- --archive
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.name }}
+          path: |
+            dist-desktop/*.zip
+            dist-desktop/*.tar.gz
+            dist-desktop/*.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: downloads
+      - name: Publish only the complete, verified set of downloads
+        uses: actions/github-script@v8
+        env:
+          PAGEGATE_TAG: ${{ needs.prepare.outputs.tag }}
+        with:
+          script: |
+            const fs = require('node:fs/promises');
+            const { createHash } = require('node:crypto');
+            const tag = process.env.PAGEGATE_TAG;
+            const names = ['PageGate-Windows-x64.zip', 'PageGate-macOS-arm64.zip', 'PageGate-macOS-x64.zip', 'PageGate-Linux-x64.tar.gz'];
+            const expected = [...names, 'SHA256SUMS.txt'];
+            const marker = `<!-- pagegate-source: ${context.sha} -->`;
+            const checksums = [];
+            for (const name of names) {
+              const data = await fs.readFile(`downloads/${name}`);
+              if (data.length < 1000000) throw new Error(`Unexpectedly small runtime package: ${name}`);
+              const hash = createHash('sha256').update(data).digest('hex');
+              const recorded = (await fs.readFile(`downloads/${name}.sha256`, 'utf8')).trim();
+              if (recorded !== `${hash}  ${name}`) throw new Error(`Checksum mismatch: ${name}`);
+              checksums.push(recorded);
+            }
+            await fs.writeFile('downloads/SHA256SUMS.txt', checksums.join('\n') + '\n');
+            let release;
+            try { release = (await github.rest.repos.getReleaseByTag({ ...context.repo, tag })).data; }
+            catch (error) { if (error.status !== 404) throw error; }
+            if (release && !release.draft) {
+              core.info(`${tag} is already published. No files were changed.`);
+              return;
+            }
+            if (release && !release.body?.includes(marker)) throw new Error('This draft belongs to another source commit. Bump the package version instead of replacing it.');
+            // A pre-existing tag must point to exactly the source that was tested.
+            try {
+              let object = (await github.rest.git.getRef({ ...context.repo, ref: `tags/${tag}` })).data.object;
+              for (let depth = 0; object.type === 'tag' && depth < 5; depth++) object = (await github.rest.git.getTag({ ...context.repo, tag_sha: object.sha })).data.object;
+              if (object.type !== 'commit' || object.sha !== context.sha) throw new Error('The version tag points to another commit. Bump the package version.');
+            } catch (error) { if (error.status !== 404) throw error; }
+            const base = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}`;
+            const body = [
+              '## Download and open PageGate', '',
+              'Download your operating-system archive, extract the entire folder, and open its launcher. Node.js, Git, a ChatGPT account, and API keys are not needed.', '',
+              '| System | Download | Open after extracting |',
+              '| --- | --- | --- |',
+              `| Windows x64 | [ZIP](${base}/releases/download/${tag}/${names[0]}) | Start PageGate.cmd |`,
+              `| macOS Apple Silicon | [ZIP](${base}/releases/download/${tag}/${names[1]}) | Start PageGate.command |`,
+              `| macOS Intel | [ZIP](${base}/releases/download/${tag}/${names[2]}) | Start PageGate.command |`,
+              `| Linux x64 | [tar.gz](${base}/releases/download/${tag}/${names[3]}) | ./PageGate.sh |`, '',
+              'The launcher opens the local app in your normal browser. Keep its window open while using PageGate; close it to stop. macOS launchers are not Apple-notarized and may need standard first-launch approval.', '',
+              'This release checks broken links and served-HTML SEO improvements, with evidence, suggested fixes, and comparisons against earlier scans. It does not measure search rankings or browser Core Web Vitals.', '',
+              '## 日本語', '',
+              '自分のOS用ファイルをダウンロード → すべて展開 → 起動用ファイルを開く、の順で使えます。ブラウザーにサイトのURLを入力して検査してください。Node.js・Gitのインストールや、アカウント登録は不要です。', '',
+              '使用中は起動用ウィンドウを開いたままにしてください。閉じると終了します。macOSでは、初回起動時にOSの確認が出る場合があります。', '',
+              `[Startup help / 起動方法](${base}/blob/${tag}/docs/desktop.md) · [日本語README](${base}/blob/${tag}/README.ja.md)`, '',
+              'Every archive was extracted and its launcher, HTTP app, real fixture scan, and Japanese HTML export were tested on the corresponding OS/architecture in GitHub Actions. These automated checks do not test each OS download-warning dialog or every desktop browser.', '',
+              `Source: ${context.sha}`, marker
+            ].join('\n');
+            if (!release) release = (await github.rest.repos.createRelease({ ...context.repo, tag_name: tag, target_commitish: context.sha, name: `PageGate ${tag}`, body, draft: true, prerelease: false })).data;
+            for (const name of expected) {
+              const existing = release.assets.find(asset => asset.name === name);
+              if (existing) await github.rest.repos.deleteReleaseAsset({ ...context.repo, asset_id: existing.id });
+              const data = await fs.readFile(`downloads/${name}`);
+              await github.rest.repos.uploadReleaseAsset({ ...context.repo, release_id: release.id, name, data, headers: { 'content-type': 'application/octet-stream', 'content-length': data.length } });
+            }
+            const assets = (await github.rest.repos.listReleaseAssets({ ...context.repo, release_id: release.id, per_page: 100 })).data;
+            for (const name of expected) if (!assets.some(asset => asset.name === name && asset.state === 'uploaded')) throw new Error(`Missing uploaded release asset: ${name}`);
+            await github.rest.repos.updateRelease({ ...context.repo, release_id: release.id, body, draft: false, make_latest: 'true' });
+            core.notice(`Published complete download set: ${base}/releases/tag/${tag}`);

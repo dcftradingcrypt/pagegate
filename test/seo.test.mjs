@@ -1,0 +1,210 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { extractPage } from '../src/extract.mjs';
+import { analyzeReport } from '../src/analyze.mjs';
+import { scanSite } from '../src/crawler.mjs';
+import { analyzeSeo, createSeoAudit, withResponseSeo, SEO_RULES } from '../src/seo.mjs';
+import { createBrowserFetchUrl } from '../hosted/browser-network.mjs';
+import { createWorker } from '../hosted/worker.mjs';
+
+const origin = 'https://example.test';
+function document({ title = 'Useful page', description = 'What this specific page helps visitors do.', canonical = `${origin}/`, head = '', body = '<h1>Useful page</h1>', lang = 'en' } = {}) {
+  return `<!doctype html><html lang="${lang}"><head><title>${title}</title><meta name="description" content="${description}">${canonical === null ? '' : `<link rel="canonical" href="${canonical}">`}<meta name="viewport" content="width=device-width, initial-scale=1">${head}</head><body>${body}</body></html>`;
+}
+function report() {
+  return { schemaVersion: 1, kind: 'scan', startUrl: `${origin}/`, effectiveOrigin: origin, config: { basePath: '/', criticalLinks: [] }, pages: [], references: [], checks: [], findings: [], coverage: { complete: true } };
+}
+function page(scan, path, html, { finalPath = path, parseState = 'complete', status = 200, xRobotsTag = [], linkHeader = [] } = {}) {
+  const url = new URL(path, origin).href, finalUrl = new URL(finalPath, origin).href;
+  const extracted = extractPage(html, { url: finalUrl });
+  const check = { requestedUrl: url, finalUrl, status, contentType: 'text/html', outcome: 'ok', xRobotsTag, linkHeader, redirectChain: [] };
+  const record = { url, finalUrl, status, parseState, title: extracted.title, ids: extracted.ids, referenceIds: extracted.references.map((reference) => reference.id), seo: withResponseSeo(extracted.seo, check) };
+  scan.pages.push(record); scan.checks.push(check); scan.references.push(...extracted.references);
+  return record;
+}
+const rules = (scan) => analyzeSeo(scan).map((finding) => finding.rule);
+
+test('metadata evidence has source positions without becoming navigable crawl references', () => {
+  const html = '<!doctype html><html lang="ja"><head>\n<title>予定の作り方</title>\n<meta name="description" content="勤務表を作る手順">\n<link rel="canonical" href="https://example.test/manual"></head><body><h1>予定の作り方</h1><a href="/next">次へ</a><template><meta name="robots" content="noindex"><img src="hidden.png"></template></body></html>';
+  const extracted = extractPage(html, { url: `${origin}/manual` });
+  assert.equal(extracted.references.length, 1);
+  assert.equal(extracted.seo.titleElements[0].line, 2);
+  assert.equal(extracted.seo.descriptions[0].line, 3);
+  assert.equal(extracted.seo.titleElements[0].text, '予定の作り方');
+  assert.equal(extracted.seo.lang.text, 'ja');
+  assert.match(extracted.seo.descriptions[0].snippet, /勤務表を作る手順/u);
+  assert.equal(extracted.seo.robots.length, 0);
+  assert.equal(extracted.seo.images.length, 0);
+});
+
+test('complete deliberate metadata and decorative images need no invented SEO repair', () => {
+  const scan = report();
+  page(scan, '/', document({ head: '<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","name":"Useful page"}</script>', body: '<h1>Useful page</h1><img src="/flourish.svg" alt="">' }));
+  assert.deepEqual(analyzeSeo(scan), []);
+  assert.equal(createSeoAudit(scan).rules.length, SEO_RULES.length);
+  assert.deepEqual(createSeoAudit(scan).pagesEvaluated, [`${origin}/`]);
+});
+
+test('missing metadata creates specific advisory fixes without changing HTTP gate severities', () => {
+  const scan = report(); page(scan, '/', '<html><head><title> </title><meta name="description" content=""></head><body>Content</body></html>');
+  const findings = analyzeReport(scan);
+  assert.ok(findings.some((finding) => finding.rule === 'seo-title-missing' && finding.priority === 'high'));
+  assert.ok(findings.some((finding) => finding.rule === 'seo-description-missing'));
+  assert.ok(findings.some((finding) => finding.rule === 'seo-lang-missing' && finding.category === 'accessibility'));
+  assert.ok(findings.every((finding) => finding.severity !== 'error' && finding.fixJa && finding.guideUrl && finding.observations.length));
+  assert.ok(findings.every((finding) => finding.evidenceIds.length === 0));
+});
+
+test('partial HTML and old reports without SEO extraction are not treated as failed SEO checks', () => {
+  const scan = report();
+  page(scan, '/partial', '<title></title>', { parseState: 'truncated' });
+  page(scan, '/blocked', '', { parseState: 'unavailable', status: 403 });
+  const old = page(scan, '/old', ''); delete old.seo;
+  assert.deepEqual(analyzeSeo(scan), []);
+  assert.deepEqual(createSeoAudit(scan).pagesEvaluated, []);
+});
+
+test('duplicate metadata identifies all affected distinct pages but excludes redirected aliases', () => {
+  const scan = report();
+  page(scan, '/a', document({ canonical: `${origin}/a`, title: 'Same page', description: 'Same description' }));
+  page(scan, '/alias-a', document({ canonical: `${origin}/a`, title: 'Same page', description: 'Same description' }), { finalPath: '/a' });
+  page(scan, '/b', document({ canonical: `${origin}/b`, title: '  Same   PAGE ', description: 'Same description' }));
+  const duplicates = analyzeSeo(scan).filter((finding) => finding.rule === 'seo-title-duplicate');
+  assert.equal(duplicates.length, 2);
+  assert.deepEqual(duplicates[0].relatedPages, [`${origin}/a`, `${origin}/b`]);
+  assert.equal(duplicates[0].observations.length, 2);
+  assert.equal(analyzeSeo(scan).filter((finding) => finding.rule === 'seo-description-duplicate').length, 2);
+});
+
+test('intentional canonical copies and noindex pages do not trigger duplicate metadata nags', () => {
+  const scan = report();
+  page(scan, '/a', document({ canonical: `${origin}/a` }));
+  page(scan, '/copy', document({ canonical: `${origin}/a` }));
+  page(scan, '/preview', document({ canonical: `${origin}/preview`, head: '<meta name="robots" content="noindex">' }));
+  assert.ok(!rules(scan).some((rule) => rule.endsWith('-duplicate')));
+  assert.equal(analyzeSeo(scan).filter((finding) => finding.rule === 'seo-noindex').length, 1);
+  const noindex = report(); page(noindex, '/', '<title>Private preview</title><meta name="robots" content="none">');
+  assert.ok(!rules(noindex).includes('seo-description-missing'));
+  assert.ok(!rules(noindex).includes('seo-canonical-missing'));
+});
+
+test('repeated identical HTML and HTTP canonical declarations still identify intentional copies', () => {
+  const scan = report();
+  for (const path of ['/a', '/copy']) {
+    page(scan, path, document({ canonical: `${origin}/a` }), { linkHeader: [`<${origin}/a>; rel="canonical"`] });
+  }
+  const found = rules(scan);
+  assert.ok(!found.includes('seo-canonical-conflict'));
+  assert.ok(!found.includes('seo-title-duplicate'));
+  assert.ok(!found.includes('seo-description-duplicate'));
+});
+
+test('truncated metadata labels do not produce false duplicate findings', () => {
+  const scan = report(), prefix = 'a'.repeat(1100);
+  page(scan, '/a', document({ title: prefix + 'one', canonical: `${origin}/a`, description: 'first' }));
+  page(scan, '/b', document({ title: prefix + 'two', canonical: `${origin}/b`, description: 'second' }));
+  assert.ok(!rules(scan).includes('seo-title-duplicate'));
+});
+
+test('robots meta and headers retain Googlebot scope and restrictive repeated directives', () => {
+  const cases = [
+    { head: '<meta name="robots" content="index"><meta name="GOOGLEBOT" content="NOINDEX, follow">', headers: [], expected: true },
+    { head: '<meta name="googlebot-news" content="noindex"><meta name="bingbot" content="noindex">', headers: [], expected: false },
+    { head: '<meta name="robots" content="noindexing">', headers: ['bingbot: noindex, nofollow'], expected: false },
+    { head: '', headers: ['googlebot: nofollow, bingbot: noindex'], expected: false },
+    { head: '', headers: ['bingbot: noindex, googlebot: index'], expected: false },
+    { head: '', headers: ['googlebot-news: noindex'], expected: false },
+    { head: '', headers: ['googlebot: nofollow', 'noindex'], expected: true },
+    { head: '<meta name="robots" content="index">', headers: ['NoNe'], expected: true },
+    { head: '', headers: ['max-snippet:0, max-image-preview:none'], expected: false },
+    { head: '', headers: ['otherbot: nofollow, Googlebot: noindex, nofollow'], expected: true },
+  ];
+  for (const value of cases) {
+    const scan = report(), record = page(scan, '/', document({ head: value.head }), { xRobotsTag: value.headers });
+    assert.equal(record.seo.indexing.noindex, value.expected, JSON.stringify(value));
+    assert.equal(rules(scan).includes('seo-noindex'), value.expected, JSON.stringify(value));
+  }
+  const body = report(); page(body, '/', document({ body: '<h1>Page</h1><meta name="robots" content="noindex">' }));
+  assert.equal(rules(body).includes('seo-noindex'), true);
+});
+
+test('HTTP Link canonical is recognized and conflicting HTML canonical is explained', () => {
+  const scan = report();
+  page(scan, '/', document({ canonical: null }), { linkHeader: ['<https://example.test/a,b>; rel="canonical"; title="one, two", </next>; rel="next"'] });
+  assert.ok(!rules(scan).some((rule) => rule.startsWith('seo-canonical-')));
+  const conflict = report(); page(conflict, '/', document(), { linkHeader: [`<${origin}/other>; rel="canonical"`] });
+  const finding = analyzeSeo(conflict).find((item) => item.rule === 'seo-canonical-conflict');
+  assert.equal(finding.observations.length, 2);
+  assert.ok(finding.observations.some((item) => item.tag === 'HTTP'));
+});
+
+test('canonical checks distinguish invalid URLs, useful relative hints, fragments, placement, and alternate attributes', () => {
+  const scan = report();
+  page(scan, '/', document({ canonical: 'javascript:alert(1)', head: '<link rel="canonical" href="/guide#section"><link rel="canonical" href="https://example.test/other" hreflang="ja">', body: '<h1>Page</h1><link rel="canonical" href="https://example.test/outside">' }));
+  const found = rules(scan);
+  for (const rule of ['seo-canonical-invalid', 'seo-canonical-relative', 'seo-canonical-fragment', 'seo-canonical-outside-head', 'seo-canonical-attributes']) assert.ok(found.includes(rule), rule);
+  assert.ok(!found.includes('seo-canonical-conflict'), 'invalid, outside-head, and alternate annotations are not competing usable canonical hints');
+  const relative = analyzeSeo(scan).find((item) => item.rule === 'seo-canonical-relative');
+  assert.equal(relative.severity, 'info');
+});
+
+test('image alternatives distinguish missing values from deliberate decorative and ARIA alternatives', () => {
+  const scan = report(); page(scan, '/', document({ body: '<h1>Page</h1><img src="/important.jpg"><img src="/decorative.jpg" alt=""><img src="/named.jpg" aria-label="Team photo"><img src="/presentation.jpg" role="presentation"><div hidden><img src="/hidden.jpg"></div><div aria-hidden="true"><img src="/hidden2.jpg"></div><img src="/labelled.jpg" aria-labelledby="caption"><p id="caption">Our team</p><img src="/missing-caption.jpg" aria-labelledby="absent">' }));
+  const finding = analyzeSeo(scan).find((item) => item.rule === 'seo-image-alt-missing');
+  assert.equal(finding.observations.length, 2);
+  assert.equal(finding.observations[0].src, '/important.jpg');
+  assert.equal(finding.observations[1].src, '/missing-caption.jpg');
+});
+
+test('multiple H1s and ARIA level-one headings do not trigger arbitrary heading penalties', () => {
+  const scan = report();
+  page(scan, '/a', document({ canonical: `${origin}/a`, body: '<h1>One</h1><h1>Two</h1>' }));
+  page(scan, '/b', document({ canonical: `${origin}/b`, body: '<div role="heading" aria-level="1">Topic</div>' }));
+  assert.ok(!rules(scan).includes('seo-h1-missing'));
+  assert.ok(!rules(scan).includes('seo-h1-multiple'));
+});
+
+test('JSON-LD validation is syntax-only and mobile zoom restrictions are actionable', () => {
+  const scan = report(); page(scan, '/', document({ head: '<meta name="viewport" content="width=device-width, maximum-scale=1, user-scalable=no"><script type="application/ld+json">{"name":"Bad",}</script><script type="application/ld+json">{"arbitrary":"valid JSON"}</script>' }));
+  const findings = analyzeSeo(scan);
+  const json = findings.find((finding) => finding.rule === 'seo-structured-data-invalid');
+  assert.equal(json.observations.length, 1);
+  assert.match(json.detail, /syntax only/u);
+  assert.ok(findings.some((finding) => finding.rule === 'seo-viewport-zoom'));
+});
+
+test('real HTTP scans preserve distinct robots headers and canonical headers in audit evidence', async () => {
+  const server = createServer((req, res) => {
+    if (req.url === '/robots.txt') { res.writeHead(404).end(); return; }
+    res.writeHead(200, { 'Content-Type': 'text/html', 'X-Robots-Tag': ['bingbot: noindex', 'googlebot: noindex'], Link: '<https://example.test/>; rel="canonical"' });
+    res.end(document({ canonical: null }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/`;
+    const scan = await scanSite({ startUrl: url, allowPrivate: true });
+    assert.deepEqual(scan.checks[0].xRobotsTag, ['bingbot: noindex', 'googlebot: noindex']);
+    assert.equal(scan.pages[0].seo.indexing.noindex, true);
+    assert.deepEqual(scan.seoAudit.pagesEvaluated, [url]);
+    assert.ok(scan.findings.some((finding) => finding.rule === 'seo-noindex'));
+    assert.ok(!scan.findings.some((finding) => finding.rule === 'seo-canonical-missing'));
+  } finally { await new Promise((resolve) => server.close(resolve)); }
+});
+
+test('hosted proxy carries scoped robots and HTTP canonicals through the browser transport', async () => {
+  const appOrigin = 'https://checker.example.com';
+  const worker = createWorker({}, { fetchImpl: async () => new Response(document({ canonical: null }), {
+    status: 200, headers: { 'Content-Type': 'text/html', 'X-Robots-Tag': 'bingbot: noindex, googlebot: noindex', Link: '<https://example.com/>; rel="canonical"' },
+  }) });
+  const fetchUrl = createBrowserFetchUrl((path, options) => worker.fetch(new Request(`${appOrigin}${path}`, {
+    ...options, headers: { ...options.headers, Origin: appOrigin },
+  })));
+  const response = await fetchUrl('https://example.com/', { readMode: 'html' });
+  assert.equal(response.check.outcome, 'ok');
+  assert.deepEqual(response.check.xRobotsTag, ['bingbot: noindex, googlebot: noindex']);
+  const seo = withResponseSeo(extractPage(response.body, { url: 'https://example.com/' }).seo, response.check);
+  assert.equal(seo.indexing.noindex, true);
+  assert.equal(seo.canonicals[0].fromHeader, true);
+  assert.equal(seo.canonicals[0].resolvedUrl, 'https://example.com/');
+});

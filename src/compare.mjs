@@ -153,7 +153,33 @@ function contractResolved(baseline, current, finding) {
   return pageReferences(current, page).filter((reference) => reference.kind === 'link' && reference.targetUrl === destination).length >= Math.max(1, contract.minOccurrences ?? 1);
 }
 
+function auditProvesResolved(baseline, current, finding) {
+  const audit = current.seoAudit;
+  // Older reports and partial reads cannot prove that a newly supported audit passed.
+  if (!audit || audit.version !== finding.auditVersion || !audit.rules?.includes(finding.rule)) return false;
+  const evaluated = new Set((audit.pagesEvaluated ?? []).map(withoutFragment));
+  const sources = [...new Set([finding.sourceUrl || finding.targetUrl, ...(finding.relatedPages ?? [])])];
+  if (!sources.length) return false;
+  for (const source of sources) {
+    let target;
+    try { target = mapSiteUrl(source, baseline, current); } catch { return false; }
+    const page = findPage(current, target);
+    if (!isCompletePage(page) || page.seo?.version !== finding.auditVersion) return false;
+    if (!evaluated.has(withoutFragment(page.finalUrl || page.url))) return false;
+    // Full HTML can still contain bounded or ambiguous metadata that the
+    // cross-page duplicate rule did not compare. Missing output is not a pass.
+    const field = finding.rule === 'seo-title-duplicate' ? 'titleElements'
+      : finding.rule === 'seo-description-duplicate' ? 'descriptions' : null;
+    if (field) {
+      const elements = page.seo[field];
+      if (!Array.isArray(elements) || elements.length !== 1 || elements[0].textTruncated) return false;
+    }
+  }
+  return true;
+}
+
 function targetProvesResolved(baseline, current, finding) {
+  if (finding.auditVersion) return auditProvesResolved(baseline, current, finding);
   if (finding.rule === 'critical-link-missing') return contractResolved(baseline, current, finding);
   const target = mapSiteUrl(finding.targetUrl, baseline, current);
   const check = findCheck(current, target);
@@ -181,6 +207,7 @@ function targetProvesResolved(baseline, current, finding) {
 }
 
 function referencesProveRemoved(baseline, current, finding) {
+  if (finding.auditVersion) return false;
   if (['missing-route', 'critical-link-missing'].includes(finding.rule)) return false;
   const ids = new Set(finding.evidenceIds ?? []);
   const oldReferences = (baseline.references ?? []).filter((reference) => ids.has(reference.id));

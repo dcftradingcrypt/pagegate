@@ -1,7 +1,7 @@
 {
   "name": "pagegate",
-  "version": "0.2.0",
-  "description": "Catch what your website update broke. Production-to-preview checks with exact link evidence and repair briefs.",
+  "version": "0.3.0",
+  "description": "Find broken links and technical SEO improvements, with page evidence, practical fixes, and before/after comparisons.",
   "type": "module",
   "bin": {
     "pagegate": "bin/pagegate.mjs"
@@ -11,12 +11,14 @@
   },
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "start": "node bin/pagegate.mjs serve",
+    "start": "node bin/pagegate.mjs serve --open",
     "test": "node --test",
     "build": "node scripts/build.mjs",
     "build:hosted": "node scripts/build-hosted.mjs",
     "verify": "npm test && npm run build",
-    "demo:generate": "node scripts/generate-demo.mjs"
+    "demo:generate": "node scripts/generate-demo.mjs",
+    "build:desktop": "node scripts/build-desktop.mjs",
+    "test:desktop": "node scripts/smoke-desktop.mjs"
   },
   "dependencies": {
     "ipaddr.js": "2.5.0",
@@ -46,7 +48,10 @@
     "release",
     "crawler",
     "preview",
-    "cli"
+    "cli",
+    "seo",
+    "site-audit",
+    "technical-seo"
   ],
   "license": "MIT",
   "devDependencies": {

@@ -1,6 +1,7 @@
 import { fetchUrl, normalizeHttpUrl, parseRobots } from './network.mjs';
 import { extractPage } from './extract.mjs';
 import { analyzeReport } from './analyze.mjs';
+import { createSeoAudit, withResponseSeo } from './seo.mjs';
 
 const HTML_TYPES = new Set(['text/html', 'application/xhtml+xml']);
 
@@ -207,6 +208,7 @@ export async function scanSite(input, { signal, onProgress } = {}) {
     pages.set(url, {
       url, finalUrl: check.finalUrl ?? url, status: check.status,
       title: extracted.title, parseState, ids: extracted.ids,
+      ...(extracted.seo ? { seo: withResponseSeo(extracted.seo, check) } : {}),
       referenceIds: extracted.references.map((reference) => reference.id),
     });
     for (const reference of extracted.references) references.set(reference.id, reference);
@@ -274,12 +276,13 @@ export async function scanSite(input, { signal, onProgress } = {}) {
   if (!config.checkExternal) note('External destinations were listed but not checked.');
   note('Checks use server-delivered HTML and HTTP responses. JavaScript is not executed.');
   const report = {
-    schemaVersion: 1, kind: 'scan', toolVersion: '0.2.0',
+    schemaVersion: 1, kind: 'scan', toolVersion: '0.3.0',
     startUrl: config.startUrl, effectiveOrigin, startedAt, finishedAt: new Date().toISOString(), config,
     pages: [...pages.values()].sort((a, b) => a.url.localeCompare(b.url)),
     checks: [...checks.values()].sort((a, b) => a.requestedUrl.localeCompare(b.requestedUrl)),
     references: [...references.values()].sort((a, b) => a.id.localeCompare(b.id)), findings: [], coverage,
   };
+  report.seoAudit = createSeoAudit(report);
   report.findings = analyzeReport(report);
   emit('done', { findings: report.findings.length, message: coverage.complete ? 'Scan completed.' : 'Scan completed with limited coverage.' });
   return report;

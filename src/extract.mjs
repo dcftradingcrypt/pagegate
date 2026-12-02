@@ -20,6 +20,88 @@ function humanText(node) {
   return (node.childNodes ?? []).map(humanText).join(' ');
 }
 
+function inHead(node) {
+  for (let parent = node.parentNode; parent; parent = parent.parentNode) if (parent.tagName === 'head') return true;
+  return false;
+}
+
+function hiddenFromAssistiveTechnology(node) {
+  for (let current = node; current; current = current.parentNode) {
+    const attrs = attributes(current);
+    if ('hidden' in attrs || 'inert' in attrs || attrs['aria-hidden']?.toLowerCase() === 'true') return true;
+  }
+  return false;
+}
+
+function sourceObservation(node, input, url, attribute = '', text = '') {
+  const location = node?.sourceCodeLocation;
+  const attributeLocation = location?.attrs?.[attribute];
+  const start = location?.startOffset;
+  const end = location?.endOffset ?? location?.startTag?.endOffset;
+  const label = collapse(text);
+  return {
+    sourceUrl: url, tag: node?.tagName ?? 'document', attribute, text: label.slice(0, 1000), textTruncated: label.length > 1000,
+    line: attributeLocation?.startLine ?? location?.startLine ?? null,
+    column: attributeLocation?.startCol ?? location?.startCol ?? null,
+    snippet: typeof start === 'number' && typeof end === 'number' ? input.slice(start, Math.min(end, start + 500)) : '',
+  };
+}
+
+/** Keep metadata evidence separate from navigable links and crawl budgets. */
+function extractSeo(nodes, input, url, base) {
+  const documentNode = nodes.find((node) => node.tagName === 'html');
+  const headNode = nodes.find((node) => node.tagName === 'head');
+  const observation = (node, attribute = '', text = '') => sourceObservation(node, input, url, attribute, text);
+  const labelledText = new Map();
+  for (const node of nodes) {
+    const id = attributes(node).id;
+    if (id && !labelledText.has(id)) labelledText.set(id, collapse(humanText(node)));
+  }
+  const seo = {
+    version: 1, titleElements: [], descriptions: [], canonicals: [], robots: [], headings: [], images: [],
+    lang: observation(documentNode, 'lang', attributes(documentNode ?? {}).lang ?? ''),
+    viewports: [], structuredData: [], documentEvidence: observation(documentNode), headEvidence: observation(headNode),
+  };
+  for (const node of nodes) {
+    const attrs = attributes(node);
+    const name = (attrs.name ?? '').toLowerCase().trim();
+    const insideHead = inHead(node);
+    if (node.tagName === 'title' && insideHead) seo.titleElements.push(observation(node, '', humanText(node)));
+    if (node.tagName === 'meta') {
+      if (name === 'description' && insideHead) seo.descriptions.push(observation(node, 'content', attrs.content ?? ''));
+      if (name === 'viewport' && insideHead) seo.viewports.push(observation(node, 'content', attrs.content ?? ''));
+      // Google honors robots meta in the body too. News-only rules remain scoped.
+      if (['robots', 'googlebot', 'googlebot-news'].includes(name)) seo.robots.push({ ...observation(node, 'content', attrs.content ?? ''), name });
+    }
+    if (node.tagName === 'link' && (attrs.rel ?? '').toLowerCase().split(/\s+/u).includes('canonical')) {
+      seo.canonicals.push({
+        ...observation(node, 'href', attrs.href ?? ''), href: attrs.href ?? '', resolvedUrl: httpUrl(attrs.href, base), inHead: insideHead,
+        unsupportedAttributes: ['hreflang', 'lang', 'media', 'type'].filter((name) => name in attrs),
+      });
+    }
+    const semanticLevel = /^h[1-6]$/u.test(node.tagName ?? '') ? Number(node.tagName[1])
+      : attrs.role?.toLowerCase() === 'heading' && /^[1-6]$/u.test(attrs['aria-level'] ?? '') ? Number(attrs['aria-level']) : null;
+    if (semanticLevel && !hiddenFromAssistiveTechnology(node)) {
+      seo.headings.push({ ...observation(node, '', humanText(node)), level: semanticLevel });
+    }
+    if (node.tagName === 'img') {
+      seo.images.push({
+        ...observation(node, 'alt', attrs.alt ?? attrs.src ?? ''), src: attrs.src ?? '', altPresent: 'alt' in attrs, alt: attrs.alt ?? null,
+        decorative: hiddenFromAssistiveTechnology(node) || ['presentation', 'none'].includes((attrs.role ?? '').toLowerCase()),
+        alternateName: Boolean((attrs['aria-label'] ?? '').trim() || (attrs['aria-labelledby'] ?? '').trim().split(/\s+/u).some((id) => labelledText.get(id))),
+      });
+    }
+    if (node.tagName === 'script' && (attrs.type ?? '').trim().toLowerCase() === 'application/ld+json') {
+      const raw = (node.childNodes ?? []).map((child) => child.value ?? '').join('');
+      let validJson = false, jsonType = 'invalid', error = null;
+      try { const value = JSON.parse(raw); validJson = true; jsonType = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value; }
+      catch (cause) { error = String(cause.message ?? 'Invalid JSON').slice(0, 200); }
+      seo.structuredData.push({ ...observation(node, 'type', raw), validJson, jsonType, error });
+    }
+  }
+  return seo;
+}
+
 function httpUrl(value, base) {
   if (!String(value ?? '').trim()) return null;
   try {
@@ -153,5 +235,5 @@ export function extractPage(html, { url }) {
         break;
     }
   }
-  return { title, ids: [...ids], references };
+  return { title, ids: [...ids], references, seo: extractSeo(nodes, input, url, base) };
 }

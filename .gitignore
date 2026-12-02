@@ -6,3 +6,4 @@ reports/
 .DS_Store
 BUILD_CONTRACT.md
 .openai/
+dist-desktop/

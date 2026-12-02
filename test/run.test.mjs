@@ -45,7 +45,7 @@ test('CLI inherits contracts from an actual saved baseline when --contracts is o
   const folder = await mkdtemp(path.join(tmpdir(), 'pagegate-contracts-'));
   try {
     const before = await scanSite({ ...defaults, startUrl: `${site.origin}/live/`, criticalLinks: [{ id: 'signup', sourcePath: '/', destination: '/signup/' }] });
-    assert.equal(before.findings.length, 0);
+    assert.equal(before.findings.filter(finding => !finding.auditVersion).length, 0);
     const baseline = path.join(folder, 'before.json');
     const output = path.join(folder, 'after.json');
     await writeFile(baseline, JSON.stringify(before));
@@ -72,7 +72,7 @@ test('explicit empty contracts opt out of saved baseline requirements', async ()
     const before = await scanSite({ ...defaults, startUrl: `${site.origin}/live/`, criticalLinks: [{ id: 'signup', sourcePath: '/', destination: '/signup/' }] });
     const result = await runCheck({ baseline: JSON.parse(JSON.stringify(before)), current: { ...defaults, startUrl: `${site.origin}/preview/`, criticalLinks: [] } });
     assert.deepEqual(result.current.config.criticalLinks, []);
-    assert.equal(result.delta.added.length, 0);
+    assert.equal(result.delta.added.filter(finding => !finding.auditVersion).length, 0);
     assert.equal(gateExitCode(result), 0);
   } finally { await site.close(); }
 });
@@ -97,7 +97,7 @@ test('inherited absolute internal destinations map to preview, while external an
     const result = await runCheck({ baseline: before, current: { ...defaults, startUrl: `${site.origin}/preview/` } });
     assert.deepEqual(result.current.config.criticalLinks.map((contract) => contract.destination), [`${site.origin}/preview/signup/?from=home#join`, '/contact/', external]);
     assert.equal(before.config.criticalLinks[0].destination, `${site.origin}/live/signup/?from=home#join`, 'baseline remains unchanged');
-    assert.equal(result.current.findings.length, 0);
+    assert.equal(result.current.findings.filter(finding => !finding.auditVersion).length, 0);
     assert.equal(gateExitCode(result), 0);
   } finally { await site.close(); }
 });
