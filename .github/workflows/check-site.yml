@@ -13,8 +13,8 @@ on:
       max_pages:
         description: 'Maximum pages per site (partial coverage is reported at the limit)'
         type: choice
-        options: ['40', '100', '500']
-        default: '500'
+        options: ['100', '500', '1000', '5000', '10000']
+        default: '5000'
       external:
         description: 'Also check external destinations'
         type: boolean
@@ -24,7 +24,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -38,7 +38,6 @@ jobs:
           PAGEGATE_CURRENT_URL: ${{ inputs.current_url }}
           PAGEGATE_BASELINE_URL: ${{ inputs.baseline_url }}
           PAGEGATE_MAX_PAGES: ${{ inputs.max_pages }}
-          PAGEGATE_MAX_CHECKS: '3000'
           PAGEGATE_EXTERNAL: ${{ inputs.external }}
       - name: Save report even when problems are found
         if: always()

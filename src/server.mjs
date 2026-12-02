@@ -5,13 +5,14 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { runCheck } from './run.mjs';
 import { validateConfig } from './config.mjs';
+import { SCAN_LIMITS } from './limits.mjs';
 import { validateReport, renderHtml, renderMarkdown, VERSION } from './report.mjs';
 const webRoot=path.resolve(fileURLToPath(new URL('../web/',import.meta.url)));
 const mime={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.ico':'image/x-icon'};
 const tokenMatches=(a,b)=>typeof a==='string'&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 async function readJson(req) {
   let size=0; const chunks=[];
-  for await (const chunk of req) { size+=chunk.length; if(size>16*1024*1024) throw new Error('Request exceeds 16 MB.'); chunks.push(chunk); }
+  for await (const chunk of req) { size+=chunk.length; if(size>100*1024*1024) throw new Error('Request exceeds 100 MiB. Export a smaller scope or compare large reports with the CLI.'); chunks.push(chunk); }
   try{return JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw new Error('The request must contain valid JSON.');}
 }
 export async function startServer({port=4390,host='127.0.0.1',portFallback=false}={}) {
@@ -27,7 +28,7 @@ export async function startServer({port=4390,host='127.0.0.1',portFallback=false
       if(req.headers.origin && !new Set([`http://127.0.0.1:${actualPort}`,`http://localhost:${actualPort}`]).has(req.headers.origin)) return send(403,{error:'Cross-origin requests are not allowed.'});
       const url=new URL(req.url,`http://127.0.0.1:${actualPort}`), pathname=url.pathname;
       if(pathname.startsWith('/api/')) {
-        if(req.method==='GET'&&pathname==='/api/status') return send(200,{mode:'local',version:VERSION,token});
+        if(req.method==='GET'&&pathname==='/api/status') return send(200,{mode:'local',version:VERSION,token,limits:{maxPages:SCAN_LIMITS.maxPages,maxChecks:SCAN_LIMITS.maxChecks}});
         if(req.method!=='GET'&&(!tokenMatches(req.headers['x-pagegate-token'],token)||!String(req.headers['content-type']||'').startsWith('application/json'))) return send(403,{error:'Missing local session token or JSON content type. Reload the app.'});
         if(req.method==='POST'&&pathname==='/api/jobs') {
           if([...jobs.values()].some(j=>j.state==='running')) return send(409,{error:'A check is already running. Wait for it or cancel it first.'});

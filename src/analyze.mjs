@@ -1,6 +1,6 @@
 import {
   canonicalSiteUrl, effectiveFragment, findCheck, findPage, hasAnchor, isCompletePage,
-  isSuccessful, pageReferences, resolveSitePath, withoutFragment,
+  isSuccessful, pageReferences, referencesTo, resolveSitePath, withoutFragment, withReportIndex,
 } from './compare.mjs';
 import { analyzeSeo } from './seo.mjs';
 
@@ -10,22 +10,30 @@ const mimeType = (type) => String(type ?? '').split(';', 1)[0].trim().toLowerCas
 
 /** Findings represent observed HTTP/HTML facts, not browser or business-flow tests. */
 export function analyzeReport(report) {
+  return withReportIndex(report, () => analyzeIndexedReport(report));
+}
+
+function analyzeIndexedReport(report) {
   const findings = new Map();
+  const findingEvidence = new Map();
   const references = report.references ?? [];
   const seeded = new Set((report.config?.seedUrls ?? []).map(withoutFragment));
-  const referencesFor = (target) => references.filter((reference) => withoutFragment(reference.targetUrl) === withoutFragment(target));
+  const referencesFor = (target) => referencesTo(report, target);
   const add = ({ rule, severity = 'error', targetUrl, sourceUrl, evidence = [], title, detail, fix, stableKey }) => {
     const key = stableKey ?? `${rule}|${canonicalSiteUrl(targetUrl, report, { fragment: rule === 'missing-anchor' })}`;
     const previous = findings.get(key);
     if (previous) {
-      previous.evidenceIds = [...new Set([...previous.evidenceIds, ...evidence.map((reference) => reference.id)])];
+      const ids = findingEvidence.get(key);
+      for (const reference of evidence) if (!ids.has(reference.id)) { ids.add(reference.id); previous.evidenceIds.push(reference.id); }
       return;
     }
+    const ids = new Set(evidence.map((reference) => reference.id));
+    findingEvidence.set(key, ids);
     findings.set(key, {
       stableKey: key, rule, severity,
       sourceUrl: sourceUrl ?? evidence[0]?.sourceUrl ?? targetUrl,
       targetUrl,
-      evidenceIds: [...new Set(evidence.map((reference) => reference.id))],
+      evidenceIds: [...ids],
       title, detail, fix,
     });
   };
@@ -109,7 +117,7 @@ export function analyzeReport(report) {
       destination = resolveSitePath(contract.destination, report);
     } catch { continue; }
     const page = findPage(report, sourceUrl);
-    if (!isCompletePage(page)) {
+    if (!isCompletePage(page) || page.evidenceTruncated) {
       add({
         rule: 'check-unverified', severity: 'warning', targetUrl: sourceUrl, sourceUrl,
         title: 'A required link could not be checked',

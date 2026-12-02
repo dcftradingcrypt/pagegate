@@ -33,7 +33,9 @@ The app checks the same site's pages automatically, including links found on pag
 
 The result shows **page candidates found / HTML and SEO audited / not fully audited**. Open the page inventory to see every discovered URL, how it was found, its status, and any reason it could not be inspected. A homepage redirect into `/home/` no longer narrows an otherwise whole-site scan.
 
-The default is 500 page records and 3,000 URL checks. Limits, inaccessible pages, blocked routes, and incomplete sitemap discovery remain visible. The app starts at the site root unless you explicitly restrict the base path; subdomains and other origins are separate sites. A discovered frontier being processed is not a guarantee that every existing URL was found. [Crawl scope and discovery details](docs/crawling.md)
+The app opens with a whole-site budget of 5,000 page records and 50,000 URL checks. Quick checks use 500/3,000; custom settings accept up to 10,000/100,000. Limits, inaccessible pages, blocked routes, and incomplete sitemap discovery remain visible. The app starts at the site root unless you explicitly restrict the base path; subdomains and other origins are separate sites. A discovered frontier being processed is not a guarantee that every existing URL was found. [Crawl scope and discovery details](docs/crawling.md)
+
+Opening an old result does not recheck its missing pages. Use **Rescan the whole site** to start with current limits and root scope instead of silently inheriting an old 40-page limit or directory restriction.
 
 ## A useful list of changes, with evidence
 
@@ -139,7 +141,7 @@ Paths are relative to the site's base path. An absolute external destination kee
 - Audits technical SEO in fully received HTML, not actual search-engine index status, search rankings, keyword demand, content quality, or Core Web Vitals. JavaScript-created metadata needs a rendered-browser check.
 - Checks HTTP responses, redirects, static anchors, and clear HTML fallbacks for images/scripts/styles. Does not decode image pixels, validate every file format, or detect every soft 404.
 - The app and GitHub workflow use the whole effective origin by default. The CLI/API keep the entry URL's directory unless `basePath` is explicit; use `--base-path /` to scan the whole origin from an interior URL, or `--baseline-base-path` for a different production prefix. Starting at `/` keeps root scope through redirects.
-- Default limits: 500 page records, 3,000 URL checks including sitemap requests, four concurrent requests, an eight-second request timeout, and 2 MB per HTML body. Assets and redirects are checked, not recursively crawled as external sites. `--no-sitemaps` limits discovery to links and known routes.
+- App defaults: 5,000 page records and 50,000 URL checks; CLI/API defaults: 500/3,000. Supported maxima are 10,000/100,000. Defaults retain four concurrent requests, an eight-second request timeout, and 2 MB per HTML body. Assets and redirects are checked, not recursively crawled as external sites. `--no-sitemaps` limits discovery to links and known routes.
 - Lists external URLs but checks them only with `--external`. Honors robots.txt by default. 401, 403, 429, timeouts, and unreadable robots policies are unverified, not declared broken.
 - Public targets by default. Local/private sites require `--allow-private`. Credentials in URLs are rejected. It has no authenticated-site or custom-cookie mode.
 - The local server listens only on loopback. Direct DNS/network access is required; HTTP proxy environments are not supported in this first release.

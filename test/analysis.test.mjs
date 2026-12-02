@@ -237,6 +237,20 @@ test('a seeded route cannot be called fixed merely because its navigation disapp
   assert.equal(compareReports(before, analyze(after)).resolved.length, 1);
 });
 
+test('discarded link evidence cannot prove a missing link was removed or a contract is absent', () => {
+  const before = report();
+  addPage(before, before.startUrl, '<a href="gone">Gone</a>');
+  addCheck(before, `${before.startUrl}gone`, { status: 404 });
+  const after = report(undefined, { criticalLinks: [{ id: 'required', sourcePath: '/', destination: '/required', minOccurrences: 1 }] });
+  addPage(after, after.startUrl, '<p>The stored reference list was capped</p>');
+  after.pages[0].evidenceTruncated = true;
+  const delta = compareReports(analyze(before), analyze(after));
+  assert.equal(delta.resolved.length, 0);
+  assert.ok(delta.notRechecked.some(finding => finding.rule === 'http-error'));
+  assert.equal(after.findings.some(finding => finding.rule === 'critical-link-missing'), false);
+  assert.ok(after.findings.some(finding => finding.rule === 'check-unverified'));
+});
+
 test('HTTP success without an actual anchor does not prove a missing-anchor fixed', () => {
   const before = report();
   addPage(before, before.startUrl, '<a href="guide#lost">Read</a>');

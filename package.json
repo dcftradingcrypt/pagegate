@@ -1,6 +1,6 @@
 {
   "name": "pagegate",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Find broken links and technical SEO improvements, with page evidence, practical fixes, and before/after comparisons.",
   "type": "module",
   "bin": {

@@ -55,11 +55,50 @@ test('malformed XML, external entities, conflicting loc entries, and incomplete 
   assert.equal(capped.locations.length, 1);
 });
 
+test('large sitemaps preserve more than 5000 URLs and report a smaller requested cap honestly', () => {
+  const urls = Array.from({ length: 6001 }, (_, number) => `https://example.com/articles/${number}`);
+  const source = urlset(urls);
+  const complete = parseSitemap(source);
+  assert.deepEqual(complete.locations, urls);
+  assert.equal(complete.locationsFound, urls.length);
+  assert.equal(complete.limitReached, false);
+  const limited = parseSitemap(source, { maxLocations: 5000 });
+  assert.deepEqual(limited.locations, urls.slice(0, 5000));
+  assert.equal(limited.locationsFound, urls.length);
+  assert.equal(limited.limitReached, true);
+  assert.equal(parseSitemap(source, { maxLocations: urls.length }).limitReached, false);
+  const nested = parseSitemap(index(urls.map((url) => `${url}.xml`)), { maxLocations: 200 });
+  assert.equal(nested.kind, 'sitemapindex');
+  assert.equal(nested.locations.length, 200);
+  assert.equal(nested.locationsFound, urls.length);
+  assert.equal(nested.limitReached, true);
+});
+
+test('bounded parsing still validates the tail and inherited namespaces after its URL cap', () => {
+  const extraNamespaces = Array.from({ length: 1000 }, (_, number) => `xmlns:extra${number}="urn:extension:${number}"`).join(' ');
+  const source = `<s:urlset xmlns:s="${ns}" ${extraNamespaces}><s:url><s:loc>https://example.com/first</s:loc></s:url><s:url><s:loc>https://example.com/second</s:loc></s:url></s:urlset>`;
+  const limited = parseSitemap(source, { maxLocations: 1 });
+  assert.deepEqual(limited.locations, ['https://example.com/first']);
+  assert.equal(limited.locationsFound, 2);
+  assert.equal(limited.limitReached, true);
+  assert.throws(() => parseSitemap(source.replace('</s:urlset>', '<broken></s:urlset>'), { maxLocations: 1 }), (error) => error.reason === 'invalid-sitemap-xml');
+  assert.throws(() => parseSitemap(`<urlset>${'<extension>'.repeat(65)}${'</extension>'.repeat(65)}</urlset>`), (error) => error.reason === 'invalid-sitemap-xml');
+});
+
 test('raw gzip sitemap decoding is bounded by the uncompressed size and rejects corrupt streams', async () => {
   const source = urlset(['https://example.com/a']);
   assert.equal((await decodeSitemapBytes(gzipSync(source))).body, source);
   assert.deepEqual(await decodeSitemapBytes(gzipSync('a'.repeat(10000)), { maxBytes: 128 }), { body: '', truncated: true });
   await assert.rejects(() => decodeSitemapBytes(Uint8Array.from([0x1f, 0x8b, 1, 2, 3])), (error) => error.reason === 'invalid-sitemap-gzip');
+});
+
+test('the raised sitemap byte allowance accepts larger XML but enforces the decoded byte limit', async () => {
+  const source = urlset(['https://example.com/large']).replace('</urlset>', `<!--${'x'.repeat(2100000)}--></urlset>`);
+  const decoded = await decodeSitemapBytes(gzipSync(source));
+  assert.equal(decoded.truncated, false);
+  assert.equal(decoded.body, source);
+  assert.equal(parseSitemap(decoded.body).locationsFound, 1);
+  assert.deepEqual(await decodeSitemapBytes(gzipSync(source), { maxBytes: 2000000 }), { body: '', truncated: true });
 });
 
 test('a homepage redirect retains root scope and recursively audits siblings and deeper links', async (t) => {
@@ -214,7 +253,7 @@ test('invalid relative loc URLs are counted and explained on their source sitema
 
 test('recursive sitemap document limits expose skipped documents instead of claiming full discovery', async (t) => {
   const { origin, hits } = await fixture(t, (path, host) => {
-    if (path === '/sitemap.xml') return { type: 'application/xml', body: index(Array.from({ length: 21 }, (_, number) => `${host}/map-${number}.xml`)) };
+    if (path === '/sitemap.xml') return { type: 'application/xml', body: index(Array.from({ length: SITEMAP_LIMITS.documents + 1 }, (_, number) => `${host}/map-${number}.xml`)) };
     if (/^\/map-\d+\.xml$/u.test(path)) return { type: 'application/xml', body: urlset([`${host}/page-${path.match(/\d+/u)[0]}`]) };
     if (path === '/' || path.startsWith('/page-')) return { body: html() };
   });
@@ -222,6 +261,9 @@ test('recursive sitemap document limits expose skipped documents instead of clai
   assert.equal(scan.discovery.counts.sitemapsRead, SITEMAP_LIMITS.documents);
   assert.equal(hits.filter((path) => path.endsWith('.xml')).length, SITEMAP_LIMITS.documents);
   assert.equal(scan.discovery.sitemaps.filter((value) => value.reason === 'sitemap-document-limit').length, 2);
+  assert.equal(scan.discovery.counts.fromSitemaps, SITEMAP_LIMITS.documents - 1);
+  assert.equal(scan.discovery.counts.pagesAudited, SITEMAP_LIMITS.documents);
+  assert.equal(scan.coverage.complete, false);
   assert.equal(scan.discovery.status, 'limited');
 });
 

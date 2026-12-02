@@ -77,6 +77,35 @@ test('duplicate metadata identifies all affected distinct pages but excludes red
   assert.equal(analyzeSeo(scan).filter((finding) => finding.rule === 'seo-description-duplicate').length, 2);
 });
 
+test('large duplicate groups retain every finding with bounded examples and the true affected count', () => {
+  const makeGroup = (count) => {
+    const scan = report();
+    for (let number = 0; number < count; number++) {
+      const path = `/page-${String(number).padStart(4, '0')}`;
+      page(scan, path, document({ canonical: `${origin}${path}`, title: 'Shared title', description: 'Shared description' }));
+    }
+    return analyzeSeo(scan).filter((finding) => finding.rule.endsWith('-duplicate'));
+  };
+  const small = makeGroup(100), large = makeGroup(200);
+  assert.equal(small.length, 200);
+  assert.equal(large.length, 400);
+  for (const finding of large) {
+    assert.equal(finding.relatedPageCount, 200);
+    assert.equal(finding.relatedPages.length, 50);
+    assert.equal(finding.relatedPagesTruncated, true);
+    assert.equal(finding.observationCount, 200);
+    assert.equal(finding.observations.length, 20);
+    assert.match(finding.detail, /first 50 of 200 affected pages/u);
+    assert.match(finding.detailJa, /全200ページのうち先頭50件/u);
+  }
+  const titles = large.filter((finding) => finding.rule === 'seo-title-duplicate');
+  assert.equal(new Set(titles.map((finding) => finding.targetUrl)).size, 200);
+  assert.equal(titles.at(-1).targetUrl, `${origin}/page-0199`);
+  assert.ok(JSON.stringify(large).length < JSON.stringify(small).length * 2.1, 'doubling a duplicate group must not quadruple its serialized findings');
+  const exact = makeGroup(50);
+  assert.ok(exact.every((finding) => finding.relatedPages.length === 50 && finding.relatedPageCount === 50 && !finding.relatedPagesTruncated));
+});
+
 test('intentional canonical copies and noindex pages do not trigger duplicate metadata nags', () => {
   const scan = report();
   page(scan, '/a', document({ canonical: `${origin}/a` }));

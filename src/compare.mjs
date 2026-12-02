@@ -59,8 +59,67 @@ export function resolveSitePath(value, reportOrConfig) {
   return new URL(String(value ?? '/').replace(/^\/+/, ''), `${scope.origin}${scope.basePath}`).href;
 }
 
+const activeIndexes = new WeakMap();
+function createReportIndex(report) {
+  const index = {
+    checksRequested: new Map(), checksFinal: new Map(), pagesUrl: new Map(), pagesFinal: new Map(),
+    refsId: new Map(), refsSource: new Map(), refsTarget: new Map(),
+    evaluated: new Set((report.seoAudit?.pagesEvaluated ?? []).map(withoutFragment)),
+  };
+  const first = (map, key, value, position) => { if (!map.has(key)) map.set(key, { value, position }); };
+  const append = (map, key, position) => { if (!map.has(key)) map.set(key, []); map.get(key).push(position); };
+  (report.checks ?? []).forEach((check, position) => {
+    first(index.checksRequested, withoutFragment(check.requestedUrl), check, position);
+    first(index.checksFinal, withoutFragment(check.finalUrl), check, position);
+  });
+  (report.pages ?? []).forEach((page, position) => {
+    first(index.pagesUrl, withoutFragment(page.url), page, position);
+    first(index.pagesFinal, withoutFragment(page.finalUrl), page, position);
+  });
+  (report.references ?? []).forEach((reference, position) => {
+    append(index.refsId, reference.id, position);
+    append(index.refsSource, withoutFragment(reference.sourceUrl), position);
+    append(index.refsTarget, withoutFragment(reference.targetUrl), position);
+  });
+  return index;
+}
+
+/** Index only for one synchronous analysis, so callers may still edit reports. */
+export function withReportIndex(report, action) {
+  if (activeIndexes.has(report)) return action();
+  activeIndexes.set(report, createReportIndex(report));
+  try { return action(); } finally { activeIndexes.delete(report); }
+}
+
+function earliest(map, keys) {
+  let found;
+  for (const key of keys) {
+    const item = map.get(key);
+    if (item && (!found || item.position < found.position)) found = item;
+  }
+  return found?.value;
+}
+
+function referencesAt(report, positions) {
+  return [...new Set(positions)].sort((left, right) => left - right).map((position) => report.references[position]);
+}
+
+export function referencesTo(report, value) {
+  const key = withoutFragment(value), index = activeIndexes.get(report);
+  return index ? (index.refsTarget.get(key) ?? []).map((position) => report.references[position])
+    : (report.references ?? []).filter((reference) => withoutFragment(reference.targetUrl) === key);
+}
+
+function referencesByIds(report, ids) {
+  const index = activeIndexes.get(report);
+  if (index) return referencesAt(report, [...ids].flatMap((id) => index.refsId.get(id) ?? []));
+  return (report.references ?? []).filter((reference) => ids.has(reference.id));
+}
+
 export function findCheck(report, value) {
   const key = withoutFragment(value);
+  const index = activeIndexes.get(report);
+  if (index) return index.checksRequested.get(key)?.value ?? index.checksFinal.get(key)?.value;
   return (report.checks ?? []).find((check) => withoutFragment(check.requestedUrl) === key)
     ?? (report.checks ?? []).find((check) => withoutFragment(check.finalUrl) === key);
 }
@@ -68,6 +127,8 @@ export function findCheck(report, value) {
 export function findPage(report, value, check = findCheck(report, value)) {
   const keys = new Set([withoutFragment(value)]);
   if (check?.finalUrl) keys.add(withoutFragment(check.finalUrl));
+  const index = activeIndexes.get(report);
+  if (index) return earliest(index.pagesUrl, keys) ?? earliest(index.pagesFinal, keys);
   return (report.pages ?? []).find((page) => keys.has(withoutFragment(page.url)))
     ?? (report.pages ?? []).find((page) => keys.has(withoutFragment(page.finalUrl)));
 }
@@ -80,10 +141,19 @@ export function isCompletePage(page) {
   return Boolean(page && page.parseState === 'complete' && page.status >= 200 && page.status < 300);
 }
 
+function hasCompleteLinkEvidence(page) {
+  return isCompletePage(page) && !page.evidenceTruncated;
+}
+
 export function pageReferences(report, page) {
   if (!page) return [];
   const ids = new Set(page.referenceIds ?? []);
   const urls = new Set([withoutFragment(page.url), withoutFragment(page.finalUrl)]);
+  const index = activeIndexes.get(report);
+  if (index) return referencesAt(report, [
+    ...[...ids].flatMap((id) => index.refsId.get(id) ?? []),
+    ...[...urls].flatMap((url) => index.refsSource.get(url) ?? []),
+  ]);
   return (report.references ?? []).filter((reference) => ids.has(reference.id) || urls.has(withoutFragment(reference.sourceUrl)));
 }
 
@@ -132,7 +202,7 @@ function findingIdentity(finding, report) {
 
 function expectedAssetTypes(baseline, finding) {
   const ids = new Set(finding.evidenceIds ?? []);
-  return new Set((baseline.references ?? []).filter((reference) => ids.has(reference.id)).map((reference) => reference.kind));
+  return new Set(referencesByIds(baseline, ids).map((reference) => reference.kind));
 }
 
 function compatibleAssetType(type, kind) {
@@ -149,7 +219,7 @@ function contractResolved(baseline, current, finding) {
   const source = mapSiteUrl(resolveSitePath(contract.sourcePath, baseline), baseline, current);
   const destination = mapSiteUrl(resolveSitePath(contract.destination, baseline), baseline, current);
   const page = findPage(current, source);
-  if (!isCompletePage(page)) return false;
+  if (!hasCompleteLinkEvidence(page)) return false;
   return pageReferences(current, page).filter((reference) => reference.kind === 'link' && reference.targetUrl === destination).length >= Math.max(1, contract.minOccurrences ?? 1);
 }
 
@@ -157,7 +227,10 @@ function auditProvesResolved(baseline, current, finding) {
   const audit = current.seoAudit;
   // Older reports and partial reads cannot prove that a newly supported audit passed.
   if (!audit || audit.version !== finding.auditVersion || !audit.rules?.includes(finding.rule)) return false;
-  const evaluated = new Set((audit.pagesEvaluated ?? []).map(withoutFragment));
+  // A bounded sample of a large duplicate group cannot prove that every old
+  // member was rechecked. Keep it unverified when the full membership is absent.
+  if (finding.relatedPagesTruncated || finding.relatedPageCount > (finding.relatedPages?.length ?? 0)) return false;
+  const evaluated = activeIndexes.get(current)?.evaluated ?? new Set((audit.pagesEvaluated ?? []).map(withoutFragment));
   const sources = [...new Set([finding.sourceUrl || finding.targetUrl, ...(finding.relatedPages ?? [])])];
   if (!sources.length) return false;
   for (const source of sources) {
@@ -210,7 +283,7 @@ function referencesProveRemoved(baseline, current, finding) {
   if (finding.auditVersion) return false;
   if (['missing-route', 'critical-link-missing'].includes(finding.rule)) return false;
   const ids = new Set(finding.evidenceIds ?? []);
-  const oldReferences = (baseline.references ?? []).filter((reference) => ids.has(reference.id));
+  const oldReferences = referencesByIds(baseline, ids);
   if (!oldReferences.length) return false;
   const sourceUrls = [...new Set(oldReferences.map((reference) => reference.sourceUrl))];
   const includeFragment = finding.rule === 'missing-anchor';
@@ -219,7 +292,7 @@ function referencesProveRemoved(baseline, current, finding) {
   for (const sourceUrl of sourceUrls) {
     const source = mapSiteUrl(sourceUrl, baseline, current);
     const page = findPage(current, source);
-    if (!isCompletePage(page)) return false;
+    if (!hasCompleteLinkEvidence(page)) return false;
     const offending = pageReferences(current, page).some((reference) => {
       if (finding.rule === 'asset-type-mismatch' && !oldAssetKinds.has(reference.kind)) return false;
       if (finding.rule === 'missing-anchor' && reference.kind !== 'link') return false;
@@ -232,6 +305,10 @@ function referencesProveRemoved(baseline, current, finding) {
 
 /** Absence of a finding is not evidence of a fix; require a successful recheck. */
 export function compareReports(baseline, current) {
+  return withReportIndex(baseline, () => withReportIndex(current, () => compareIndexedReports(baseline, current)));
+}
+
+function compareIndexedReports(baseline, current) {
   const delta = { added: [], existing: [], resolved: [], notRechecked: [] };
   const previous = new Map((baseline.findings ?? []).map((finding) => [findingIdentity(finding, baseline), finding]));
   const present = new Set();

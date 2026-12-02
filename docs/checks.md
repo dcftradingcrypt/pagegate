@@ -39,7 +39,7 @@ The result is grouped as `added`, `existing`, `resolved`, or `notRechecked`. A p
 
 ## Limits and local access
 
-The UI and CLI accept up to 500 pages, 3,000 URL checks, eight concurrent requests, a 60-second per-request timeout, and 5 MB HTML bodies. Default page/check budgets are 500/3,000; the default concurrency, timeout, and HTML body cap are four, eight seconds, and 2 MB. Sitemap requests consume the URL-check budget. Redirect chains are bounded. Abort returns partial results with incomplete coverage.
+The UI and CLI accept up to 10,000 pages, 100,000 URL checks, eight concurrent requests, a 60-second per-request timeout, and 5 MB HTML bodies. App budgets start at 5,000/50,000; CLI/API defaults remain 500/3,000; the default concurrency, timeout, and HTML body cap are four, eight seconds, and 2 MB. Sitemap requests consume the URL-check budget. Redirect chains are bounded. Abort returns partial results with incomplete coverage.
 
 Public-target mode validates resolved addresses before a socket opens and pins the chosen address. Every redirect is revalidated. Loopback, private, link-local, and non-public address ranges require explicit `allowPrivate`. That option is useful for local development; it authorizes the configured scan to reach private targets. There is no proxy transport in this release.
 

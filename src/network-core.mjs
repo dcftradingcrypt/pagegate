@@ -1,5 +1,51 @@
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
+/** Keep nearby redirect responses reusable without retaining every HTML body. */
+export function createResponseCache({ maxEntries, maxBytes }) {
+  const entries = new Map();
+  let retainedBytes = 0;
+  const remove = (key) => {
+    const entry = entries.get(key);
+    if (!entry) return false;
+    retainedBytes -= entry.bytes;
+    return entries.delete(key);
+  };
+  const trim = () => {
+    for (const [key, entry] of entries) {
+      if (entries.size <= maxEntries && retainedBytes <= maxBytes) break;
+      // In-flight responses still coalesce. They are reconsidered on settlement.
+      if (entry.settled) remove(key);
+    }
+  };
+  const cache = {
+    get size() { return entries.size; },
+    get retainedBytes() { return retainedBytes; },
+    get(key) {
+      const entry = entries.get(key);
+      if (!entry) return undefined;
+      entries.delete(key); entries.set(key, entry);
+      return entry.promise;
+    },
+    set(key, promise) {
+      remove(key);
+      const entry = { promise, bytes: 0, settled: false };
+      entries.set(key, entry);
+      Promise.resolve(promise).then((response) => {
+        if (entries.get(key) !== entry) return;
+        // JS strings use at most two bytes per code unit; avoid allocating a
+        // second encoded copy merely to measure a potentially large body.
+        entry.bytes = typeof response?.body === 'string' ? response.body.length * 2 : 0;
+        entry.settled = true; retainedBytes += entry.bytes; trim();
+      }, () => { if (entries.get(key) === entry) remove(key); });
+      trim();
+      return cache;
+    },
+    delete: remove,
+    clear() { entries.clear(); retainedBytes = 0; },
+  };
+  return cache;
+}
+
 export function normalizeHttpUrl(value, base) {
   const url = new URL(value, base);
   if (!['http:', 'https:'].includes(url.protocol)) throw new TypeError('Only HTTP and HTTPS URLs are supported.');

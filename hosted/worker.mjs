@@ -1,4 +1,5 @@
-import { decodeSitemapBytes } from '../src/sitemap.mjs';
+import { decodeSitemapBytes, SITEMAP_LIMITS } from '../src/sitemap.mjs';
+import { SCAN_LIMITS } from '../src/limits.mjs';
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const HTML_TYPES = new Set(['text/html', 'application/xhtml+xml']);
@@ -88,7 +89,7 @@ export function createWorker(assets, { fetchImpl = globalThis.fetch.bind(globalT
     async fetch(request) {
       const local = new URL(request.url);
       if (local.pathname === '/api/status' && request.method === 'GET') {
-        return json({ mode: 'hosted', version: '0.4.0', limits: { maxPages: 500, maxChecks: 3000 }, capabilities: { allowPrivate: false } });
+        return json({ mode: 'hosted', version: '0.5.0', limits: { maxPages: SCAN_LIMITS.maxPages, maxChecks: SCAN_LIMITS.maxChecks }, capabilities: { allowPrivate: false } });
       }
       if (local.pathname === '/api/fetch') {
         if (request.method !== 'POST') return json({ error: 'Use POST.' }, 405);
@@ -108,7 +109,7 @@ export function createWorker(assets, { fetchImpl = globalThis.fetch.bind(globalT
           const readMode = input.readMode ?? 'html';
           if (!['html', 'text', 'sitemap'].includes(readMode)) throw networkError('invalid-options');
           const timeoutMs = integer(input.timeoutMs, 8000, 50, 12000);
-          const maxBytes = integer(input.maxBytes, 2000000, 128, readMode === 'text' ? 512000 : 2000000);
+          const maxBytes = integer(input.maxBytes, 2000000, 128, readMode === 'text' ? 512000 : readMode === 'sitemap' ? SITEMAP_LIMITS.bytes : 2000000);
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), timeoutMs);
           const cancelled = () => controller.abort();
@@ -118,7 +119,7 @@ export function createWorker(assets, { fetchImpl = globalThis.fetch.bind(globalT
             const response = await fetchImpl(target.href, {
               method: 'GET',
               redirect: 'manual',
-              headers: { 'User-Agent': 'PageGate/0.4.0', Accept: '*/*', 'Accept-Encoding': 'identity' },
+              headers: { 'User-Agent': 'PageGate/0.5.0', Accept: '*/*', 'Accept-Encoding': 'identity' },
               signal: controller.signal,
             });
             const rawType = response.headers.get('Content-Type') ?? '';

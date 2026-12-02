@@ -3,6 +3,8 @@ import { extractPage } from './extract.mjs';
 import { analyzeReport } from './analyze.mjs';
 import { createSeoAudit, withResponseSeo } from './seo.mjs';
 import { parseSitemap, robotsSitemaps, SITEMAP_LIMITS } from './sitemap.mjs';
+import { createResponseCache } from './network-core.mjs';
+import { SCAN_DEFAULTS, SCAN_LIMITS, RESPONSE_CACHE_LIMITS } from './limits.mjs';
 
 const HTML_TYPES = new Set(['text/html', 'application/xhtml+xml']);
 
@@ -63,15 +65,15 @@ function normalizeConfig(input) {
     else relativeContractPath(link.destination, 'destination');
     integer(link.minOccurrences, 1, 1, 10000, 'minOccurrences');
   }
-  if (!Array.isArray(input.seedUrls ?? []) || (input.seedUrls ?? []).length > 5000) throw new TypeError('seedUrls must be an array of at most 5000 URLs.');
+  if (!Array.isArray(input.seedUrls ?? []) || (input.seedUrls ?? []).length > SCAN_LIMITS.seedUrls) throw new TypeError(`seedUrls must be an array of at most ${SCAN_LIMITS.seedUrls} URLs.`);
   for (const name of ['checkExternal', 'allowPrivate', 'respectRobots', 'discoverSitemaps']) {
     if (input[name] != null && typeof input[name] !== 'boolean') throw new TypeError(`${name} must be a boolean.`);
   }
   return {
     startUrl,
     basePath: basePath(input.basePath, startUrl),
-    maxPages: integer(input.maxPages, 500, 1, 500, 'maxPages'),
-    maxChecks: integer(input.maxChecks, 3000, 1, 3000, 'maxChecks'),
+    maxPages: integer(input.maxPages, SCAN_DEFAULTS.maxPages, 1, SCAN_LIMITS.maxPages, 'maxPages'),
+    maxChecks: integer(input.maxChecks, SCAN_DEFAULTS.maxChecks, 1, SCAN_LIMITS.maxChecks, 'maxChecks'),
     concurrency: integer(input.concurrency, 4, 1, 16, 'concurrency'),
     timeoutMs: integer(input.timeoutMs, 8000, 50, 60000, 'timeoutMs'),
     maxHtmlBytes: integer(input.maxHtmlBytes, 2000000, 128, 10000000, 'maxHtmlBytes'),
@@ -99,15 +101,20 @@ export async function scanSite(input, { signal, onProgress } = {}) {
   const pages = new Map();
   const references = new Map();
   const requests = new Map();
-  const responseCache = new Map();
+  const responseCache = createResponseCache(RESPONSE_CACHE_LIMITS);
+  const releasedBodies = new WeakSet();
   const robotsCache = new Map();
   const tasks = new Map();
-  const queue = [];
+  const knownUrls = new Set([config.startUrl]);
+  const queues = [[], [], []];
+  const queueHeads = [0, 0, 0];
+  let queuedTasks = 0;
   const candidates = new Map();
   const discovery = { version: 1, method: config.discoverSitemaps ? 'links+sitemaps' : 'links', status: 'complete', pages: [], sitemaps: [], excluded: [], counts: {}, notes: [] };
   let discoveryLimited = false;
   const discoveryNote = (message) => { if (!discovery.notes.includes(message)) discovery.notes.push(message); };
   let checksPerformed = 0;
+  let auditedPages = 0, sitemapsRead = 0;
   const coverage = {
     complete: true, cancelled: false, pageLimitReached: false,
     checkLimitReached: false, pagesFetched: 0, checksPerformed: 0,
@@ -117,9 +124,8 @@ export async function scanSite(input, { signal, onProgress } = {}) {
   const emit = (phase, extra = {}) => {
     if (typeof onProgress !== 'function') return;
     // Observer errors must not corrupt a scan or leave its requests running.
-    try { onProgress({ phase, pages: pages.size, checks: checks.size,
-      auditedPages: [...pages.values()].filter((page) => page.parseState === 'complete' && page.seo?.version === 1).length,
-      discoveredPages: candidates.size, sitemapsRead: discovery.sitemaps.filter((map) => map.state === 'read').length,
+    try { onProgress({ phase, pages: pages.size, checks: checks.size, checksPerformed,
+      auditedPages, discoveredPages: candidates.size, sitemapsRead,
       ...extra }); } catch { /* observational callback */ }
   };
   const withinScope = (value) => {
@@ -156,8 +162,22 @@ export async function scanSite(input, { signal, onProgress } = {}) {
     return result;
   }
 
-  function getCheck(url) {
-    if (requests.has(url)) return requests.get(url);
+  function releaseBody(result) {
+    if (result.check.outcome === 'ok' && HTML_TYPES.has(result.check.contentType)) releasedBodies.add(result);
+    result.body = '';
+  }
+
+  function getCheck(url, { requireBody = false } = {}) {
+    const existing = requests.get(url);
+    if (existing) return existing.then((result) => {
+      if (requireBody && releasedBodies.has(result) && !pages.has(url)) {
+        // A former asset can become a page candidate after another page links
+        // to it. Fetch its HTML again under the normal budget and protections.
+        if (requests.get(url) === existing) requests.delete(url);
+        return getCheck(url, { requireBody });
+      }
+      return result;
+    });
     let promise;
     if (signal?.aborted) promise = Promise.resolve(skippedCheck(url, 'cancelled', 'unverified'));
     else if (checksPerformed >= config.maxChecks) {
@@ -192,16 +212,49 @@ export async function scanSite(input, { signal, onProgress } = {}) {
   function enqueue(value, asPage = false, source = 'link') {
     let url;
     try { url = normalizeHttpUrl(value); } catch { return; }
+    if (!knownUrls.has(url)) {
+      if (knownUrls.size >= SCAN_LIMITS.knownUrls) {
+        discoveryLimited = true;
+        discoveryNote('The discovered-URL record limit was reached. Additional URLs were not retained or followed.');
+        return;
+      }
+      knownUrls.add(url);
+    }
     if (new URL(url).origin !== effectiveOrigin && !config.checkExternal) { recordExternal(url); return; }
     asPage = asPage && withinScope(url);
     if (asPage) candidate(url, source);
     if (pages.has(url) || (tasks.has(url) && (!asPage || tasks.get(url).page))) return;
     const existing = tasks.get(url);
     const priority = asPage ? ['baseline', 'contract'].includes(source) ? 0 : 1 : 2;
-    if (existing && !existing.done) { existing.page ||= asPage; existing.priority = Math.min(existing.priority, priority); return; }
-    const task = { url, page: asPage, priority, done: false };
+    if (existing && !existing.done) {
+      existing.page ||= asPage;
+      if (priority < existing.priority) {
+        existing.priority = priority;
+        if (!existing.started) queues[priority].push(existing);
+      }
+      return;
+    }
+    const task = { url, page: asPage, priority, done: false, started: false };
     tasks.set(url, task);
-    queue.push(task);
+    queues[priority].push(task); queuedTasks++;
+  }
+
+  function takeTask() {
+    for (let priority = 0; priority < queues.length; priority++) {
+      const queue = queues[priority];
+      while (queueHeads[priority] < queue.length) {
+        const task = queue[queueHeads[priority]++];
+        // Promotion leaves one stale entry in the old, lower-priority queue.
+        if (task.started || task.done || task.priority !== priority) continue;
+        task.started = true; queuedTasks--;
+        if (queueHeads[priority] > 1024 && queueHeads[priority] * 2 > queue.length) {
+          queue.splice(0, queueHeads[priority]); queueHeads[priority] = 0;
+        }
+        return task;
+      }
+      queues[priority] = []; queueHeads[priority] = 0;
+    }
+    return null;
   }
 
   async function processPage(url, result) {
@@ -227,14 +280,25 @@ export async function scanSite(input, { signal, onProgress } = {}) {
       try { extracted = extractPage(result.body, { url: check.finalUrl ?? url }); }
       catch { parseState = 'unavailable'; note(`HTML could not be parsed: ${url}`); }
     }
+    const retainedReferences = [];
+    for (const reference of extracted.references) {
+      if (references.has(reference.id) || references.size < SCAN_LIMITS.references) {
+        references.set(reference.id, reference); retainedReferences.push(reference);
+      } else {
+        discoveryLimited = true;
+        coverage.referenceLimitReached = true;
+        discoveryNote('The evidence-record limit was reached. Some links in fetched pages were not retained or followed; the site-wide link check is incomplete.');
+      }
+    }
     pages.set(url, {
       url, finalUrl: check.finalUrl ?? url, status: check.status,
       title: extracted.title, parseState, ids: extracted.ids,
       ...(extracted.seo ? { seo: withResponseSeo(extracted.seo, check) } : {}),
-      referenceIds: extracted.references.map((reference) => reference.id),
+      referenceIds: retainedReferences.map((reference) => reference.id),
+      ...(retainedReferences.length !== extracted.references.length ? { evidenceTruncated: true, referenceCount: extracted.references.length } : {}),
     });
-    for (const reference of extracted.references) references.set(reference.id, reference);
-    for (const reference of extracted.references) enqueue(reference.targetUrl, reference.kind === 'link');
+    if (parseState === 'complete' && extracted.seo?.version === 1) auditedPages++;
+    for (const reference of retainedReferences) enqueue(reference.targetUrl, reference.kind === 'link');
     emit('crawling', { url });
   }
 
@@ -289,7 +353,7 @@ export async function scanSite(input, { signal, onProgress } = {}) {
         try {
           const parsed = parseSitemap(result.body, { maxLocations: SITEMAP_LIMITS.locations - locations });
           record.kind = parsed.kind; record.state = 'read'; record.urlsFound = parsed.locationsFound; record.invalidEntries = parsed.invalidEntries;
-          readDocuments++; locations += parsed.locations.length;
+          readDocuments++; sitemapsRead++; locations += parsed.locations.length;
           if (parsed.limitReached || parsed.invalidEntries) {
             discoveryLimited = true;
             record.reason = parsed.limitReached ? 'sitemap-url-limit' : 'invalid-sitemap-entries';
@@ -323,7 +387,7 @@ export async function scanSite(input, { signal, onProgress } = {}) {
   }
 
   emit('starting', { url: config.startUrl });
-  const entry = await getCheck(config.startUrl);
+  const entry = await getCheck(config.startUrl, { requireBody: true });
   if (entry.check.finalUrl && entry.check.status !== null) {
     effectiveOrigin = new URL(entry.check.finalUrl).origin;
     if (input.basePath == null && initialScope.basePath !== '/') config.basePath = directory(new URL(entry.check.finalUrl).pathname);
@@ -344,25 +408,26 @@ export async function scanSite(input, { signal, onProgress } = {}) {
   }
   candidate(config.startUrl, 'entry');
   await processPage(config.startUrl, entry);
+  releaseBody(entry);
   await discoverSitemaps();
 
   await new Promise((resolve) => {
     let active = 0;
     const pump = () => {
-      while (active < config.concurrency && queue.length) {
-        let next = queue.findIndex((task) => task.priority === 0);
-        if (next < 0) next = queue.findIndex((task) => task.page);
-        const [task] = queue.splice(next < 0 ? 0 : next, 1);
+      while (active < config.concurrency && queuedTasks) {
+        const task = takeTask();
+        if (!task) break;
         active += 1;
         (async () => {
-          const result = await getCheck(task.url);
-          if (task.page) await processPage(task.url, result);
+          const result = await getCheck(task.url, { requireBody: task.page });
+          try { if (task.page) await processPage(task.url, result); }
+          finally { releaseBody(result); }
         })().catch(() => {
           storeResult(task.url, skippedCheck(task.url, 'internal-error', 'unverified'));
           note(`A URL could not be processed: ${task.url}`);
         }).finally(() => { task.done = true; active -= 1; pump(); });
       }
-      if (!active && !queue.length) resolve();
+      if (!active && !queuedTasks) resolve();
     };
     pump();
   });
@@ -416,7 +481,7 @@ export async function scanSite(input, { signal, onProgress } = {}) {
   discovery.status = coverage.cancelled ? 'cancelled' : !coverage.complete || discovery.counts.pagesRemaining ? 'limited' : 'complete';
   note('Checks use server-delivered HTML and HTTP responses. JavaScript is not executed.');
   const report = {
-    schemaVersion: 1, kind: 'scan', toolVersion: '0.4.0',
+    schemaVersion: 1, kind: 'scan', toolVersion: '0.5.0',
     startUrl: config.startUrl, effectiveOrigin, startedAt, finishedAt: new Date().toISOString(), config,
     pages: [...pages.values()].sort((a, b) => a.url.localeCompare(b.url)),
     checks: [...checks.values()].sort((a, b) => a.requestedUrl.localeCompare(b.requestedUrl)),

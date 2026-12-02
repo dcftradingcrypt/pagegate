@@ -59,6 +59,17 @@ test('bounded or ambiguous metadata cannot falsely resolve a duplicate finding',
   assert.ok(ambiguousDelta.notRechecked.some(f => f.rule === 'seo-title-duplicate'));
 });
 
+test('a clipped duplicate-group member list cannot prove the whole old group repaired', () => {
+  const before = scan('https://production.test', Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`/page-${i}`, 'Shared title'])));
+  const after = scan('https://preview.test', Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`/page-${i}`, `Distinct page ${i}`])));
+  const oldDuplicates = before.findings.filter(finding => finding.rule === 'seo-title-duplicate');
+  assert.equal(oldDuplicates.length, 60);
+  assert.ok(oldDuplicates.every(finding => finding.relatedPagesTruncated && finding.relatedPageCount === 60));
+  const delta = compareReports(before, after);
+  assert.equal(delta.resolved.filter(finding => finding.rule === 'seo-title-duplicate').length, 0);
+  assert.equal(delta.notRechecked.filter(finding => finding.rule === 'seo-title-duplicate').length, 60);
+});
+
 test('SEO review suggestions remain visible without becoming HTTP gate errors', () => {
   const report = scan('https://example.test', { '/': '' });
   assert.ok(report.findings.some(f => f.auditVersion));

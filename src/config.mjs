@@ -1,4 +1,6 @@
-const numbers={maxPages:[1,500,500],maxChecks:[1,3000,3000],concurrency:[1,8,4],timeoutMs:[100,60000,8000],maxHtmlBytes:[1024,5000000,2000000],maxRedirects:[1,12,8]};
+import { SCAN_DEFAULTS, SCAN_LIMITS } from './limits.mjs';
+
+const numbers={maxPages:[1,SCAN_LIMITS.maxPages,SCAN_DEFAULTS.maxPages],maxChecks:[1,SCAN_LIMITS.maxChecks,SCAN_DEFAULTS.maxChecks],concurrency:[1,8,4],timeoutMs:[100,60000,8000],maxHtmlBytes:[1024,5000000,2000000],maxRedirects:[1,12,8]};
 export function httpUrl(value,label='URL') {
   let u; try { u=new URL(value); } catch { throw new Error(`${label} must be a complete http:// or https:// URL.`); }
   if(!['http:','https:'].includes(u.protocol)||u.username||u.password) throw new Error(`${label} must use HTTP(S) and must not contain a username or password.`);
@@ -18,7 +20,7 @@ export function validateConfig(input) {
   if(input.discoverSitemaps!==undefined && typeof input.discoverSitemaps!=='boolean') throw new Error('discoverSitemaps must be true or false.');
   config.discoverSitemaps=input.discoverSitemaps??true;
   if(input.basePath!==undefined && input.basePath!=='') { if(typeof input.basePath!=='string'||!input.basePath.startsWith('/')||/[?#\\]/.test(input.basePath)) throw new Error('basePath must be an absolute URL path, without a query or fragment.'); config.basePath=input.basePath; }
-  if(input.seedUrls!==undefined) { if(!Array.isArray(input.seedUrls)||input.seedUrls.length>3000) throw new Error('Too many seed URLs.'); config.seedUrls=input.seedUrls.map(u=>httpUrl(u,'Seed URL')); }
+  if(input.seedUrls!==undefined) { if(!Array.isArray(input.seedUrls)||input.seedUrls.length>SCAN_LIMITS.seedUrls) throw new Error(`seedUrls must contain at most ${SCAN_LIMITS.seedUrls} URLs.`); config.seedUrls=input.seedUrls.map(u=>httpUrl(u,'Seed URL')); }
   if(input.criticalLinks!==undefined) {
     if(!Array.isArray(input.criticalLinks)||input.criticalLinks.length>50) throw new Error('criticalLinks must contain at most 50 link contracts.');
     const ids=new Set();

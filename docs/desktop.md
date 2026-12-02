@@ -21,9 +21,9 @@ The portable download includes its own runtime. You do not need to install Node.
 
 Enter the homepage URL. The app follows internal links and discovers pages from sitemaps, so you do not need to paste each page separately. Its initial scope is the website's origin, including when the homepage redirects into a path such as `/home/`. The optional path restriction in check settings can limit the scan to a section.
 
-The app defaults to a maximum of **500 page records and 3,000 destination checks**. Results show the discovered pages and coverage limits. A small result can mean that the site has only a few discoverable pages, its navigation depends on JavaScript, or access/scan limits prevented further inspection. Read the coverage explanation before treating the scan as complete. Completing all discovered URLs does not prove that every URL on the site was found.
+The app defaults to a maximum of **5,000 page records and 50,000 destination checks**. Quick checks use 500/3,000; custom settings support up to 10,000/100,000. Results show the discovered pages and coverage limits. A small result can mean that the site has only a few discoverable pages, its navigation depends on JavaScript, or access/scan limits prevented further inspection. Read the coverage explanation before treating the scan as complete. Completing all discovered URLs does not prove that every URL on the site was found.
 
-The optional GitHub Actions workflow uses the same page/check defaults and whole-origin scope. It saves partial results after a shared 12-minute scan budget, before its 15-minute job timeout. The command-line scanner keeps its directory-based default for interior URLs; use `--base-path /` when you want to inspect the whole origin from an interior starting page.
+The optional GitHub Actions workflow uses the same page/check defaults and whole-origin scope. It saves partial results after a shared 28-minute scan budget, before its 35-minute job timeout. The command-line scanner keeps its directory-based default for interior URLs; use `--base-path /` when you want to inspect the whole origin from an interior starting page.
 
 Keep the launch window open while you use PageGate. Close it, or press Ctrl+C, to stop the local app. Closing only the browser tab does not stop the launch window. Nothing is registered to start automatically. Delete the extracted folder to remove the app; browser history can be cleared separately inside PageGate.
 
@@ -71,7 +71,7 @@ Build on the target OS and CPU. The script bundles the Node.js runtime currently
 3. Windowsは `Start PageGate.cmd`、Macは `Start PageGate.command` を開きます。Linuxは展開したフォルダーで `./PageGate.sh` を実行します。
 4. 開いたブラウザーに、調べたいサイトのホームページのURLを入力します。
 
-内部リンクとサイトマップをたどるため、調べたいページを1件ずつ入力する必要はありません。初期設定はサイト全体を対象に、最大 **500ページ・3,000件のURL** を検査します。特定の配下だけに絞りたい場合は、検査設定のパス制限を指定してください。
+内部リンクとサイトマップをたどるため、調べたいページを1件ずつ入力する必要はありません。初期設定はサイト全体を対象に、最大 **5,000ページ・50,000件のURL** を検査します。特定の配下だけに絞りたい場合は、検査設定のパス制限を指定してください。
 
 結果では、発見したページと調べられた範囲を確認できます。上限に達した場合や、アクセス制限などで調べられない部分がある場合は、その理由を表示します。JavaScriptで作られるリンクや、どこからもリンクされていないページなど、発見できないURLもあります。
 

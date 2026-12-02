@@ -1,5 +1,5 @@
 const SITEMAP_NAMESPACE = 'http://www.sitemaps.org/schemas/sitemap/0.9';
-export const SITEMAP_LIMITS = Object.freeze({ documents: 20, locations: 5000, bytes: 2000000 });
+export const SITEMAP_LIMITS = Object.freeze({ documents: 200, locations: 50000, bytes: 10000000 });
 const failure = (reason, message = reason) => Object.assign(new Error(message), { reason });
 
 export function robotsSitemaps(text) {
@@ -95,13 +95,16 @@ export function parseSitemap(xml, { maxLocations = SITEMAP_LIMITS.locations } = 
     const match = /^([A-Za-z_][A-Za-z\d_.:-]*)([\s\S]*)$/u.exec(inside);
     if (!match || match[1].split(':').length > 2 || stack.at(-1)?.isLocation) throw failure('invalid-sitemap-xml', 'Malformed XML element or nested URL text.');
     const attrs = tagAttributes(match[2]);
-    const namespaces = { ...(stack.at(-1)?.namespaces ?? {}), xml: 'http://www.w3.org/XML/1998/namespace' };
+    // Inherit bindings without copying every root declaration for every URL.
+    // The XML depth limit also bounds the namespace lookup chain.
+    const namespaces = Object.create(stack.at(-1)?.namespaces ?? null);
+    namespaces.xml = 'http://www.w3.org/XML/1998/namespace';
     for (const [name, value] of Object.entries(attrs)) {
       if (name === 'xmlns') namespaces[''] = value;
       else if (name.startsWith('xmlns:')) namespaces[name.slice(6)] = value;
     }
     const [prefix, local] = match[1].includes(':') ? match[1].split(':') : ['', match[1]];
-    if (prefix && !Object.hasOwn(namespaces, prefix)) throw failure('invalid-sitemap-xml', 'Undeclared XML namespace prefix.');
+    if (prefix && !(prefix in namespaces)) throw failure('invalid-sitemap-xml', 'Undeclared XML namespace prefix.');
     const elementNamespace = namespaces[prefix] ?? '';
     if (!stack.length) {
       if (!['urlset', 'sitemapindex'].includes(local) || !['', SITEMAP_NAMESPACE].includes(elementNamespace)) throw failure('not-sitemap', 'The XML root is not a sitemap urlset or sitemapindex.');

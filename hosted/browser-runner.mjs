@@ -1,5 +1,6 @@
 import { runCheck } from '../src/run.mjs';
 import { validateConfig } from '../src/config.mjs';
+import { SCAN_LIMITS } from '../src/limits.mjs';
 
 function hostedConfig(input) {
   const config = validateConfig(input);
@@ -8,8 +9,8 @@ function hostedConfig(input) {
     ...config,
     allowPrivate: false,
     respectRobots: true,
-    maxPages: Math.min(config.maxPages, 500),
-    maxChecks: Math.min(config.maxChecks, 3000),
+    maxPages: Math.min(config.maxPages, SCAN_LIMITS.maxPages),
+    maxChecks: Math.min(config.maxChecks, SCAN_LIMITS.maxChecks),
     concurrency: Math.min(config.concurrency, 4),
     timeoutMs: Math.min(config.timeoutMs, 8000),
     maxHtmlBytes: Math.min(config.maxHtmlBytes, 2000000),

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createWorker, publicTarget } from '../hosted/worker.mjs';
 import { createBrowserFetchUrl } from '../hosted/browser-network.mjs';
+import { SCAN_LIMITS } from '../src/limits.mjs';
+import { SITEMAP_LIMITS } from '../src/sitemap.mjs';
 
 const origin = 'https://pagegate-check.dcftrading.chatgpt.site';
 function request(input, headers = {}) {
@@ -27,7 +29,7 @@ test('hosted API serves the app and status, and rejects cross-origin API use', a
   assert.match(page.headers.get('Content-Security-Policy'), /connect-src 'self'/);
   const status = await (await worker.fetch(new Request(`${origin}/api/status`))).json();
   assert.equal(status.mode, 'hosted');
-  assert.equal(status.limits.maxChecks, 3000);
+  assert.deepEqual(status.limits, { maxPages: SCAN_LIMITS.maxPages, maxChecks: SCAN_LIMITS.maxChecks });
   const crossOrigin = await worker.fetch(request({ url: 'https://example.com' }, { Origin: 'https://elsewhere.com' }));
   assert.equal(crossOrigin.status, 403);
   const missingHeader = await worker.fetch(request({ url: 'https://example.com' }, { 'X-PageGate-Client': '' }));
@@ -96,6 +98,24 @@ test('body caps remain incomplete; binary links are checked without downloading 
   assert.equal(image.check.outcome, 'ok');
   assert.equal(image.body, '');
   assert.equal(binaryCancelled, true);
+});
+
+test('hosted large sitemap requests use the sitemap allowance while HTML keeps its smaller cap', async () => {
+  const sitemap = `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><!--${'x'.repeat(2100000)}--><url><loc>https://example.com/last-page</loc></url></urlset>`;
+  const html = `<!doctype html><html><body>${'x'.repeat(2100000)}</body></html>`;
+  const worker = createWorker({}, { fetchImpl: async (url) => new Response(url.endsWith('/sitemap.xml') ? sitemap : html, {
+    headers: { 'Content-Type': url.endsWith('/sitemap.xml') ? 'application/xml' : 'text/html' },
+  }) });
+  const fetchUrl = browserBridge(worker);
+  const mapResult = await fetchUrl('https://example.com/sitemap.xml', { readMode: 'sitemap', maxBytes: SITEMAP_LIMITS.bytes });
+  assert.equal(mapResult.check.outcome, 'ok');
+  assert.equal(mapResult.truncated, false);
+  assert.equal(mapResult.body, sitemap);
+  const htmlResult = await fetchUrl('https://example.com/large-page', { readMode: 'html', maxBytes: SITEMAP_LIMITS.bytes });
+  assert.equal(htmlResult.check.outcome, 'unverified');
+  assert.equal(htmlResult.check.reason, 'body-limit');
+  assert.equal(htmlResult.truncated, true);
+  assert.equal(htmlResult.body.length, 2000000);
 });
 
 test('upstream timeouts abort the request and stay unverified', async () => {

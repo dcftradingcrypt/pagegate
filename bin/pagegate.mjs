@@ -28,8 +28,8 @@ Options:
   --html <file>             Portable HTML (default reports/pagegate.html)
   --markdown <file>         Repair brief for an issue or developer
   --contracts <file>        JSON array of important link contracts
-  --max-pages <n>           HTML page limit (default 500, max 500)
-  --max-checks <n>          URL-check limit (default 3000, max 3000)
+  --max-pages <n>           HTML page limit (default 500, max 10000)
+  --max-checks <n>          URL-check limit (default 3000, max 100000)
   --timeout <ms>            Per-request timeout (default 8000)
   --concurrency <n>         Concurrent requests (default 4, max 8)
   --base-path <path>        Current site path prefix

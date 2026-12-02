@@ -111,6 +111,8 @@ export function createSeoAudit(report) {
 
 const normalized = (text) => String(text ?? '').replace(/\s+/gu, ' ').trim().toLowerCase();
 const quoted = (text) => JSON.stringify(String(text).slice(0, 180));
+const MAX_RELATED_PAGES = 50;
+const MAX_DUPLICATE_OBSERVATIONS = 20;
 
 /** HTML suggestions are not ranking predictions or release-blocking HTTP errors. */
 export function analyzeSeo(report) {
@@ -287,15 +289,24 @@ export function analyzeSeo(report) {
         return targets.length === 1 ? targets[0] : withoutFragment(page.finalUrl ?? page.url);
       });
       if (new Set(representatives).size === 1) continue;
-      const relatedPages = group.map((page) => withoutFragment(page.finalUrl ?? page.url));
+      // Every affected page keeps its own finding. Store bounded group examples
+      // so serializing those findings grows linearly instead of quadratically.
+      const relatedPages = group.slice(0, MAX_RELATED_PAGES).map((page) => withoutFragment(page.finalUrl ?? page.url));
+      const relatedPageCount = group.length;
+      const relatedPagesTruncated = group.length > relatedPages.length;
+      const observations = group.slice(0, MAX_DUPLICATE_OBSERVATIONS).map((related) => related.seo[field][0]);
+      const evidenceNote = group.length > MAX_DUPLICATE_OBSERVATIONS ? ` Evidence examples show the first ${MAX_DUPLICATE_OBSERVATIONS} pages.` : '';
+      const relatedNote = relatedPagesTruncated ? ` Related URL examples show the first ${MAX_RELATED_PAGES} of ${relatedPageCount} affected pages; every affected page has its own finding.` : '';
+      const evidenceNoteJa = group.length > MAX_DUPLICATE_OBSERVATIONS ? ` HTMLの証拠は先頭${MAX_DUPLICATE_OBSERVATIONS}ページを表示します。` : '';
+      const relatedNoteJa = relatedPagesTruncated ? ` 関連URLは全${relatedPageCount}ページのうち先頭${MAX_RELATED_PAGES}件を表示します。各対象ページには個別の指摘があります。` : '';
       for (const page of group) add(page, rule, {
         severity: field === 'titleElements' ? 'warning' : 'info', priority: field === 'titleElements' ? 'medium' : 'low',
-        observations: group.slice(0, 20).map((related) => related.seo[field][0]), observationCount: group.length, relatedPages, scope: 'site', guideUrl: guide,
+        observations, observationCount: group.length, relatedPages, relatedPageCount, relatedPagesTruncated, scope: 'site', guideUrl: guide,
         title: `Distinguish this page’s ${label} from other pages`,
-        detail: `${group.length} distinct checked pages use the same ${label} after normalizing whitespace and letter case: ${quoted(page.seo[field][0].text)}. This comparison covers only fully read pages in this scan.${group.length > 20 ? ' Evidence examples show the first 20 pages; relatedPages retains every affected URL.' : ''}`,
+        detail: `${group.length} distinct checked pages use the same ${label} after normalizing whitespace and letter case: ${quoted(page.seo[field][0].text)}. This comparison covers only fully read pages in this scan.${evidenceNote}${relatedNote}`,
         fix: `If these pages have different purposes, give each a ${label} that describes its own content. If they are intentional copies, review their canonical settings. Repeated metadata alone does not prove a search ranking penalty.`,
         titleJa: `他ページと同じ${labelJa}を見直す`,
-        detailJa: `検査した ${group.length} ページで${labelJa}が同じです（空白と英字の大文字・小文字は区別せず比較）。内容: ${quoted(page.seo[field][0].text)}。今回、HTMLを最後まで取得できたページ同士を比べています。${group.length > 20 ? ' 証拠は先頭20ページを表示し、対象URLの一覧には全ページを保存しています。' : ''}`,
+        detailJa: `検査した ${group.length} ページで${labelJa}が同じです（空白と英字の大文字・小文字は区別せず比較）。内容: ${quoted(page.seo[field][0].text)}。今回、HTMLを最後まで取得できたページ同士を比べています。${evidenceNoteJa}${relatedNoteJa}`,
         fixJa: `内容や目的が違うページなら、それぞれの内容が伝わる${labelJa}に変えます。意図した複製ページなら代表URLの指定を確認してください。重複だけで検索順位の低下とは断定できません。`,
       });
     }
