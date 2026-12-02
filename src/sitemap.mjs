@@ -33,12 +33,17 @@ function tagAttributes(value) {
   return attrs;
 }
 
-/** A bounded XML reader for sitemap urlset/index structure, never a DTD resolver. */
-export function parseSitemap(xml, { maxLocations = SITEMAP_LIMITS.locations } = {}) {
+/**
+ * A bounded XML reader for sitemap urlset/index structure, never a DTD resolver.
+ * includeLocation can omit already-known URLs before the new-location budget.
+ * Counts still cover the entire document, which is always validated to its end.
+ */
+export function parseSitemap(xml, { maxLocations = SITEMAP_LIMITS.locations, includeLocation } = {}) {
+  if (includeLocation !== undefined && typeof includeLocation !== 'function') throw new TypeError('includeLocation must be a function.');
   const input = String(xml ?? '').replace(/^\uFEFF/u, '');
   const stack = [];
   const locations = [];
-  let position = 0, kind = null, namespace = null, rootClosed = false, locationsFound = 0, invalidEntries = 0;
+  let position = 0, kind = null, namespace = null, rootClosed = false, locationsFound = 0, eligibleLocationsFound = 0, skippedKnownCount = 0, invalidEntries = 0;
   function text(value, cdata = false) {
     const decoded = cdata ? value : entities(value);
     if (!stack.length && decoded.trim()) throw failure('not-sitemap', 'Text appeared outside the XML root.');
@@ -48,7 +53,15 @@ export function parseSitemap(xml, { maxLocations = SITEMAP_LIMITS.locations } = 
     if (node.isLocation) stack.at(-1).locations.push(node.text.trim());
     if (node.isEntry) {
       if (node.locations.length !== 1 || !node.locations[0]) invalidEntries++;
-      else { locationsFound++; if (locations.length < maxLocations) locations.push(node.locations[0]); }
+      else {
+        locationsFound++;
+        const value = node.locations[0];
+        if (includeLocation && !includeLocation(value, kind)) skippedKnownCount++;
+        else {
+          eligibleLocationsFound++;
+          if (locations.length < maxLocations) locations.push(value);
+        }
+      }
     }
     if (!stack.length) rootClosed = true;
   }
@@ -119,7 +132,7 @@ export function parseSitemap(xml, { maxLocations = SITEMAP_LIMITS.locations } = 
     if (selfClosing) close(stack.pop());
   }
   if (!kind || stack.length || !rootClosed) throw failure('invalid-sitemap-xml', 'The sitemap XML was not completely closed.');
-  return { kind, locations, locationsFound, invalidEntries, limitReached: locationsFound > locations.length };
+  return { kind, locations, locationsFound, eligibleLocationsFound, skippedKnownCount, invalidEntries, limitReached: eligibleLocationsFound > locations.length };
 }
 
 /** Decode both XML files and raw .xml.gz files, with an uncompressed byte cap. */

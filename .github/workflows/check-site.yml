@@ -11,16 +11,21 @@ on:
         required: false
         type: string
       max_pages:
-        description: 'Maximum pages per site (partial coverage is reported at the limit)'
+        description: 'Maximum pages in this run (remaining pages can continue in another run)'
         type: choice
         options: ['100', '500', '1000', '5000', '10000']
         default: '5000'
+      resume_run_id:
+        description: 'Earlier run ID with a saved pagegate-checkpoint artifact (optional)'
+        required: false
+        type: string
       external:
         description: 'Also check external destinations'
         type: boolean
         default: false
 permissions:
   contents: read
+  actions: read
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -32,6 +37,14 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
+      - name: Load the previous crawl checkpoint
+        if: inputs.resume_run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: pagegate-checkpoint
+          path: resume
+          run-id: ${{ inputs.resume_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Check the requested website
         run: node scripts/ci-scan.mjs
         env:
@@ -39,11 +52,20 @@ jobs:
           PAGEGATE_BASELINE_URL: ${{ inputs.baseline_url }}
           PAGEGATE_MAX_PAGES: ${{ inputs.max_pages }}
           PAGEGATE_EXTERNAL: ${{ inputs.external }}
+          PAGEGATE_CONTINUATION: ${{ inputs.resume_run_id != '' && 'resume/checkpoint.json' || '' }}
       - name: Save report even when problems are found
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: pagegate-report
           path: reports/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Save the small continuation checkpoint separately
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pagegate-checkpoint
+          path: reports/checkpoint.json
           if-no-files-found: warn
           retention-days: 14

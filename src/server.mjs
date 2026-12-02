@@ -34,11 +34,13 @@ export async function startServer({port=4390,host='127.0.0.1',portFallback=false
           if([...jobs.values()].some(j=>j.state==='running')) return send(409,{error:'A check is already running. Wait for it or cancel it first.'});
           const body=await readJson(req), current=validateConfig(body.current);
           const baseline=body.baseline ? (body.baseline.kind ? validateReport(body.baseline) : validateConfig(body.baseline)) : null;
-          while(jobs.size>=8) jobs.delete(jobs.keys().next().value);
+          // Completed batches are persisted by the browser before continuing.
+          // Retain only the current/previous server result, not eight frontiers.
+          while(jobs.size>=2) jobs.delete(jobs.keys().next().value);
           const id=randomBytes(10).toString('hex'), controller=new AbortController();
           const job={id,state:'running',phase:baseline?'baseline':'current',progress:{},report:null,error:null,controller};jobs.set(id,job);
           send(202,{id});
-          runCheck({current,baseline},{signal:controller.signal,onProgress:event=>{job.phase=event.phase;job.progress=event;}}).then(report=>{job.report=report;job.state=controller.signal.aborted?'cancelled':'done';}).catch(error=>{job.state=controller.signal.aborted?'cancelled':'error';job.error=error.message;});
+          runCheck({current,baseline,continuation:body.continuation??null},{signal:controller.signal,onProgress:event=>{job.phase=event.phase;job.progress=event;}}).then(report=>{job.report=report;job.state=controller.signal.aborted?'cancelled':'done';}).catch(error=>{job.state=controller.signal.aborted?'cancelled':'error';job.error=error.message;});
           return;
         }
         const match=pathname.match(/^\/api\/jobs\/([a-f0-9]+)(?:\/(cancel|export))?$/), job=match&&jobs.get(match[1]);

@@ -6,7 +6,7 @@ PageGate starts with one URL, follows internal HTML links recursively, and disco
 
 A saved report describes the scan that produced it. Updating the app does not inspect the pages that were skipped in that report. In particular, a v0.2 result with 40 parsed pages and 400 checks is a bounded partial scan, even when its issue count is zero. HTTP 200 means a URL responded; it does not mean that its HTML and SEO were audited.
 
-Use **Rescan the whole site** to start a fresh scan from the saved site's URL with `/` as its scope, sitemap discovery enabled, and the current 5,000/50,000 app budget. This does not reuse the old path restriction or small budget. **Recheck the same settings** remains available for intentional comparisons. Neither action resumes a saved crawler checkpoint.
+Use **Rescan the whole site** to start a fresh scan from the saved site's URL with `/` as its scope, sitemap discovery enabled, and automatic 250/2,500 saved batches. This does not reuse the old path restriction or small budget. **Recheck the same settings** remains available for intentional comparisons. Use **Resume remaining pages** for checkpoint continuation instead. See [saving and resuming](resuming.md).
 
 For large results, tables show 100 rows at a time and search across the complete loaded table. JSON imports and local baseline requests accept up to 100 MiB; array validation accepts up to one million records. Scans also bound retained references and known URLs. Any such bound leaves coverage incomplete. Available browser memory and storage can still limit a scan or saved history; exported reports should be retained separately for long-lived records.
 
@@ -39,7 +39,7 @@ node bin/pagegate.mjs scan https://example.com/preview/ \
 
 ## Page inventory
 
-The report's `discovery.pages` array records a URL's discovery sources and audit state:
+The report's `discovery.pages` array records a URL's discovery sources and audit state. With `inventoryScope: batch`, it contains URLs attempted or newly discovered in that batch. The latest `continuation.pending` contains the complete remaining queue; cumulative identity counts are in `continuation.counts` (or the compact `crawlProgress` snapshot in a saved batch):
 
 | State | Meaning |
 | --- | --- |
@@ -56,11 +56,11 @@ The JSON, standalone HTML, Markdown, and browser inventory preserve the scope in
 
 ## Bounded work
 
-The app and GitHub Actions default to **5,000 page records and 50,000 URL checks**. The CLI/API retain defaults of **500/3,000**. All accept custom budgets up to **10,000 page records and 100,000 URL checks**. Four requests run concurrently by default. Sitemap retrieval uses the URL-check budget; robots policy requests and redirect hops are additional HTTP requests. A URL-check count is not a packet or total HTTP request count.
+The default batch is **250 page records and 2,500 URL checks**. The whole-site app preset continues automatically after saving; the CLI does so with `--all`. Custom per-batch budgets accept up to **10,000/100,000**. Quick app scans use one 500/3,000 batch. GitHub Actions defaults to a total 5,000/50,000 budget for each workflow run and can continue in another run from its checkpoint. Four requests run concurrently by default. Sitemap retrieval uses the URL-check budget; robots policy requests and redirect hops are additional HTTP requests. A URL-check count is not a packet or total HTTP request count.
 
-Sitemap discovery supports XML URL sets, nested indexes, and gzip XML. It is bounded to 200 documents, 50,000 listed locations, and 10 MB per document after decompression. Duplicate index URLs and cycles are deduplicated. Unsupported formats such as text, RSS, or Atom are reported rather than silently treated as a valid XML sitemap. Invalid and out-of-scope entries remain visible with the source sitemap and reason.
+Sitemap discovery supports XML URL sets, nested indexes, and gzip XML. Each batch is bounded to 200 documents and 50,000 previously unknown eligible locations; decoded documents are limited to 10 MB. Unfinished sitemaps remain in the checkpoint and later batches filter known entries before applying the location budget, so the first 50,000 is not a session-wide discovery cap. Duplicate index URLs and cycles are deduplicated. Unsupported formats such as text, RSS, or Atom are reported rather than silently treated as a valid XML sitemap. Invalid and out-of-scope entries remain visible with the source sitemap and reason.
 
-If a limit is reached, the report remains partial, with known unvisited URLs and the relevant reason. Lower limits can be chosen in settings. GitHub Actions has a cooperative 28-minute deadline so it can save a partial report before the job's 35-minute timeout.
+If a batch limit is reached, the report remains partial, with known unvisited URLs and the relevant reason. New requests stop promptly; retained references are limited to 25,000 and evidence to about 20 MiB per batch. Deferred work enters the checkpoint. A single oversized page is recorded as unavailable instead of creating an endless resume loop. At most one million known URL identities are retained per session. Lower limits can be chosen in settings. GitHub Actions has a cooperative 28-minute deadline so it can save a partial report before the job's 35-minute timeout.
 
 `--no-sitemaps` (or the sitemap setting in the app) disables sitemap discovery while retaining internal links, known previous routes, and required-link source pages. Robots restrictions remain enabled by default.
 
@@ -79,4 +79,4 @@ The server-delivered HTML checks also do not establish the actual Google index s
 
 トップページのURLは巡回の入口です。そのページだけで終わらず、内部リンクを何段階もたどり、サイトマップにしか載っていないページも対象にします。画面には「発見したページ候補」「HTML・SEO確認済み」「HTML未確認」を分けて表示します。
 
-アプリの初期設定は最大5,000ページ・50,000件のURL検査です。手動設定で最大10,000ページ・100,000件まで指定できます。上限に達した場合や、robots.txt・通信失敗などで読めなかった場合は、そのURLと理由を残します。未確認がある状態を、サイト全体の検査が終わったとは扱いません。サイト内のどこにもリンクされず、サイトマップにも記載されていないURLは発見できません。
+アプリは250ページ・2,500件のURL確認を目安に区切り、保存してから自動で続きを調べます。停止しても保存した続きから再開できます。手動設定では1回あたり最大10,000ページ・100,000件まで指定できます。上限に達した場合や、robots.txt・通信失敗などで読めなかった場合は、そのURLと理由を残します。未確認がある状態を、サイト全体の検査が終わったとは扱いません。サイト内のどこにもリンクされず、サイトマップにも記載されていないURLは発見できません。

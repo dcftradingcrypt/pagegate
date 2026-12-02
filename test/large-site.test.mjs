@@ -46,9 +46,11 @@ test('a real HTTP scan audits more than a thousand sitemap and deeply linked pag
   const report = await scanSite(validateConfig({ startUrl: `${origin}/`, allowPrivate: true, maxPages: 1500, maxChecks: 3500, concurrency: 8 }), {
     onProgress: event => { if (event.phase === 'done') progress.push(event); },
   });
-  assert.equal(report.pages.length, 1202);
-  assert.equal(report.discovery.counts.pagesAudited, 1202);
-  assert.equal(report.discovery.counts.fromSitemaps, 650);
+  assert.equal(report.pages.length, 1201);
+  assert.equal(report.discovery.counts.pagesAudited, 1201);
+  assert.equal(report.discovery.sitemaps.find(map => map.kind === 'urlset').newUrlsFound, 650);
+  assert.equal(report.continuation.counts.audited, 1201);
+  assert.ok(report.continuation.processedOther.some(item => item.state === 'redirect-alias'));
   assert.equal(report.coverage.complete, true);
   assert.equal(report.discovery.counts.pagesRemaining, 0);
   assert.equal(report.pages.find(page => page.url === `${origin}/chain/549/`).parseState, 'complete');
@@ -60,9 +62,9 @@ test('a real HTTP scan audits more than a thousand sitemap and deeply linked pag
   assert.equal(limited.pages.length, 17);
   assert.equal(limited.coverage.complete, false);
   assert.equal(limited.coverage.pageLimitReached, true);
-  assert.equal(limited.coverage.checkLimitReached, true);
+  assert.ok(limited.coverage.checksPerformed < 45, 'the page limit stops new GETs before draining the remaining request budget');
   assert.ok(limited.discovery.counts.pagesUnvisited > 600);
-  assert.ok(limited.discovery.pages.some(page => page.url === `${origin}/mapped/649/` && page.reason === 'check-limit'));
+  assert.ok(limited.discovery.pages.some(page => page.url === `${origin}/mapped/649/` && page.reason === 'page-limit'));
 });
 
 test('an HTML asset promoted after response-cache eviction is actually read as a page', async t => {

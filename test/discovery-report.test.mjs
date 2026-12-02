@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { renderHtml, renderMarkdown, reportSummary, validateReport } from '../src/report.mjs';
+import { renderHtml, renderMarkdown, reportSummary, validateReport, gateExitCode } from '../src/report.mjs';
 
 function report() {
   return {
@@ -53,4 +53,23 @@ test('import keeps old reports readable and rejects an invalid new discovery inv
   const html = renderHtml(unsafe);
   assert.ok(!html.includes('<script>'));
   assert.match(html, /&lt;script&gt;/);
+});
+
+test('saved batch exports retain cumulative progress without implying that pending URLs were audited', () => {
+  const scan = report();
+  scan.coverage = { complete: true, unverified: 0, notes: [] };
+  scan.discovery.inventoryScope = 'batch';
+  scan.crawlProgress = { version: 1, sessionId: 'saved-session', batch: 7, counts: { audited: 1250, processedOther: 50, pending: 48000, known: 49300 }, canContinue: true, discoveryComplete: false };
+  validateReport(scan);
+  assert.equal(gateExitCode(scan), 2, 'a clean batch does not make a remaining queue complete');
+  assert.equal(reportSummary(scan).cumulative.audited, 1250);
+  assert.equal(reportSummary(scan).findingsScope, 'batch');
+  for (const output of [renderHtml(scan, { lang: 'ja' }), renderMarkdown(scan, { lang: 'ja' })]) {
+    assert.match(output, /7回目までの巡回の累計/);
+    assert.match(output, /検査済み 1250ページ/);
+    assert.match(output, /未処理のURL 48000件/);
+    assert.match(output, /別の回に分かれたページ同士の重複は判定していません/);
+  }
+  scan.crawlProgress.counts.pending = -1;
+  assert.throws(() => validateReport(scan), /Invalid saved crawl progress/);
 });

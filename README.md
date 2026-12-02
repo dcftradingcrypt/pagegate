@@ -23,7 +23,7 @@ Download the app, open it, and paste your homepage URL. PageGate follows interna
 
 Keep the launcher's window open while using PageGate. Close it or press Ctrl+C to stop. The archives contain the runtime and app; they are portable packages, not signed installers. Your OS may ask you to approve first launch. See [desktop setup and troubleshooting](docs/desktop.md).
 
-Scans run on your computer and send requests to the websites you choose. Results are not uploaded to an analysis service. The latest ten results are saved in that browser. To see whether a repair worked, choose **Compare with previous and check** from history.
+Scans run on your computer and send requests to the websites you choose. Results are not uploaded to an analysis service. Each completed batch and its latest continuation checkpoint are saved in that browser. History lists ten recent crawl sessions; it does not delete earlier batches when a session passes ten batches.
 
 ## One URL starts a site crawl
 
@@ -33,7 +33,11 @@ The app checks the same site's pages automatically, including links found on pag
 
 The result shows **page candidates found / HTML and SEO audited / not fully audited**. Open the page inventory to see every discovered URL, how it was found, its status, and any reason it could not be inspected. A homepage redirect into `/home/` no longer narrows an otherwise whole-site scan.
 
-The app opens with a whole-site budget of 5,000 page records and 50,000 URL checks. Quick checks use 500/3,000; custom settings accept up to 10,000/100,000. Limits, inaccessible pages, blocked routes, and incomplete sitemap discovery remain visible. The app starts at the site root unless you explicitly restrict the base path; subdomains and other origins are separate sites. A discovered frontier being processed is not a guarantee that every existing URL was found. [Crawl scope and discovery details](docs/crawling.md)
+**The whole-site preset saves bounded batches of up to 250 page records and 2,500 URL checks, then automatically continues.** There is no 5,000-page total cap in this mode. Stop and choose **Resume remaining pages** to continue without fetching already audited HTML pages again. Stop and wait for saving before closing the tab; an unexpected close can resume from the last successfully saved batch.
+
+Quick checks run one 500/3,000 batch; custom settings accept up to 10,000/100,000 per batch. Large link inventories can cause an earlier batch boundary. Storage failure stops automatic continuation and keeps export available. Cumulative progress and this batch's findings are shown separately. Cross-batch title/description duplication is not evaluated; each earlier batch retains its own findings. [Saving and resuming](docs/resuming.md)
+
+Limits, inaccessible pages, blocked routes, and incomplete sitemap discovery remain visible. The app starts at the site root unless you explicitly restrict the base path; subdomains and other origins are separate sites. A discovered queue being processed is not proof that every existing URL was found. [Crawl scope and discovery details](docs/crawling.md)
 
 Opening an old result does not recheck its missing pages. Use **Rescan the whole site** to start with current limits and root scope instead of silently inheriting an old 40-page limit or directory restriction.
 
@@ -75,11 +79,27 @@ npm start
 
 ## Check inside GitHub Actions
 
-Fork the repository, open **Actions → Check a website → Run workflow**, enter the current URL and optional production URL, then run it. Download **pagegate-report** from the run's Artifacts section. Open `pagegate.html`, or import `pagegate.json` into the public report viewer. The repository owner can run it directly.
+Fork the repository, open **Actions → Check a website → Run workflow**, and enter the current URL. The repository owner can run it directly. Download **pagegate-report**, extract it, and open `index.html` to browse saved batches. If work remains, run again with the same URL and enter the earlier workflow run ID in **resume_run_id**. The workflow loads its **pagegate-checkpoint** artifact and continues the pending queue.
+
+Each Actions run defaults to a total of 5,000 page records, 50,000 URL checks, and a 28-minute deadline. It saves bounded 250/2,500 batches along the way. Earlier run findings remain in that run's report artifact; the checkpoint contains URL identities and the remaining queue, not all earlier evidence. An optional production URL performs a separate before/after comparison instead of automatic batch continuation.
 
 GitHub permissions and Actions availability apply. Reports contain the checked site's URLs and HTML snippets. Use the local app for results you do not want stored in a workflow artifact. This workflow runs only when started manually.
 
 ## CLI
+
+Save bounded batches and continue through the discovered queue:
+
+```sh
+node bin/pagegate.mjs scan https://example.com --all
+```
+
+Resume after stopping:
+
+```sh
+node bin/pagegate.mjs scan https://example.com --all --continue reports/pagegate-crawl/checkpoint.json
+```
+
+Open `reports/pagegate-crawl/index.html` for saved batches. `--continue` alone runs one additional batch; `--all` keeps going after each successful save. Continuation does not compare the new batch with the earlier batch or claim earlier findings resolved.
 
 Compare production with a preview:
 
@@ -141,7 +161,7 @@ Paths are relative to the site's base path. An absolute external destination kee
 - Audits technical SEO in fully received HTML, not actual search-engine index status, search rankings, keyword demand, content quality, or Core Web Vitals. JavaScript-created metadata needs a rendered-browser check.
 - Checks HTTP responses, redirects, static anchors, and clear HTML fallbacks for images/scripts/styles. Does not decode image pixels, validate every file format, or detect every soft 404.
 - The app and GitHub workflow use the whole effective origin by default. The CLI/API keep the entry URL's directory unless `basePath` is explicit; use `--base-path /` to scan the whole origin from an interior URL, or `--baseline-base-path` for a different production prefix. Starting at `/` keeps root scope through redirects.
-- App defaults: 5,000 page records and 50,000 URL checks; CLI/API defaults: 500/3,000. Supported maxima are 10,000/100,000. Defaults retain four concurrent requests, an eight-second request timeout, and 2 MB per HTML body. Assets and redirects are checked, not recursively crawled as external sites. `--no-sitemaps` limits discovery to links and known routes.
+- Batches default to 250 page records and 2,500 URL checks, with custom limits up to 10,000/100,000 per batch. The app continues automatically; the CLI uses `--all` for that behavior. Evidence is bounded to 25,000 references and about 20 MiB per batch; known URL identities are bounded to one million per session. Four concurrent requests, an eight-second timeout, and 2 MB per HTML response remain the defaults. Storage and discovery limits remain visible. `--no-sitemaps` limits discovery to links and known routes.
 - Lists external URLs but checks them only with `--external`. Honors robots.txt by default. 401, 403, 429, timeouts, and unreadable robots policies are unverified, not declared broken.
 - Public targets by default. Local/private sites require `--allow-private`. Credentials in URLs are rejected. It has no authenticated-site or custom-cookie mode.
 - The local server listens only on loopback. Direct DNS/network access is required; HTTP proxy environments are not supported in this first release.

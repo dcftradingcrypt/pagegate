@@ -74,6 +74,58 @@ test('large sitemaps preserve more than 5000 URLs and report a smaller requested
   assert.equal(nested.limitReached, true);
 });
 
+test('a 60000 URL sitemap continues past its first 50000 known URLs even after reordering', () => {
+  const urls = Array.from({ length: 60000 }, (_, number) => `https://example.com/articles/${number}`);
+  const source = urlset(urls);
+  const first = parseSitemap(source);
+  assert.equal(first.locationsFound, 60000);
+  assert.equal(first.eligibleLocationsFound, 60000);
+  assert.equal(first.skippedKnownCount, 0);
+  assert.equal(first.locations.length, 50000);
+  assert.equal(first.limitReached, true);
+  const known = new Set(first.locations);
+  const includeLocation = (value, kind) => {
+    assert.equal(kind, 'urlset');
+    return !known.has(value);
+  };
+  const next = parseSitemap(source, { includeLocation });
+  assert.deepEqual(next.locations, urls.slice(50000));
+  assert.equal(next.locationsFound, 60000);
+  assert.equal(next.eligibleLocationsFound, 10000);
+  assert.equal(next.skippedKnownCount, 50000);
+  assert.equal(next.limitReached, false);
+  const reordered = parseSitemap(urlset([...urls].reverse()), { includeLocation });
+  assert.deepEqual(reordered.locations, [...next.locations].reverse());
+  assert.equal(reordered.skippedKnownCount, 50000);
+  assert.equal(reordered.eligibleLocationsFound, 10000);
+  assert.equal(reordered.limitReached, false);
+});
+
+test('sitemap filtering distinguishes indexes and validates the full XML even when every URL is known', () => {
+  const source = urlset(['https://example.com/known-a', 'https://example.com/known-b']);
+  const filtered = parseSitemap(source, { maxLocations: 0, includeLocation: () => false });
+  assert.deepEqual(filtered.locations, []);
+  assert.equal(filtered.locationsFound, 2);
+  assert.equal(filtered.eligibleLocationsFound, 0);
+  assert.equal(filtered.skippedKnownCount, 2);
+  assert.equal(filtered.limitReached, false);
+  for (const broken of [
+    source.replace('</urlset>', '<url><loc>unterminated</loc></urlset>'),
+    source.replace('</urlset>', '<!DOCTYPE injected></urlset>'),
+    source.replace('</urlset>', '<url><loc>&unknown;</loc></url></urlset>'),
+  ]) assert.throws(() => parseSitemap(broken, { maxLocations: 0, includeLocation: () => false }), (error) => error.reason === 'invalid-sitemap-xml');
+  const maps = ['https://example.com/reviewed.xml', 'https://example.com/pending.xml', 'https://example.com/new.xml'];
+  const pending = parseSitemap(index(maps), { maxLocations: 1, includeLocation: (value, kind) => {
+    assert.equal(kind, 'sitemapindex');
+    return value !== maps[0];
+  } });
+  assert.deepEqual(pending.locations, [maps[1]]);
+  assert.equal(pending.locationsFound, 3);
+  assert.equal(pending.eligibleLocationsFound, 2);
+  assert.equal(pending.skippedKnownCount, 1);
+  assert.equal(pending.limitReached, true);
+});
+
 test('bounded parsing still validates the tail and inherited namespaces after its URL cap', () => {
   const extraNamespaces = Array.from({ length: 1000 }, (_, number) => `xmlns:extra${number}="urn:extension:${number}"`).join(' ');
   const source = `<s:urlset xmlns:s="${ns}" ${extraNamespaces}><s:url><s:loc>https://example.com/first</s:loc></s:url><s:url><s:loc>https://example.com/second</s:loc></s:url></s:urlset>`;
@@ -214,7 +266,8 @@ test('URL-check budgets include sitemap requests and prioritize pages over earli
   assert.equal(hits.filter((path) => path !== '/robots.txt').length, 3);
   assert.ok(hits.includes('/first-page'));
   assert.equal(hits.includes('/asset.png'), false);
-  assert.equal(scan.discovery.counts.pagesUnvisited, 2);
+  assert.equal(scan.discovery.counts.pagesUnvisited, 3);
+  assert.ok(scan.continuation.pending.includes(`${origin}/asset.png`));
   assert.ok(scan.discovery.pages.filter((page) => page.state === 'unvisited').every((page) => page.reason === 'check-limit'));
 });
 

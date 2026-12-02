@@ -39,11 +39,11 @@ The result is grouped as `added`, `existing`, `resolved`, or `notRechecked`. A p
 
 ## Limits and local access
 
-The UI and CLI accept up to 10,000 pages, 100,000 URL checks, eight concurrent requests, a 60-second per-request timeout, and 5 MB HTML bodies. App budgets start at 5,000/50,000; CLI/API defaults remain 500/3,000; the default concurrency, timeout, and HTML body cap are four, eight seconds, and 2 MB. Sitemap requests consume the URL-check budget. Redirect chains are bounded. Abort returns partial results with incomplete coverage.
+The UI and CLI accept per-batch limits up to 10,000 pages, 100,000 URL checks, eight concurrent requests, a 60-second per-request timeout, and 5 MB HTML bodies. Batch defaults are 250/2,500. The whole-site app preset saves then continues; CLI `--all` does the same. References/evidence can cause an earlier batch boundary; the default concurrency, timeout, and HTML body cap are four, eight seconds, and 2 MB. Sitemap requests consume the URL-check budget. Redirect chains are bounded. Abort returns partial results with incomplete coverage.
 
 Public-target mode validates resolved addresses before a socket opens and pins the chosen address. Every redirect is revalidated. Loopback, private, link-local, and non-public address ranges require explicit `allowPrivate`. That option is useful for local development; it authorizes the configured scan to reach private targets. There is no proxy transport in this release.
 
-The local UI binds only to 127.0.0.1, validates Host and Origin, and uses a per-process token for scan/cancel requests. Server jobs stay in memory until the server stops. The UI saves the latest ten completed or partial reports in browser IndexedDB; those can be reopened or compared. Exports remain available. Exported reports can contain target URLs, query strings, text and snippets; review them before sharing.
+The local UI binds only to 127.0.0.1, validates Host and Origin, and uses a per-process token for scan/cancel requests. Server jobs stay in memory until the server stops. The UI saves every completed or partial batch in browser IndexedDB with a separate latest checkpoint. It lists ten recent sessions without deleting the earlier batches. Saved results can be reopened; continuation is distinct from a baseline comparison. Exports remain available. Exported reports can contain target URLs, query strings, text and snippets; review them before sharing.
 
 ## Reproducing the demo
 

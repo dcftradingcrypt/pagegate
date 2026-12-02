@@ -1,0 +1,102 @@
+import { normalizeHttpUrl } from './network-core.mjs';
+import { SCAN_LIMITS } from './limits.mjs';
+
+const OTHER_STATES = new Set(['unavailable', 'not-html', 'redirect-alias']);
+const RETRY_REASONS = new Set(['page-limit', 'check-limit', 'cancelled', 'not-visited', 'reference-limit', 'report-size-limit']);
+const SITEMAP_RETRY_REASONS = new Set(['sitemap-url-limit', 'sitemap-document-limit', 'check-limit', 'cancelled']);
+export const newSessionId = () => globalThis.crypto?.randomUUID?.() ?? `crawl-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+function scopePath(value) {
+  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || /[?#\\]/u.test(value)) throw new Error('The continuation has an invalid crawl path.');
+  const path = new URL(value, 'https://scope.example').pathname;
+  return path.endsWith('/') ? path : `${path}/`;
+}
+
+/** Checkpoints contain URL identities, never trusted HTTP/SEO evidence. */
+export function validateContinuation(value, current = null) {
+  if (!value || typeof value !== 'object' || value.version !== 1) throw new Error('Unsupported crawl continuation.');
+  if (typeof value.sessionId !== 'string' || !/^[A-Za-z\d_-]{1,100}$/u.test(value.sessionId) || !Number.isInteger(value.batch) || value.batch < 1) throw new Error('The continuation session or batch is invalid.');
+  const startUrl = normalizeHttpUrl(value.startUrl), origin = new URL(normalizeHttpUrl(value.origin)).origin, basePath = scopePath(value.basePath);
+  const inScope = url => { const u = new URL(url); return u.origin === origin && (u.pathname.startsWith(basePath) || u.pathname === basePath.slice(0, -1)); };
+  const urls = (input, label, sitemap = false) => {
+    if (!Array.isArray(input) || input.length > SCAN_LIMITS.knownUrls) throw new Error(`Invalid ${label} in the continuation.`);
+    return [...new Set(input.map(value => {
+      if (typeof value !== 'string' || value.length > 32768) throw new Error(`Invalid ${label} URL in the continuation.`);
+      const url = normalizeHttpUrl(value);
+      if (sitemap ? new URL(url).origin !== origin : !inScope(url)) throw new Error(`A ${label} URL is outside the continued crawl scope.`);
+      return url;
+    }))];
+  };
+  const audited = urls(value.audited, 'audited'), auditedSet = new Set(audited);
+  if (!Array.isArray(value.processedOther) || value.processedOther.length > SCAN_LIMITS.knownUrls) throw new Error('Invalid processed URLs in the continuation.');
+  const processed = new Map();
+  for (const item of value.processedOther) {
+    if (!item || !OTHER_STATES.has(item.state) || typeof item.url !== 'string' || typeof item.reason !== 'string' || item.reason.length > 32768) throw new Error('Invalid processed URL in the continuation.');
+    const url = normalizeHttpUrl(item.url);
+    // The original entry can redirect to the effective origin and then return
+    // an unreadable or oversized HTML body. Retain that entry's actual result.
+    if (!inScope(url) && url !== startUrl) throw new Error('A processed URL is outside the continued crawl scope.');
+    if (!auditedSet.has(url)) processed.set(url, { url, state: item.state, reason: item.reason });
+  }
+  const pending = urls(value.pending, 'pending').filter(url => !auditedSet.has(url) && !processed.has(url));
+  const reviewedSitemaps = urls(value.reviewedSitemaps, 'reviewed sitemap', true), reviewed = new Set(reviewedSitemaps);
+  const pendingSitemaps = urls(value.pendingSitemaps, 'pending sitemap', true).filter(url => !reviewed.has(url));
+  if (!Array.isArray(value.discoveryIssues) || value.discoveryIssues.length > 10000 || value.discoveryIssues.some(issue => typeof issue !== 'string' || issue.length > 32768)) throw new Error('Invalid discovery limitations in the continuation.');
+  if (typeof value.discoveryComplete !== 'boolean' || typeof value.canContinue !== 'boolean') throw new Error('Invalid continuation state.');
+  if (audited.length + processed.size + pending.length > SCAN_LIMITS.knownUrls) throw new Error('The continuation contains too many page URLs.');
+  if (current) {
+    if (normalizeHttpUrl(current.startUrl) !== startUrl || (current.basePath !== undefined && scopePath(current.basePath) !== basePath)) throw new Error('Continue with the same starting URL and crawl path, or start a new scan.');
+  }
+  const discoveryIssues = [...new Set(value.discoveryIssues)];
+  return {
+    version: 1, sessionId: value.sessionId, batch: value.batch, startUrl, origin, basePath,
+    audited, processedOther: [...processed.values()], pending, pendingSitemaps, reviewedSitemaps,
+    discoveryComplete: value.discoveryComplete && !pending.length && !pendingSitemaps.length && !discoveryIssues.length,
+    discoveryIssues,
+    counts: { audited: audited.length, processedOther: processed.size, pending: pending.length, known: audited.length + processed.size + pending.length },
+    canContinue: value.canContinue && Boolean(pending.length || pendingSitemaps.length),
+  };
+}
+
+/** Older discovery reports can start a continuation without importing their bodies. */
+export function continuationFromReport(input) {
+  if (input?.version === 1 && input?.sessionId && input?.pending) return validateContinuation(input);
+  const report = input?.kind === 'comparison' ? input.current : input;
+  if (report?.continuation) return validateContinuation(report.continuation);
+  if (report?.crawlProgress || report?.discovery?.inventoryScope === 'batch') throw new Error('This saved batch omits the full remaining queue. Continue with the session checkpoint.json file or its latest saved checkpoint.');
+  if (!report || !Array.isArray(report.discovery?.pages) || !Array.isArray(report.discovery?.sitemaps)) throw new Error('This report has no complete pending-page inventory. Start a fresh scan.');
+  const startUrl = normalizeHttpUrl(report.startUrl), origin = new URL(report.effectiveOrigin ?? startUrl).origin;
+  const basePath = scopePath(report.config?.basePath ?? '/');
+  const inScope = value => { const url = new URL(value); return url.origin === origin && (url.pathname.startsWith(basePath) || url.pathname === basePath.slice(0, -1)); };
+  const audited = new Set(), other = new Map(), pending = new Set(), issues = new Set();
+  for (const page of report.pages ?? []) {
+    const url = normalizeHttpUrl(page.url), final = normalizeHttpUrl(page.finalUrl ?? page.url);
+    if (page.parseState === 'complete' && page.seo?.version === 1 && page.status >= 200 && page.status < 300 && inScope(final) && !page.evidenceTruncated) {
+      audited.add(final);
+      if (url !== final) other.set(url, { url, state: 'redirect-alias', reason: `Audited as ${final}` });
+    }
+  }
+  for (const row of report.discovery.pages) {
+    const url = normalizeHttpUrl(row.url);
+    if (!inScope(url) || audited.has(url) || other.has(url)) continue;
+    if (row.state === 'unvisited' || row.state === 'audited' || RETRY_REASONS.has(row.reason)) pending.add(url);
+    else other.set(url, { url, state: row.state === 'not-html' ? 'not-html' : 'unavailable', reason: String(row.reason || row.state) });
+  }
+  const pendingSitemaps = new Set(), reviewedSitemaps = new Set();
+  for (const map of report.discovery.sitemaps) {
+    const url = normalizeHttpUrl(map.url);
+    if (new URL(url).origin !== origin) { issues.add(`A declared sitemap is outside the crawl origin: ${url}`); continue; }
+    if (SITEMAP_RETRY_REASONS.has(map.reason)) pendingSitemaps.add(url);
+    else if (['read', 'missing'].includes(map.state)) {
+      reviewedSitemaps.add(url);
+      if (map.reason && !/^http-(404|410)$/u.test(map.reason)) issues.add(`Sitemap discovery was limited at ${url}: ${map.reason}.`);
+    } else issues.add(`Sitemap discovery was limited at ${url}: ${map.reason || map.state}.`);
+  }
+  if (!report.config?.discoverSitemaps && !report.discovery?.sitemaps.length) issues.add('The original scan did not discover pages from sitemaps.');
+  const canContinue = Boolean(pending.size || pendingSitemaps.size);
+  return validateContinuation({
+    version: 1, sessionId: newSessionId(), batch: 1, startUrl, origin, basePath,
+    audited: [...audited], processedOther: [...other.values()], pending: [...pending], pendingSitemaps: [...pendingSitemaps], reviewedSitemaps: [...reviewedSitemaps],
+    discoveryComplete: !canContinue && !issues.size, discoveryIssues: [...issues], canContinue,
+  });
+}

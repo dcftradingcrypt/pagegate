@@ -18,9 +18,10 @@ function hostedConfig(input) {
   };
 }
 
-export function runHostedCheck({ current, baseline = null }, options = {}) {
+export function runHostedCheck({ current, baseline = null, continuation = null }, options = {}) {
   return runCheck({
     current: hostedConfig(current),
     baseline: baseline && !baseline.kind ? hostedConfig(baseline) : baseline,
+    continuation,
   }, options);
 }
