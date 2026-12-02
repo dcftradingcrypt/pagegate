@@ -647,7 +647,7 @@ export async function scanSite(input, { signal, onProgress, continuation = null 
     discoveryIssues: [...discoveryIssues], canContinue,
   });
   const report = {
-    schemaVersion: 1, kind: 'scan', toolVersion: '0.6.1',
+    schemaVersion: 1, kind: 'scan', toolVersion: '0.6.2',
     startUrl: config.startUrl, effectiveOrigin, startedAt, finishedAt: new Date().toISOString(), config,
     pages: [...pages.values()].sort((a, b) => a.url.localeCompare(b.url)),
     checks: [...checks.values()].sort((a, b) => a.requestedUrl.localeCompare(b.requestedUrl)),

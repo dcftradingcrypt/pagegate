@@ -91,3 +91,49 @@ body{font-size:16px}
 .continuation-summary{border:1px solid #acb9df;border-top:4px solid #626fc2;border-radius:12px;background:#fff;margin-bottom:22px;overflow:hidden}.continuation-summary .site-coverage-counts{padding-top:12px;padding-bottom:18px}.session-actions{display:flex;flex-wrap:wrap;gap:9px;padding:0 25px 18px}.session-actions .button{font-size:14px;min-height:42px}.session-stop-note{margin:0 25px 18px;padding:13px 16px;border-radius:7px;background:#fff4df;color:#78581d;font-size:15px;line-height:1.8}.batch-select{max-width:215px;min-width:150px;height:40px;padding:6px 30px 6px 10px;font-size:14px;appearance:none;background-image:linear-gradient(45deg,transparent 50%,#75829c 50%),linear-gradient(135deg,#75829c 50%,transparent 50%);background-position:calc(100% - 15px) 17px,calc(100% - 10px) 17px;background-size:5px 5px;background-repeat:no-repeat}.legacy-history>summary{cursor:pointer;padding:18px 24px;font-size:15px;border-top:1px solid #e1e6ef;color:#64748d}.history-site>span{display:block}.history-actions{max-width:550px}
 @media(max-width:650px){.session-actions{padding:0 16px 17px;flex-direction:column}.session-actions .button{width:100%;white-space:normal}.session-stop-note{margin:0 16px 17px;font-size:14px}.batch-select{max-width:none;flex:1;min-width:145px}.history-actions{max-width:none}.legacy-history>summary{padding:17px}}
 .saved-findings{padding:18px 22px;margin:0 25px 20px;background:#f5f7fc;border:1px solid #dce3ee;border-radius:8px}.saved-findings.attention{background:#fff8e9;border-color:#e4c997}.saved-findings h3{font-size:16px;line-height:1.7;margin:0 0 8px}.saved-findings>strong{display:block;color:#5d4a2a;font-size:16px;line-height:1.8}.saved-findings p{font-size:14px;color:#697488;line-height:1.8;margin:6px 0 0}.problem-batch-actions{display:flex;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap}.problem-batch-actions .batch-select{max-width:360px;min-width:225px;flex:1}.saved-findings.compact{padding:12px 13px;margin:10px 0 0;max-width:620px}.saved-findings.compact>strong{font-size:14px}.saved-findings.compact p{font-size:13px}.saved-findings.compact .button{font-size:13px}.saved-findings.compact .batch-select{min-width:195px;font-size:13px}.saved-findings.unknown p{margin:0}@media(max-width:650px){.saved-findings{margin:0 16px 17px;padding:15px}.problem-batch-actions{align-items:stretch;flex-direction:column}.problem-batch-actions .batch-select,.problem-batch-actions .button{width:100%;max-width:none;min-width:0}.saved-findings.compact{margin:10px 0 0}}
+
+/* Every uninspected URL has a readable cause and a concrete next step. */
+.coverage-diagnostics{margin:0 0 24px;background:#fff;border:1px solid #cbd4e4;border-radius:12px;overflow:hidden}
+.coverage-diagnostics .site-coverage-heading{align-items:flex-start}
+.coverage-diagnostics .site-coverage-heading h2{font-size:20px;line-height:1.6}
+.coverage-diagnostics .site-coverage-heading p{max-width:790px;font-size:14px;line-height:1.85;color:#5b6880;margin-top:7px}
+.coverage-total{flex-shrink:0;font-size:19px;line-height:1.6;color:#34455f;font-variant-numeric:tabular-nums;white-space:nowrap}
+.coverage-kind-counts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;padding:0 25px 20px}
+.coverage-kind-counts button{display:flex;flex-direction:column;gap:4px;align-items:flex-start;border:1px solid #d9e1ed;border-radius:8px;background:#f7f9fc;padding:14px 17px;text-align:left}
+.coverage-kind-counts button:hover{border-color:#7585b8;background:#f0f3fd}
+.coverage-kind-counts strong{font-size:27px;line-height:1.25;letter-spacing:-.6px;font-variant-numeric:tabular-nums}
+.coverage-kind-counts span{font-size:14px;color:#43546f;line-height:1.6}
+.coverage-kind-counts [data-coverage-filter="group:review"],.coverage-kind-counts [data-coverage-filter="group:unknown"]{background:#fff8ed;border-color:#e9d4ac}
+.coverage-reason-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 24px;padding:0 25px 14px}
+.coverage-reason-summary article{padding:15px 0;border-top:1px solid #e4e9f1;min-width:0}
+.coverage-reason-summary .text-button{display:flex;justify-content:space-between;align-items:baseline;gap:14px;width:100%;font-size:15px;text-align:left;line-height:1.7;padding:0}
+.coverage-reason-summary .text-button strong{color:#34455f;font-weight:650}
+.coverage-reason-summary .text-button span{white-space:nowrap;color:#596a88;font-size:13px;font-variant-numeric:tabular-nums}
+.coverage-reason-summary p{font-size:14px;line-height:1.85;color:#5d6b81;margin:8px 0 0}
+.coverage-row-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:11px}
+.coverage-row-actions .button{font-size:13px;min-height:39px;white-space:normal;line-height:1.5;padding:9px 12px}
+.coverage-diagnostics>.coverage-row-actions{padding:0 25px 18px;margin:0}
+.coverage-diagnostics>.site-coverage-note{padding:0 25px 21px;margin:0;font-size:13px;line-height:1.8}
+.coverage-missing{margin:12px 24px;padding:13px 16px;border:1px solid #e4c99a;border-radius:7px;background:#fff8e9;color:#765621;font-size:14px;line-height:1.8}
+.coverage-reason-filters{gap:8px;padding-bottom:18px;flex-wrap:wrap}
+.coverage-reason-filters .category-filter{max-width:100%;white-space:normal;text-align:left;line-height:1.6;font-size:13px}
+.inventory-table.coverage-diagnosis-table{table-layout:fixed;width:100%;min-width:0;border-collapse:collapse}
+.inventory-table.coverage-diagnosis-table th,.inventory-table.coverage-diagnosis-table td{white-space:normal;vertical-align:top;padding:17px 15px;overflow-wrap:anywhere;line-height:1.85;font-size:14px}
+.inventory-table.coverage-diagnosis-table th{font-size:12px;letter-spacing:.02em;color:#66758d}
+.inventory-table.coverage-diagnosis-table th:nth-child(1){width:22%}
+.inventory-table.coverage-diagnosis-table th:nth-child(2){width:25%}
+.inventory-table.coverage-diagnosis-table th:nth-child(3){width:34%}
+.inventory-table.coverage-diagnosis-table th:nth-child(4){width:19%}
+.coverage-diagnosis-table td>strong{display:block;font-size:15px;color:#293d59;line-height:1.7}
+.coverage-diagnosis-table td p{margin:7px 0;color:#52647e;font-size:14px;line-height:1.85}
+.coverage-diagnosis-table td>p:first-child{margin-top:0}
+.coverage-diagnosis-table .inventory-url{display:block;max-width:100%;color:#425fa2;font-size:13px;line-height:1.8;overflow-wrap:anywhere;white-space:normal}
+.coverage-diagnosis-table .pill{display:inline-block;white-space:normal;line-height:1.6;margin-top:10px;font-size:12px}
+.coverage-diagnosis-table .inventory-note{display:block;margin-top:9px;font-size:12px;line-height:1.8;white-space:normal;color:#687993}
+.coverage-diagnosis-table td:nth-child(4){color:#687993;font-size:12px}
+.coverage-diagnosis-table td>code{display:block;max-width:100%;font-size:12px;background:#f1f4f8;padding:4px 6px;border-radius:4px;margin:8px 0;white-space:normal;overflow-wrap:anywhere}
+.coverage-diagnosis-table .text-button{display:block;font-size:12px;text-align:left;line-height:1.7;white-space:normal;margin-top:10px;padding:0}
+.coverage-owner{display:block;font-size:12px;color:#6b7890;margin-top:9px}
+.discovery-next-step{margin-top:8px;color:#5c6e87;font-size:13px;line-height:1.85;white-space:normal}
+@media(max-width:900px){.coverage-diagnostics .site-coverage-heading{flex-wrap:wrap;gap:12px}.inventory-table.coverage-diagnosis-table th,.inventory-table.coverage-diagnosis-table td{padding:14px 10px;font-size:13px}.coverage-diagnosis-table td p{font-size:13px}}
+@media(max-width:650px){.coverage-diagnostics .site-coverage-heading h2{font-size:18px}.coverage-kind-counts{padding:0 16px 17px;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.coverage-kind-counts button{padding:12px}.coverage-kind-counts strong{font-size:25px}.coverage-kind-counts span{font-size:13px}.coverage-reason-summary{padding:0 16px 12px;grid-template-columns:1fr}.coverage-diagnostics>.coverage-row-actions{padding:0 16px 17px}.coverage-diagnostics>.coverage-row-actions .button{width:100%;font-size:14px}.coverage-diagnostics>.site-coverage-note{padding:0 16px 18px}.coverage-missing{margin:12px 16px}.coverage-reason-filters{padding:10px 16px}.coverage-reason-filters .category-filter{font-size:12px}.inventory-table.coverage-diagnosis-table,.coverage-diagnosis-table tbody,.coverage-diagnosis-table tr,.inventory-table.coverage-diagnosis-table td{display:block;width:100%;max-width:100%}.coverage-diagnosis-table thead{display:none}.coverage-diagnosis-table tr{padding:16px;border-bottom:1px solid #dce3ef}.inventory-table.coverage-diagnosis-table td{border:0;padding:9px 0;line-height:1.85;font-size:14px}.inventory-table.coverage-diagnosis-table td:before{content:attr(data-label);display:block;font-size:12px;font-weight:600;color:#738099;margin-bottom:6px}.coverage-diagnosis-table td p{font-size:14px}.coverage-diagnosis-table .inventory-url{font-size:14px}.coverage-diagnosis-table .coverage-row-actions .button{font-size:14px;min-height:42px}.coverage-diagnosis-table .text-button{font-size:13px;min-height:32px}.coverage-diagnosis-table td:nth-child(4){font-size:13px}}

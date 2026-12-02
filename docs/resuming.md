@@ -18,11 +18,15 @@ Each session retains its earlier batches. History initially lists ten recent ses
 
 **Resume remaining pages** keeps the starting URL, effective origin, path scope, and processed URL identities from the checkpoint. It does not retry URLs already recorded as unavailable. For a fresh view after fixing the site, start another scan or use an intentional before/after comparison. A resume checkpoint is progress, not durable proof that previously read content has stayed unchanged.
 
+The coverage inventory explains each unavailable URL and its next step. **Inspect this URL again** starts a separate scan limited to that URL's page inspection, with automatic continuation and sitemap discovery off. It preserves the previous session and its remaining queue. This fresh observation does not silently replace the old record. Normal non-HTML resources are shown as outside the HTML audit, with no site repair required solely for that reason.
+
 If a batch makes no progress, automatic continuation pauses to avoid repeating forever. The pending queue remains resumable manually. Version 0.6.1 also recovers older checkpoints that incorrectly marked a nonempty pending queue as non-resumable. A temporary connection failure offers a connection retry and preserves the saved checkpoint; reconnecting alone does not start a new crawl.
 
 The complete remaining queue is in the latest checkpoint. Each batch's `discovery.pages` lists URLs attempted or newly discovered in that batch, not repeated copies of the entire old frontier. Saved batch reports contain a small `crawlProgress` snapshot; the complete checkpoint is stored separately.
 
 **Export JSON** includes the available saved findings, their source evidence, and the latest checkpoint. Open that JSON in PageGate to move the crawl to another browser or computer. Existing detailed batches are preserved when importing a portable copy. HTML and Markdown exports contain the visible result scope for reading and sharing; they do not run a scanner. The app accepts JSON files up to 100 MiB and checks that limit before exporting a portable JSON file.
+
+Saved snapshots also retain compact coverage observations, including failed or excluded URLs that created no SEO finding. The combined view takes current states from the latest checkpoint: an old "page limit" observation is no longer outstanding once the URL was audited later. Earlier copies of the pending queue are not duplicated into every snapshot. An old report without HTTP details remains readable and clearly identifies missing evidence.
 
 ## CLI
 

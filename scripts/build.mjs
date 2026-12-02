@@ -11,6 +11,12 @@ await writeFile(path.join(out, '.nojekyll'), '');
 let html = await readFile(path.join(out, 'index.html'), 'utf8');
 if (!html.includes('PageGate')) throw new Error('Missing app entry');
 // A new HTML deployment must not reuse an older cached translation/controller.
+const diagnosis = 'coverage-diagnosis.js';
+const diagnosisBytes = await readFile(path.join(out, diagnosis));
+const diagnosisName = `coverage-diagnosis.${createHash('sha256').update(diagnosisBytes).digest('hex').slice(0, 12)}.js`;
+await rename(path.join(out, diagnosis), path.join(out, diagnosisName));
+const app = await readFile(path.join(out, 'app.js'), 'utf8');
+await writeFile(path.join(out, 'app.js'), app.replaceAll(`'./${diagnosis}'`, `'./${diagnosisName}'`).replaceAll(`"./${diagnosis}"`, `"./${diagnosisName}"`));
 for (const name of ['app.js','styles.css']) {
   const bytes=await readFile(path.join(out,name));
   const extension=path.extname(name),hash=createHash('sha256').update(bytes).digest('hex').slice(0,12);

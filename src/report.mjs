@@ -1,7 +1,8 @@
 import { validateContinuation } from './continuation.mjs';
+import { diagnoseCoverage, summarizeCoverage } from '../web/coverage-diagnosis.js';
 
 const MAX_ITEMS = 1000000;
-export const VERSION = '0.6.1';
+export const VERSION = '0.6.2';
 export const GROUPS = ['added', 'existing', 'resolved', 'notRechecked'];
 const str = value => String(value ?? '');
 const choose = (lang, en, ja) => lang === 'ja' ? ja : en;
@@ -87,6 +88,7 @@ function reportIndex(scan) {
   if (!reportIndexes.has(scan)) reportIndexes.set(scan, {
     references: new Map(scan.references.map(ref => [ref.id, ref])),
     checks: new Map(scan.checks.map(check => [check.requestedUrl, check])),
+    pages: new Map(scan.pages.map(page => [page.url, page])),
   });
   return reportIndexes.get(scan);
 }
@@ -149,27 +151,88 @@ function discoveryScope(scan, lang) {
   if (!origin) { try { origin = new URL(scan.startUrl).origin; } catch { origin = scan.startUrl; } }
   return choose(lang, `Crawl scope: ${origin}${scan.config.basePath || '/'}`, `巡回範囲：${origin}${scan.config.basePath || '/'}`);
 }
+const COVERAGE_DETAIL_LIMIT = 5000;
+function coverageDiagnosis(row, scan, lang, kind = 'page') {
+  const index = reportIndex(scan), key = str(row.url).split('#')[0];
+  return diagnoseCoverage(row, { check: index.checks.get(key), page: index.pages.get(key), lang, kind });
+}
+function coverageSummary(scan, lang) {
+  const index = reportIndex(scan);
+  return summarizeCoverage(scan.discovery.pages, { checks: index.checks, pages: index.pages, lang });
+}
+function coverageDisplayRows(rows) {
+  // Give unexplained/uninspected URLs room before completed pages when capped.
+  const selected = [];
+  for (const audited of [false, true]) {
+    for (const row of rows) {
+      if ((row.state === 'audited') !== audited) continue;
+      selected.push(row);
+      if (selected.length >= COVERAGE_DETAIL_LIMIT) return selected;
+    }
+  }
+  return selected;
+}
+function coverageLimitText(total, shown, lang, reasonCounts = true) {
+  if (total <= shown) return '';
+  return choose(lang, `Showing ${shown} of ${total} URL details. ${reasonCounts ? 'Reason counts include all URLs. ' : ''}The original JSON report retains the full inventory.`, `${total}件中${shown}件のURL詳細を表示しています。${reasonCounts ? '理由別の件数は全件を集計しています。' : ''}全URLは元のJSONレポートで確認できます。`);
+}
+function coverageCountText(summary, lang) {
+  const c = summary.counts;
+  return choose(lang, `${c.pending} waiting for inspection · ${c.review} needing review or action · ${c.outside} outside scope or not HTML · ${c.unknown} without an identified reason. These categories do not all represent website defects.`, `検査の続き待ち ${c.pending}件 · 確認・対応が必要 ${c.review}件 · 対象外・HTML以外 ${c.outside}件 · 理由を要確認 ${c.unknown}件。すべてがサイトの不具合という意味ではありません。`);
+}
+function markdownText(value) { return escapeHtml(value).replace(/[\\`*_{}\[\]#|]/g, '\\$&').replace(/[\r\n]+/g, ' '); }
+function diagnosisMarkdown(row, scan, lang, kind = 'page') {
+  const d = coverageDiagnosis(row, scan, lang, kind), t = (en, ja) => choose(lang, en, ja);
+  return [
+    `**${inline(row.url)}** — ${markdownText(d.title)}`, '',
+    `${t('Why', '理由')}: ${markdownText(d.reason)}`, '',
+    `${t('Next step', '次にすること')}: ${markdownText(d.nextStep)}`, '',
+    `${t('Who acts', '対応する人')}: ${markdownText(d.ownerLabel)}`, '',
+    `${t('Recorded evidence', '記録された根拠')}: ${inline(d.evidenceText)}`,
+    ...(row.sources?.length ? ['', `${t('Found through', '見つけた場所')}: ${markdownText(discoveredSources(row.sources, lang))}`] : []),
+    ...(row.sourceUrl || row.parentUrl ? ['', `${t('Source', '記載元')}: ${inline(row.sourceUrl || row.parentUrl)}`] : []), '',
+  ];
+}
+function diagnosisHtmlRow(row, scan, lang, kind = 'page') {
+  const d = coverageDiagnosis(row, scan, lang, kind), t = (en, ja) => choose(lang, en, ja);
+  return `<tr><td class="url">${urlHtml(row.url)}<p class="muted">${escapeHtml(d.groupLabel)}</p>${row.sources?.length ? `<p>${escapeHtml(discoveredSources(row.sources, lang))}</p>` : ''}${row.sourceUrl || row.parentUrl ? `<p>${t('Source', '記載元')}: ${urlHtml(row.sourceUrl || row.parentUrl)}</p>` : ''}</td><td><strong>${escapeHtml(d.title)}</strong><p>${escapeHtml(d.reason)}</p></td><td><p>${escapeHtml(d.nextStep)}</p><p class="muted">${t('Who acts', '対応する人')}: ${escapeHtml(d.ownerLabel)}</p></td><td>${escapeHtml(d.evidenceText)}</td></tr>`;
+}
+function diagnosisHtmlTable(rows, scan, lang, kind = 'page') {
+  const t = (en, ja) => choose(lang, en, ja);
+  return `<div class="table-wrap"><table><thead><tr><th>URL</th><th>${t('Reason', '理由')}</th><th>${t('Next step / who acts', '次にすること・対応する人')}</th><th>${t('Recorded evidence', '記録された根拠')}</th></tr></thead><tbody>${rows.map(row => diagnosisHtmlRow(row, scan, lang, kind)).join('')}</tbody></table></div>`;
+}
 function discoveryMarkdown(scan, lang) {
   if (!scan.discovery) return [];
-  const t = (en, ja) => choose(lang, en, ja);
-  const lines = ['', `## ${t('Site discovery and coverage', 'サイト内のページと検査範囲')}`, '', discoverySummary(scan, lang), '', inline(discoveryScope(scan, lang)), '', t('This inventory covers URLs found through links, sitemaps, and known routes. Pages with no discoverable link or sitemap entry, login-only pages, and JavaScript-only navigation may remain unknown.', '内部リンク・サイトマップ・既知のURLから発見した範囲です。どこにも記載されていないURL、ログイン内、JavaScriptでのみ現れるリンクは発見できない場合があります。'), ''];
-  for (const page of scan.discovery.pages) lines.push(`- ${inline(page.url)} — ${discoveredState(page.state, lang)}; ${discoveredSources(page.sources, lang)}${page.reason ? `; ${inline(page.reason)}` : ''}`);
-  if (scan.discovery.sitemaps.length) {
-    lines.push('', `### ${t('Sitemaps inspected', '調べたサイトマップ')}`, '');
-    for (const sitemap of scan.discovery.sitemaps) lines.push(`- ${inline(sitemap.url)} — ${discoveredState(sitemap.state, lang)}${sitemap.reason ? `; ${inline(sitemap.reason)}` : ''}`);
-  }
-  if (scan.discovery.excluded?.length) {
-    lines.push('', `### ${t('Excluded sitemap entries', '検査対象に入らなかったサイトマップの記載')}`, '');
-    for (const item of scan.discovery.excluded) lines.push(`- ${inline(item.url)} — ${inline(item.reason)}${item.sourceUrl ? `; ${t('Source', '記載元')}: ${inline(item.sourceUrl)}` : ''}`);
+  const t = (en, ja) => choose(lang, en, ja), summary = coverageSummary(scan, lang), pages = coverageDisplayRows(scan.discovery.pages);
+  const lines = ['', `## ${t('Site discovery and coverage', 'サイト内のページと検査範囲')}`, '', discoverySummary(scan, lang), '', inline(discoveryScope(scan, lang)), '', t('This inventory covers URLs found through links, sitemaps, and known routes. Pages with no discoverable link or sitemap entry, login-only pages, and JavaScript-only navigation may remain unknown.', '内部リンク・サイトマップ・既知のURLから発見した範囲です。どこにも記載されていないURL、ログイン内、JavaScriptでのみ現れるリンクは発見できない場合があります。'), '', `### ${t('Incomplete and excluded URLs: reasons and next steps', '未確認・対象外の理由と対応')}`, '', coverageCountText(summary, lang), ''];
+  for (const group of summary.groups.filter(group => group.group !== 'audited')) lines.push(`- **${markdownText(group.title)} (${group.count})** — ${markdownText(group.nextStep)} (${markdownText(group.ownerLabel)})`);
+  lines.push('', `### ${t('URL details', 'URLごとの理由と対応')}`, '', coverageLimitText(scan.discovery.pages.length, pages.length, lang), '');
+  for (const page of pages) lines.push(...diagnosisMarkdown(page, scan, lang));
+  for (const section of [
+    { rows: scan.discovery.sitemaps, kind: 'sitemap', title: t('Sitemaps inspected', '調べたサイトマップ') },
+    { rows: scan.discovery.excluded || [], kind: 'page', title: t('Excluded sitemap entries', '検査対象に入らなかったサイトマップの記載') },
+  ]) {
+    if (!section.rows.length) continue;
+    const shown = section.rows.slice(0, COVERAGE_DETAIL_LIMIT);
+    lines.push('', `### ${section.title}`, '', coverageLimitText(section.rows.length, shown.length, lang, false), '');
+    for (const row of shown) lines.push(...diagnosisMarkdown(row, scan, lang, section.kind));
   }
   return lines;
 }
 function discoveryHtml(scan, lang) {
   if (!scan.discovery) return '';
-  const t = (en, ja) => choose(lang, en, ja);
-  const rows = scan.discovery.pages.map(page => `<tr><td>${urlHtml(page.url)}</td><td>${escapeHtml(discoveredState(page.state, lang))}</td><td>${escapeHtml(discoveredSources(page.sources, lang))}</td><td>${escapeHtml(page.reason || '—')}</td></tr>`).join('');
-  const excluded = scan.discovery.excluded?.length ? `<details><summary>${t('Excluded sitemap entries', '検査対象に入らなかったサイトマップの記載')} (${scan.discovery.excluded.length})</summary><ul>${scan.discovery.excluded.map(item => `<li class="url">${urlHtml(item.url)} — ${escapeHtml(item.reason)}${item.sourceUrl ? ` · ${t('Source', '記載元')}: ${urlHtml(item.sourceUrl)}` : ''}</li>`).join('')}</ul></details>` : '';
-  return `<section><h2>${t('Site discovery and coverage', 'サイト内のページと検査範囲')}</h2><p><strong>${escapeHtml(discoverySummary(scan, lang))}</strong></p><p class="url">${escapeHtml(discoveryScope(scan, lang))}</p><p class="muted">${t('Known URLs are listed below, including pages that could not be audited. A processed frontier is not proof that every URL on the site was discovered.', '発見したURLを、検査できなかったページも含めて一覧にしています。発見済みURLの処理完了は、サイトに存在するすべてのURLを発見したという意味ではありません。')}</p><div class="table-wrap"><table><thead><tr><th>URL</th><th>${t('Audit status', '検査状況')}</th><th>${t('Found through', '見つけた場所')}</th><th>${t('Reason', '未確認の理由')}</th></tr></thead><tbody>${rows}</tbody></table></div>${scan.discovery.sitemaps.length ? `<details><summary>${t('Sitemaps inspected', '調べたサイトマップ')} (${scan.discovery.sitemaps.length})</summary><ul>${scan.discovery.sitemaps.map(sitemap => `<li class="url">${urlHtml(sitemap.url)} — ${escapeHtml(discoveredState(sitemap.state, lang))}${sitemap.reason ? ` · ${escapeHtml(sitemap.reason)}` : ''}</li>`).join('')}</ul></details>` : ''}${excluded}</section>`;
+  const t = (en, ja) => choose(lang, en, ja), summary = coverageSummary(scan, lang), pages = coverageDisplayRows(scan.discovery.pages);
+  const groups = summary.groups.filter(group => group.group !== 'audited');
+  const causes = groups.length ? `<ul>${groups.map(group => `<li><strong>${escapeHtml(group.title)} (${group.count})</strong> — ${escapeHtml(group.nextStep)} <span class="muted">(${escapeHtml(group.ownerLabel)})</span></li>`).join('')}</ul>` : '';
+  const auxiliary = [
+    { rows: scan.discovery.sitemaps, kind: 'sitemap', title: t('Sitemaps inspected', '調べたサイトマップ') },
+    { rows: scan.discovery.excluded || [], kind: 'page', title: t('Excluded sitemap entries', '検査対象に入らなかったサイトマップの記載') },
+  ].filter(section => section.rows.length).map(section => {
+    const shown = section.rows.slice(0, COVERAGE_DETAIL_LIMIT), limit = coverageLimitText(section.rows.length, shown.length, lang, false);
+    return `<details><summary>${section.title} (${section.rows.length})</summary>${limit ? `<p>${escapeHtml(limit)}</p>` : ''}${diagnosisHtmlTable(shown, scan, lang, section.kind)}</details>`;
+  }).join('');
+  const limit = coverageLimitText(scan.discovery.pages.length, pages.length, lang);
+  return `<section><h2>${t('Site discovery and coverage', 'サイト内のページと検査範囲')}</h2><p><strong>${escapeHtml(discoverySummary(scan, lang))}</strong></p><p class="url">${escapeHtml(discoveryScope(scan, lang))}</p><p class="muted">${t('Known URLs are listed below, including pages that could not be audited. A processed frontier is not proof that every URL on the site was discovered.', '発見したURLを、検査できなかったページも含めて一覧にしています。発見済みURLの処理完了は、サイトに存在するすべてのURLを発見したという意味ではありません。')}</p><h3>${t('Incomplete and excluded URLs: reasons and next steps', '未確認・対象外の理由と対応')}</h3><p>${escapeHtml(coverageCountText(summary, lang))}</p>${causes}${limit ? `<p>${escapeHtml(limit)}</p>` : ''}${diagnosisHtmlTable(pages, scan, lang)}${auxiliary}</section>`;
 }
 function renderMarkdownBody(report, { lang = 'en' } = {}) {
   const scan = currentScan(report), summary = reportSummary(report), t = (en, ja) => choose(lang, en, ja);

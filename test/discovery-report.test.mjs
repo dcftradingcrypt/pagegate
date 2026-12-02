@@ -73,3 +73,31 @@ test('saved batch exports retain cumulative progress without implying that pendi
   scan.crawlProgress.counts.pending = -1;
   assert.throws(() => validateReport(scan), /Invalid saved crawl progress/);
 });
+
+test('portable coverage details stop at 5000 while counts include every URL and prioritize unaudited pages', () => {
+  const scan = report();
+  scan.discovery.pages = [
+    { url: 'https://example.com/already-audited', sources: ['entry'], state: 'audited', reason: null },
+    ...Array.from({ length: 5001 }, (_, i) => ({ url: `https://example.com/pending-${i}/`, sources: ['sitemap'], state: 'unvisited', reason: 'page-limit' })),
+  ];
+  for (const output of [renderHtml(scan, { lang: 'ja' }), renderMarkdown(scan, { lang: 'ja' })]) {
+    assert.match(output, /検査の続き待ち 5001件/);
+    assert.match(output, /5002件中5000件のURL詳細/);
+    assert.match(output, /理由別の件数は全件を集計/);
+    assert.match(output, /pending-4999\//);
+    assert.doesNotMatch(output, /pending-5000\//);
+    assert.doesNotMatch(output, /already-audited/);
+  }
+  assert.equal(scan.discovery.pages.length, 5002, 'rendering must not remove the full JSON inventory');
+});
+
+test('sitemap and exclusion detail caps are explicit without claiming page counts include auxiliary URLs', () => {
+  const scan = report();
+  scan.discovery.sitemaps = Array.from({ length: 5001 }, (_, i) => ({ url: `https://example.com/map-${i}.xml`, source: 'robots', state: 'unverified', reason: 'http-404' }));
+  for (const output of [renderHtml(scan, { lang: 'en' }), renderMarkdown(scan, { lang: 'en' })]) {
+    assert.match(output, /Showing 5000 of 5001 URL details\. The original JSON report retains the full inventory/);
+    assert.match(output, /map-4999\.xml/);
+    assert.doesNotMatch(output, /map-5000\.xml/);
+    assert.match(output, /parent sitemap index/);
+  }
+});

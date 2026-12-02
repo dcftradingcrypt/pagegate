@@ -54,6 +54,24 @@ Sitemap read results are recorded in `discovery.sitemaps`. An absent optional st
 
 The JSON, standalone HTML, Markdown, and browser inventory preserve the scope information. Older saved reports without discovery data remain readable; they cannot establish which additional URLs were never discovered.
 
+## Why a URL was not audited, and what to do
+
+The coverage view separates **waiting to be checked**, **needs investigation**, and **outside the HTML audit**. These groups are disjoint: a download is not an unfinished HTML page. Open a reason group to see its URLs, the observed reason, the next step, and any saved HTTP status, content type, or redirect destination. The same explanations appear in HTML and Markdown exports, including rows that did not create an SEO finding.
+
+| Observed result | Next step |
+| --- | --- |
+| Stopped, page/check budget reached, or queued | Continue from the latest checkpoint. Already saved HTML pages are skipped. |
+| HTTP 404 or 410 | Check whether the destination moved or was removed. Correct the link or sitemap entry, restore the page, or use an appropriate redirect. |
+| HTTP 403, 429, timeout, or server error | Inspect the saved response and the destination. Authentication, access rules, rate limits, and server availability need different remedies; the response alone does not prove the underlying cause. Recheck the affected URL after addressing it. |
+| Disallowed by robots.txt | Check whether the restriction is intentional. Only the site owner should change the relevant policy when the page is intended to be crawlable. |
+| Successful image, PDF, or other non-HTML resource | No HTML/SEO repair is needed solely because this resource is outside the HTML audit. |
+| Outside the selected origin/path | Check the intended scope. Inspect an eligible destination in a separate scan if needed. |
+| Missing historical evidence | The app says which evidence is absent; it does not infer an HTTP status or a root cause from a count. |
+
+**Resume** processes the pending queue; it does not retry URLs already recorded as unavailable. A single-URL recheck starts a separate, bounded scan and retains the old session. Its result does not rewrite the old observation or mark an earlier finding resolved. For a complete after-fix comparison, run an intentional new scan.
+
+The combined saved-session view uses the latest checkpoint for current URL states and compact saved observations for evidence. If a URL was pending in an earlier batch and audited in a later one, the old limit reason no longer appears as an outstanding item. Compact snapshots do not copy every old pending frontier. Browser tables paginate 100 rows; HTML and Markdown coverage details include up to 5,000 rows with an explicit truncation notice and full group counts. The portable JSON retains the available saved diagnostic evidence and the latest queue, within the 100 MiB file limit.
+
 ## Bounded work
 
 The default batch is **250 page records and 2,500 URL checks**. The whole-site app preset continues automatically after saving; the CLI does so with `--all`. Custom per-batch budgets accept up to **10,000/100,000**. Quick app scans use one 500/3,000 batch. GitHub Actions defaults to a total 5,000/50,000 budget for each workflow run and can continue in another run from its checkpoint. Four requests run concurrently by default. Sitemap retrieval uses the URL-check budget; robots policy requests and redirect hops are additional HTTP requests. A URL-check count is not a packet or total HTTP request count.
@@ -80,3 +98,7 @@ The server-delivered HTML checks also do not establish the actual Google index s
 トップページのURLは巡回の入口です。そのページだけで終わらず、内部リンクを何段階もたどり、サイトマップにしか載っていないページも対象にします。画面には「発見したページ候補」「HTML・SEO確認済み」「HTML未確認」を分けて表示します。
 
 アプリは250ページ・2,500件のURL確認を目安に区切り、保存してから自動で続きを調べます。停止しても保存した続きから再開できます。手動設定では1回あたり最大10,000ページ・100,000件まで指定できます。上限に達した場合や、robots.txt・通信失敗などで読めなかった場合は、そのURLと理由を残します。未確認がある状態を、サイト全体の検査が終わったとは扱いません。サイト内のどこにもリンクされず、サイトマップにも記載されていないURLは発見できません。
+
+確認できなかったURLは「未検査」「要確認」「通常の対象外」に分け、理由別に一覧を開けます。URLごとに「何が起きたか」「次に何をするか」と、保存されているHTTP番号・ファイルの種類・転送先を表示します。画像やPDFがHTML検査の対象外だっただけなら、修正が必要とは表示しません。古い記録に原因が残っていない場合は、原因不明であることを明示します。
+
+「続きから再開」は未検査のURLを進める操作です。取得に失敗済みのURLは、原因を確認してから個別に再検査します。個別の再検査は別の小さな検査として保存し、以前の巡回結果を消しません。HTML・Markdownにも理由と対応を含めます。詳細が5,000件を超える場合は省略を表示し、全件の内訳とJSONへの案内を残します。
