@@ -3,7 +3,7 @@ import { extractPage } from './extract.mjs';
 import { analyzeReport } from './analyze.mjs';
 import { createSeoAudit, withResponseSeo } from './seo.mjs';
 import { parseSitemap, robotsSitemaps, SITEMAP_LIMITS } from './sitemap.mjs';
-import { createResponseCache } from './network-core.mjs';
+import { createResponseCache, ROBOTS_TRACE_LIMITS } from './network-core.mjs';
 import { SCAN_DEFAULTS, SCAN_LIMITS, RESPONSE_CACHE_LIMITS, BATCH_LIMITS } from './limits.mjs';
 import { validateContinuation, newSessionId } from './continuation.mjs';
 
@@ -89,7 +89,7 @@ function normalizeConfig(input) {
 }
 
 function skippedCheck(url, reason, outcome = 'skipped') {
-  return { check: { requestedUrl: url, finalUrl: null, status: null, contentType: null, outcome, reason, redirectChain: [] }, body: '', truncated: false };
+  return { check: { requestedUrl: url, finalUrl: null, status: null, contentType: null, outcome, reason, redirectChain: [], readMode: 'html', requestCount: 0, cacheHits: 0, robots: [], robotsOmitted: 0 }, body: '', truncated: false };
 }
 
 // Stop measuring as soon as a page cannot fit. Do not stringify one enormous
@@ -126,6 +126,15 @@ export async function scanSite(input, { signal, onProgress, continuation = null 
   const responseCache = createResponseCache(RESPONSE_CACHE_LIMITS);
   const releasedBodies = new WeakSet();
   const robotsCache = new Map();
+  const crawlTrace = {
+    version: 1, product: 'PageGate', userAgent: 'PageGate/0.6.3', robots: [], robotsOmitted: 0, decisionsOmitted: 0,
+    limits: { ...ROBOTS_TRACE_LIMITS },
+    crawlLimits: {
+      references: SCAN_LIMITS.references, knownUrls: SCAN_LIMITS.knownUrls, evidenceBytes: BATCH_LIMITS.evidenceBytes,
+      sitemapDocuments: SITEMAP_LIMITS.documents, sitemapLocations: SITEMAP_LIMITS.locations, sitemapBytes: SITEMAP_LIMITS.bytes,
+    },
+  };
+  let traceBytes = 0;
   const tasks = new Map();
   const auditedUrls = new Set(previous?.audited ?? []);
   const processedOther = new Map((previous?.processedOther ?? []).map(item => [item.url, item]));
@@ -173,6 +182,23 @@ export async function scanSite(input, { signal, onProgress, continuation = null 
     return url.origin === effectiveOrigin && (url.pathname.startsWith(config.basePath) || url.pathname === config.basePath.slice(0, -1));
   };
 
+  function retainPolicy(record) {
+    const bytes = JSON.stringify(record).length * 2;
+    if (crawlTrace.robots.length < ROBOTS_TRACE_LIMITS.policies && traceBytes + bytes <= ROBOTS_TRACE_LIMITS.bytes) {
+      crawlTrace.robots.push(record); traceBytes += bytes;
+    } else crawlTrace.robotsOmitted++;
+  }
+
+  function withRobotsEvidence(policy, evidence) {
+    const bytes = JSON.stringify(evidence).length * 2;
+    if (traceBytes + bytes <= ROBOTS_TRACE_LIMITS.bytes) {
+      traceBytes += bytes;
+      return { ...policy, robots: evidence };
+    }
+    crawlTrace.decisionsOmitted++;
+    return { ...policy, robotsEvidenceOmitted: true };
+  }
+
   async function robotsData(origin) {
     if (!robotsCache.has(origin)) {
       robotsCache.set(origin, (async () => {
@@ -181,19 +207,41 @@ export async function scanSite(input, { signal, onProgress, continuation = null 
           maxBytes: 512000, maxRedirects: 5, signal, readMode: 'text', responseCache,
         });
         const status = result.check.status;
-        if (status >= 400 && status < 500) return { test: () => true, sitemaps: [] };
-        if (result.check.outcome === 'ok') return { test: parseRobots(result.body), sitemaps: robotsSitemaps(result.body) };
-        return { reason: signal?.aborted ? 'cancelled' : `robots-unavailable:${result.check.reason ?? 'no-response'}` };
+        const common = {
+          origin, url: `${origin}/robots.txt`, finalUrl: result.check.finalUrl,
+          status, contentType: result.check.contentType, outcome: result.check.outcome, reason: result.check.reason,
+          fetchedAt: new Date().toISOString(), product: 'PageGate',
+          redirectChain: result.check.redirectChain,
+          readMode: result.check.readMode, requestCount: result.check.requestCount, cacheHits: result.check.cacheHits,
+          rawText: result.body.slice(0, ROBOTS_TRACE_LIMITS.rawTextCharacters),
+          rawTextTruncated: result.body.length > ROBOTS_TRACE_LIMITS.rawTextCharacters || result.truncated,
+          textCharacters: result.body.length, bodyTruncated: result.truncated,
+          crawlDelaySupported: false,
+        };
+        if (status >= 400 && status < 500) {
+          retainPolicy({ ...common, mode: 'http-4xx-allow', googlebot: null });
+          return { test: () => true, sitemaps: [], mode: 'http-4xx-allow', policyUrl: common.url, googlebot: null };
+        }
+        if (result.check.outcome === 'ok') {
+          const test = parseRobots(result.body), googlebot = parseRobots(result.body, 'Googlebot');
+          retainPolicy({ ...common, ...test.describe(), mode: 'parsed', googlebot: googlebot.describe() });
+          return { test, googlebot, sitemaps: robotsSitemaps(result.body), mode: 'parsed', policyUrl: common.url };
+        }
+        const reason = signal?.aborted ? 'cancelled' : `robots-unavailable:${result.check.reason ?? 'no-response'}`;
+        retainPolicy({ ...common, mode: 'unavailable', googlebot: null });
+        return { reason, mode: 'unavailable', policyUrl: common.url, googlebot: null };
       })());
     }
     return robotsCache.get(origin);
   }
 
   async function robotsPolicy(urlString) {
-    if (!config.respectRobots) return { allowed: true };
+    if (!config.respectRobots) return withRobotsEvidence({ allowed: true }, { url: urlString, policyUrl: null, product: 'PageGate', allowed: true, reason: null, mode: 'disabled', googlebot: null });
     const policy = await robotsData(new URL(urlString).origin);
-    if (policy.reason) return { allowed: false, reason: policy.reason };
-    return policy.test(urlString) ? { allowed: true } : { allowed: false, reason: 'robots-disallowed' };
+    if (policy.reason) return withRobotsEvidence({ allowed: false, reason: policy.reason }, { url: urlString, policyUrl: policy.policyUrl, product: 'PageGate', allowed: false, reason: policy.reason, mode: policy.mode, googlebot: null });
+    const decision = policy.test.explain?.(urlString) ?? { product: 'PageGate', allowed: policy.test(urlString), matchedRule: null };
+    const reason = decision.allowed ? null : 'robots-disallowed';
+    return withRobotsEvidence({ allowed: decision.allowed, ...(reason ? { reason } : {}) }, { url: urlString, policyUrl: policy.policyUrl, ...decision, reason, mode: policy.mode, googlebot: policy.googlebot?.explain(urlString) ?? null });
   }
 
   function storeResult(url, result) {
@@ -424,6 +472,11 @@ export async function scanSite(input, { signal, onProgress, continuation = null 
       });
       record.status = result.check.status;
       record.finalUrl = result.check.finalUrl;
+      record.robots = result.check.robots;
+      record.robotsOmitted = result.check.robotsOmitted;
+      record.readMode = result.check.readMode;
+      record.requestCount = result.check.requestCount;
+      record.cacheHits = result.check.cacheHits;
       if (record.source === 'default' && [404, 410].includes(result.check.status)) {
         record.state = 'missing'; record.reason = `http-${result.check.status}`;
         pendingSitemaps.delete(record.url); reviewedSitemaps.add(record.url);
@@ -647,11 +700,11 @@ export async function scanSite(input, { signal, onProgress, continuation = null 
     discoveryIssues: [...discoveryIssues], canContinue,
   });
   const report = {
-    schemaVersion: 1, kind: 'scan', toolVersion: '0.6.2',
+    schemaVersion: 1, kind: 'scan', toolVersion: '0.6.3',
     startUrl: config.startUrl, effectiveOrigin, startedAt, finishedAt: new Date().toISOString(), config,
     pages: [...pages.values()].sort((a, b) => a.url.localeCompare(b.url)),
     checks: [...checks.values()].sort((a, b) => a.requestedUrl.localeCompare(b.requestedUrl)),
-    references: [...references.values()].sort((a, b) => a.id.localeCompare(b.id)), findings: [], coverage, discovery, continuation: checkpoint,
+    references: [...references.values()].sort((a, b) => a.id.localeCompare(b.id)), findings: [], coverage, discovery, continuation: checkpoint, crawlTrace,
   };
   report.seoAudit = createSeoAudit(report);
   report.findings = analyzeReport(report);

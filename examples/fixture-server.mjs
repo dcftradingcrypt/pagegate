@@ -6,9 +6,20 @@ export async function startFixture({port=0}={}) {
     hits.set(pathname,(hits.get(pathname)||0)+1);
     const send=(status,type,body,headers={})=>{res.writeHead(status,{'Content-Type':type,...headers});res.end(body);};
     const origin=`http://${req.headers.host}`;
-    if(pathname==='/robots.txt')return send(200,'text/plain',`User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`);
+    if(pathname==='/robots.txt')return send(200,'text/plain',`User-agent: *\nAllow: /\nDisallow: /crawl/private/\nAllow: /crawl/private/public/\nCrawl-delay: 2\n\nUser-agent: Googlebot\nAllow: /\nDisallow: /crawl/private/\nAllow: /crawl/private/public/\nDisallow: /crawl/google-blocked/\n\nSitemap: ${origin}/sitemap.xml\n`);
     if(pathname==='/sitemap.xml')return send(200,'application/xml',`<?xml version="1.0"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>${origin}/live/sitemap.xml</loc></sitemap><sitemap><loc>${origin}/preview/sitemap.xml</loc></sitemap></sitemapindex>`);
     if(pathname==='/')return send(200,'text/html','<!doctype html><title>PageGate fixture server</title><a href="/live/">Production</a><a href="/preview/">Preview</a>');
+    if(pathname.startsWith('/crawl/')){
+      if(pathname==='/crawl/redirect/')return send(302,'text/html','',{Location:'/crawl/public/'});
+      if(pathname==='/crawl/file.pdf')return send(200,'application/pdf','PDF response fixture',{'X-Robots-Tag':'noindex'});
+      const routes=['','public/','private/','private/public/','google-blocked/','noindex/','header/','canonical/'];
+      const route=pathname.slice('/crawl/'.length);
+      if(!routes.includes(route))return send(404,'text/html','<!doctype html><title>Missing crawl fixture</title>');
+      const meta=route==='noindex/'?'<meta name="robots" content="noindex, nofollow">':'';
+      const preferred=route==='canonical/'?`${origin}/crawl/public/`:`${origin}${pathname}`;
+      const links=route===''?routes.filter(Boolean).concat(['redirect/','file.pdf']).map(name=>`<a href="/crawl/${name}"${name==='public/'?' rel="nofollow"':''}>${name}</a>`).join('\n'):'';
+      return send(200,'text/html; charset=utf-8',`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Crawl details fixture ${route||'home'}</title><meta name="description" content="A local fixture for inspecting recorded crawler rules and SEO directives."><meta name="viewport" content="width=device-width,initial-scale=1">${meta}<link rel="canonical" href="${preferred}"></head><body><h1>Crawler evidence fixture</h1><p>Local diagnostic test page.</p>${links}</body></html>`,route==='header/'?{'X-Robots-Tag':'googlebot: noindex'}:{});
+    }
     const isPreview=pathname.startsWith('/preview/'),base=isPreview?'/preview/':'/live/';
     if(!pathname.startsWith(base))return send(404,'text/plain','Not found');
     const route=pathname.slice(base.length);

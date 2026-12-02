@@ -9,20 +9,18 @@ import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 const source = await readFile(new URL('../../web/app.js', import.meta.url), 'utf8');
 const startup = source.lastIndexOf('\ntranslateStatic();setView(');
 assert.ok(startup > 0, 'the app startup boundary is available to the test harness');
-// Use the same shared diagnosis module as the shipped browser UI. The VM runs
-// scripts, so strip this one static import and supply its real exported values.
-const diagnosisImport = /^import\s*\{([^}]+)\}\s*from\s*['"]\.\/coverage-diagnosis\.js['"];?\s*$/m;
-const importedDiagnosis = source.match(diagnosisImport);
+// Run the shipped shared modules, supplying their exports to this script VM.
+const sharedImport = /^import\s*\{([^}]+)\}\s*from\s*['"]\.\/(coverage-diagnosis|crawl-details)\.js['"];?\s*$/gm;
 const diagnosisBindings = {};
-if (importedDiagnosis) {
-  const module = await import('../../web/coverage-diagnosis.js');
-  for (const field of importedDiagnosis[1].split(',')) {
+for (const imported of source.matchAll(sharedImport)) {
+  const module = await import(`../../web/${imported[2]}.js`);
+  for (const field of imported[1].split(',')) {
     const [name, local = name] = field.trim().split(/\s+as\s+/);
-    assert.ok(name in module, `the UI diagnosis import ${name} exists`);
+    assert.ok(name in module, `the UI shared import ${name} exists`);
     diagnosisBindings[local] = module[name];
   }
 }
-const executable = source.slice(0, startup).replace(diagnosisImport, '');
+const executable = source.slice(0, startup).replace(sharedImport, '');
 
 export function app(database = new IDBFactory(), options = {}) {
   const nodes = new Map(), downloads = [], listeners = new Map();

@@ -2,6 +2,8 @@
 
 PageGate starts with one URL, follows internal HTML links recursively, and discovers additional page URLs from XML sitemaps. It applies the same link and technical SEO checks to successfully read HTML pages regardless of how they were discovered.
 
+For actual settings, per-URL decision evidence, robots.txt rule lines and search directives, see [crawl conditions and SEO directives](crawl-details.md).
+
 ## Rechecking an older result
 
 A saved report describes the scan that produced it. Updating the app does not inspect the pages that were skipped in that report. In particular, a v0.2 result with 40 parsed pages and 400 checks is a bounded partial scan, even when its issue count is zero. HTTP 200 means a URL responded; it does not mean that its HTML and SEO were audited.

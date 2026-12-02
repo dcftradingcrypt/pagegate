@@ -1,8 +1,9 @@
 import { validateContinuation } from './continuation.mjs';
 import { diagnoseCoverage, summarizeCoverage } from '../web/coverage-diagnosis.js';
+import { crawlSettings, inspectCrawlUrl, crawlDetailRows, clearCrawlDetailsCache, validCrawlDiagnostics, CRAWL_DETAILS_EXPORT_LIMIT } from '../web/crawl-details.js';
 
 const MAX_ITEMS = 1000000;
-export const VERSION = '0.6.2';
+export const VERSION = '0.6.3';
 export const GROUPS = ['added', 'existing', 'resolved', 'notRechecked'];
 const str = value => String(value ?? '');
 const choose = (lang, en, ja) => lang === 'ja' ? ja : en;
@@ -21,6 +22,7 @@ export function validateReport(value) {
       if (!progress || progress.version !== 1 || typeof progress.sessionId !== 'string' || !Number.isInteger(progress.batch) || progress.batch < 1 || typeof progress.canContinue !== 'boolean' || typeof progress.discoveryComplete !== 'boolean' || !progress.counts || ['audited', 'processedOther', 'pending', 'known'].some(key => !Number.isInteger(progress.counts[key]) || progress.counts[key] < 0)) throw new Error('Invalid saved crawl progress.');
     }
     for (const page of r.pages) if (!page || typeof page.url !== 'string' || typeof page.parseState !== 'string') throw new Error('Invalid page record.');
+    if (!validCrawlDiagnostics(r.crawlDiagnostics)) throw new Error('Invalid saved crawler diagnostics.');
     for (const ref of r.references) if (!ref || typeof ref.id !== 'string' || typeof ref.sourceUrl !== 'string' || typeof ref.targetUrl !== 'string') throw new Error('Invalid link reference.');
     for (const check of r.checks) if (!check || typeof check.requestedUrl !== 'string' || !['ok', 'broken', 'unverified', 'skipped'].includes(check.outcome)) throw new Error('Invalid HTTP check.');
     if (r.discovery !== undefined) {
@@ -201,6 +203,56 @@ function diagnosisHtmlTable(rows, scan, lang, kind = 'page') {
   const t = (en, ja) => choose(lang, en, ja);
   return `<div class="table-wrap"><table><thead><tr><th>URL</th><th>${t('Reason', '理由')}</th><th>${t('Next step / who acts', '次にすること・対応する人')}</th><th>${t('Recorded evidence', '記録された根拠')}</th></tr></thead><tbody>${rows.map(row => diagnosisHtmlRow(row, scan, lang, kind)).join('')}</tbody></table></div>`;
 }
+
+function crawlEvidenceRows(scan) {
+  const rows = crawlDetailRows(scan), selected = [];
+  for (const priority of [0, 1, 2]) for (const row of rows) {
+    if ((row.observed ? 0 : row.state === 'unvisited' ? 1 : 2) !== priority) continue;
+    if (selected.length < CRAWL_DETAILS_EXPORT_LIMIT) selected.push(row);
+  }
+  return { total: rows.length, selected };
+}
+function crawlBasisLabel(basis, lang) {
+  return choose(lang, { observed: 'Recorded observation', derived: 'Derived from saved facts', unknown: 'Unknown' }[basis] || 'Unknown', { observed: '実際の記録', derived: '記録からの判定', unknown: '未確認' }[basis] || '未確認');
+}
+function crawlExportLimit(total, lang) {
+  return total > CRAWL_DETAILS_EXPORT_LIMIT ? choose(lang, 'Detailed crawler conditions are shown for ' + CRAWL_DETAILS_EXPORT_LIMIT + ' of ' + total + ' recorded URLs, with response or parsing evidence first. The full saved evidence remains in JSON.', total + '件中' + CRAWL_DETAILS_EXPORT_LIMIT + '件の巡回条件を、通信・解析の記録があるURLから表示しています。全件の保存記録はJSONに残ります。') : '';
+}
+function crawlDetailsMarkdown(scan, lang) {
+  const overview = crawlSettings(scan, { lang }), t = (en, ja) => choose(lang, en, ja), rows = crawlEvidenceRows(scan);
+  const lines = ['', '## ' + overview.title, '', overview.summary, ''];
+  for (const item of overview.settings) lines.push('**' + markdownText(item.label) + ': ' + markdownText(item.value) + '**', '', markdownText(item.detail), '');
+  if (overview.stopReasons.length) lines.push('**' + t('Recorded stopping conditions', '記録された停止条件') + '**: ' + markdownText(overview.stopReasons.join(' / ')), '');
+  lines.push(...overview.behavior.map(value => '- ' + markdownText(value)), '', ...overview.limitations.map(value => '- ' + markdownText(value)), '');
+  for (const policy of overview.policies) {
+    lines.push('### robots.txt — ' + inline(policy.url || policy.origin), '', t('Recorded response', '記録された応答') + ': ' + inline('HTTP ' + (policy.status ?? 'unknown') + ' / ' + (policy.mode || 'unknown')), '', t('Fetched at', '取得日時') + ': ' + inline(policy.fetchedAt || t('Not recorded', '記録なし')), '');
+    if (policy.reason) lines.push(t('Reason', '理由') + ': ' + inline(policy.reason), '');
+    if (policy.rawText) lines.push(codeblock(policy.rawText), '');
+    if (policy.rawTextTruncated || policy.rulesOmitted || policy.crawlDelayOmitted) lines.push(t('Some robots text or rule evidence was truncated. The complete document is not retained here.', 'robots.txtの本文またはルールの記録を一部省略しています。完全な本文の保存ではありません。'), '');
+    if (policy.crawlDelay?.length) lines.push(t('Crawl-delay is recorded but is not enforced by PageGate: ', 'Crawl-delayは記録していますが、PageGateの待ち時間には適用していません: ') + inline(policy.crawlDelay.map(value => value.value).join(', ')), '');
+  }
+  const limit = crawlExportLimit(rows.total, lang);
+  if (limit) lines.push(limit, '');
+  for (const row of rows.selected) {
+    const detail = inspectCrawlUrl(scan, row.url, { lang });
+    lines.push('### ' + inline(detail.url), '');
+    if (detail.currentStateDiffers) lines.push(t('The latest checkpoint has a different state; the response evidence below belongs to this saved batch.', '最新の再開用記録では状況が変わっています。以下の応答は、この保存回の記録です。'), '');
+    for (const gate of detail.gates) lines.push('**' + markdownText(gate.label) + '** — ' + markdownText(crawlBasisLabel(gate.basis, lang)), '', markdownText(gate.summary), '', markdownText(gate.detail), '', ...gate.evidence.map(value => '- ' + inline(value)), '');
+  }
+  lines.push(t('Official guidance', '公式の解説') + ':', ...overview.guides.map(guide => '- ' + guide.label + ': ' + guide.url), '');
+  return lines;
+}
+function crawlDetailsHtml(scan, lang) {
+  const overview = crawlSettings(scan, { lang }), t = (en, ja) => choose(lang, en, ja), rows = crawlEvidenceRows(scan);
+  const settings = '<div class="table-wrap"><table><thead><tr><th>' + t('Condition', '条件') + '</th><th>' + t('Saved value', '保存された値') + '</th><th>' + t('Meaning', '条件の意味') + '</th></tr></thead><tbody>' + overview.settings.map(item => '<tr><td>' + escapeHtml(item.label) + '</td><td>' + escapeHtml(item.value) + '</td><td>' + escapeHtml(item.detail) + '</td></tr>').join('') + '</tbody></table></div>';
+  const policies = overview.policies.map(policy => '<details><summary>robots.txt: ' + escapeHtml(policy.url || policy.origin) + '</summary><p>' + urlHtml(policy.url) + '</p><p>HTTP ' + escapeHtml(policy.status ?? t('unknown', '未確認')) + ' · ' + escapeHtml(policy.mode) + ' · ' + escapeHtml(policy.fetchedAt || t('Time not recorded', '日時の記録なし')) + '</p>' + (policy.reason ? '<p>' + escapeHtml(policy.reason) + '</p>' : '') + (policy.rawText ? '<pre><code>' + escapeHtml(policy.rawText) + '</code></pre>' : '') + (policy.rawTextTruncated || policy.rulesOmitted || policy.crawlDelayOmitted ? '<p>' + t('Some document or rule evidence was truncated.', '本文またはルールの記録を一部省略しています。') + '</p>' : '') + (policy.crawlDelay?.length ? '<p>' + t('Crawl-delay is not enforced by PageGate: ', 'Crawl-delayはPageGateの待ち時間に適用していません: ') + escapeHtml(policy.crawlDelay.map(value => value.value).join(', ')) + '</p>' : '') + '</details>').join('');
+  const detailHtml = rows.selected.map(row => {
+    const detail = inspectCrawlUrl(scan, row.url, { lang });
+    return '<details class="crawl-url-detail"><summary>' + escapeHtml(detail.url) + '</summary>' + (detail.currentStateDiffers ? '<p>' + t('The latest checkpoint differs; these response observations belong to this saved batch.', '最新の再開用記録では状況が変わっています。ここに示す応答は、この保存回の記録です。') + '</p>' : '') + detail.gates.map(gate => '<section><h4>' + escapeHtml(gate.label) + '</h4><p class="muted">' + escapeHtml(crawlBasisLabel(gate.basis, lang)) + '</p><p><strong>' + escapeHtml(gate.summary) + '</strong></p><p>' + escapeHtml(gate.detail) + '</p>' + (gate.evidence.length ? '<pre><code>' + escapeHtml(gate.evidence.join('\n')) + '</code></pre>' : '') + '</section>').join('') + '</details>';
+  }).join('');
+  const limit = crawlExportLimit(rows.total, lang);
+  return '<section class="crawl-conditions"><h2>' + escapeHtml(overview.title) + '</h2><p>' + escapeHtml(overview.summary) + '</p>' + settings + (overview.stopReasons.length ? '<p><b>' + t('Recorded stopping conditions', '記録された停止条件') + '</b>: ' + escapeHtml(overview.stopReasons.join(' / ')) + '</p>' : '') + '<ul>' + [...overview.behavior, ...overview.limitations].map(value => '<li>' + escapeHtml(value) + '</li>').join('') + '</ul>' + policies + (limit ? '<p><b>' + escapeHtml(limit) + '</b></p>' : '') + detailHtml + '<p>' + t('Official guidance', '公式の解説') + ': ' + overview.guides.map(guide => urlHtml(guide.url)).join(' · ') + '</p></section>';
+}
 function discoveryMarkdown(scan, lang) {
   if (!scan.discovery) return [];
   const t = (en, ja) => choose(lang, en, ja), summary = coverageSummary(scan, lang), pages = coverageDisplayRows(scan.discovery.pages);
@@ -243,7 +295,7 @@ function renderMarkdownBody(report, { lang = 'en' } = {}) {
   }
   if (scan.seoAudit) lines.push(`${t('Pages evaluated for SEO', 'SEOを確認できたページ')}: ${scan.seoAudit.pagesEvaluated?.length ?? 0}`, '');
   for (const note of scan.coverage.notes || []) lines.push(`${t('Current coverage note', '検査範囲の補足')}: ${inline(note)}`);
-  lines.push(...progressMarkdown(scan, lang), ...discoveryMarkdown(scan, lang));
+  lines.push(...progressMarkdown(scan, lang), ...crawlDetailsMarkdown(scan, lang), ...discoveryMarkdown(scan, lang));
   for (const section of sections(report, lang)) {
     lines.push('', `## ${section.label} (${section.findings.length})`, '');
     if (!section.findings.length) lines.push(t('None in this category.', '該当する指摘はありません。'), '');
@@ -266,7 +318,7 @@ function renderHtmlBody(report, { lang = 'en' } = {}) {
   }).join('') : `<p class="muted">${t('None in this category.', '該当する指摘はありません。')}</p>`}</section>`).join('');
   const scope = t('HTTP responses and served HTML. SEO suggestions do not predict search ranking. JavaScript execution, Core Web Vitals, logins, forms, and completed purchases are not tested.', 'HTTP応答と配信されたHTMLを調べた結果です。SEOの指摘は検索順位の予測ではありません。JavaScriptの実行、Core Web Vitals、ログイン、フォーム送信、購入完了は検査していません。');
   return `<!doctype html><html lang="${lang === 'ja' ? 'ja' : 'en'}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"><title>PageGate — ${escapeHtml(summaryTitle(report, lang))}</title><style>
-  :root{font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#172032;background:#f4f6fa;line-height:1.7}*{box-sizing:border-box}body{margin:0}header{background:#14213a;color:#fff;padding:32px max(24px,calc((100% - 1080px)/2))}header b{font-size:24px;letter-spacing:-1px}header p{color:#c1cbe0;margin:6px 0}main{max-width:1128px;margin:32px auto;padding:0 24px}h1{font-size:32px;line-height:1.4}h2{margin-top:36px;font-size:23px}h2 span{color:#68748b;font-size:18px}h3{font-size:20px;margin:12px 0}a{color:#224cbd}p{margin:10px 0}.muted{color:#5e6d85}.summary{background:#fff;border:1px solid #dce2ec;border-radius:14px;padding:24px}.counts{display:flex;gap:24px;flex-wrap:wrap}.counts b{font-size:24px}.url,.guide{overflow-wrap:anywhere}article{background:white;border:1px solid #dce2ec;border-radius:12px;padding:24px;margin:16px 0;break-inside:avoid}.issue-head{display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:13px}.pill{padding:3px 9px;border-radius:5px;font-size:13px;font-weight:700;background:#eef2f7}.error{background:#fff0ed;color:#b43624}.warning{background:#fff5d6;color:#795615}.fix{background:#edf3ff;padding:12px 16px;border-radius:8px;margin:18px 0}.fix p{margin:4px 0}details{border-top:1px solid #e6ebf3;padding-top:12px;margin-top:12px}summary{cursor:pointer;font-weight:600;overflow-wrap:anywhere}pre{padding:14px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f5f9;border-radius:6px;font-size:13px}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;font-size:14px;background:white}th,td{text-align:left;padding:10px;border-bottom:1px solid #e3e8f0;overflow-wrap:anywhere;min-width:90px}td:first-child{max-width:500px}footer{color:#65728a;font-size:14px;margin:36px 0}@media print{body{background:white}header{background:white;color:#172032;padding:0}header p{color:#65728a}main{margin:16px 0;padding:0}article{break-inside:avoid}a{color:inherit}details::details-content{display:block}}@media(max-width:600px){h1{font-size:25px}article,.summary{padding:18px}main{padding:0 14px}td:first-child{max-width:180px}}</style><header><b>PageGate</b><p>${t('Website audit · portable report', 'サイト検査・改善候補の報告書')}</p></header><main><section class="summary"><h1>${escapeHtml(summaryTitle(report, lang))}</h1><p class="url">${urlHtml(scan.startUrl)}</p>${report.kind === 'comparison' ? `<p class="muted">${t('Baseline', '比較元')}: ${urlHtml(report.baseline.startUrl)}</p>` : ''}<div class="counts"><div><b>${scan.pages.length}</b> ${t('pages', 'ページ')}</div><div><b>${scan.checks.length}</b> ${t('URL records', 'URL')}</div><div><b>${summary.improvements}</b> ${t('improvements', '改善候補')}</div><div><b>${coverageComplete(report) ? t('Complete', '完了') : t('Incomplete', '一部未確認')}</b> ${t('chosen scope', '指定した検査範囲')}</div></div><p class="muted">${escapeHtml(scan.finishedAt)}. ${scope}</p>${scan.seoAudit ? `<p>${t('Pages evaluated for SEO', 'SEOを確認できたページ')}: ${scan.seoAudit.pagesEvaluated?.length ?? 0}</p>` : ''}${report.kind === 'comparison' ? `<p><strong>Baseline:</strong> ${report.baseline.coverage.complete ? 'complete' : 'incomplete'} · <strong>Current:</strong> ${scan.coverage.complete ? 'complete' : 'incomplete'}</p>${(report.baseline.coverage.notes || []).map(note => `<p class="muted">Baseline: ${escapeHtml(note)}</p>`).join('')}` : ''}${(scan.coverage.notes || []).map(note => `<p class="muted">Current: ${escapeHtml(note)}</p>`).join('')}</section>${progressHtml(scan, lang)}${discoveryHtml(scan, lang)}${issueHtml}<section><h2>${t('Pages checked', '検査したページ')}</h2><div class="table-wrap"><table><thead><tr><th>${t('Page', 'ページ')}</th><th>${t('Title', 'タイトル')}</th><th>HTTP</th><th>${t('HTML coverage', 'HTMLの取得')}</th><th>SEO</th></tr></thead><tbody>${scan.pages.map(page => `<tr><td>${urlHtml(page.url)}</td><td>${escapeHtml(page.title || '—')}</td><td>${escapeHtml(page.status ?? '—')}</td><td>${escapeHtml(page.parseState)}</td><td>${page.parseState === 'complete' && page.seo ? t('Evaluated', '確認済み') : t('Not evaluated', '未確認')}</td></tr>`).join('')}</tbody></table></div></section><footer>PageGate ${VERSION}. ${t('A completed scan describes the configured scope, not every website feature. External checks', '完了は指定範囲の検査完了を指し、サイト全機能の動作を保証するものではありません。外部URLの検査')}: ${scan.config.checkExternal ? t('enabled', 'あり') : t('disabled', 'なし')}.</footer></main></html>`;
+  :root{font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#172032;background:#f4f6fa;line-height:1.7}*{box-sizing:border-box}body{margin:0}header{background:#14213a;color:#fff;padding:32px max(24px,calc((100% - 1080px)/2))}header b{font-size:24px;letter-spacing:-1px}header p{color:#c1cbe0;margin:6px 0}main{max-width:1128px;margin:32px auto;padding:0 24px}h1{font-size:32px;line-height:1.4}h2{margin-top:36px;font-size:23px}h2 span{color:#68748b;font-size:18px}h3{font-size:20px;margin:12px 0}a{color:#224cbd}p{margin:10px 0}.muted{color:#5e6d85}.summary{background:#fff;border:1px solid #dce2ec;border-radius:14px;padding:24px}.counts{display:flex;gap:24px;flex-wrap:wrap}.counts b{font-size:24px}.url,.guide{overflow-wrap:anywhere}article{background:white;border:1px solid #dce2ec;border-radius:12px;padding:24px;margin:16px 0;break-inside:avoid}.issue-head{display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:13px}.pill{padding:3px 9px;border-radius:5px;font-size:13px;font-weight:700;background:#eef2f7}.error{background:#fff0ed;color:#b43624}.warning{background:#fff5d6;color:#795615}.fix{background:#edf3ff;padding:12px 16px;border-radius:8px;margin:18px 0}.fix p{margin:4px 0}details{border-top:1px solid #e6ebf3;padding-top:12px;margin-top:12px}summary{cursor:pointer;font-weight:600;overflow-wrap:anywhere}pre{padding:14px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f5f9;border-radius:6px;font-size:13px}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;font-size:14px;background:white}th,td{text-align:left;padding:10px;border-bottom:1px solid #e3e8f0;overflow-wrap:anywhere;min-width:90px}td:first-child{max-width:500px}footer{color:#65728a;font-size:14px;margin:36px 0}@media print{body{background:white}header{background:white;color:#172032;padding:0}header p{color:#65728a}main{margin:16px 0;padding:0}article{break-inside:avoid}a{color:inherit}details::details-content{display:block}}@media(max-width:600px){h1{font-size:25px}article,.summary{padding:18px}main{padding:0 14px}td:first-child{max-width:180px}}</style><header><b>PageGate</b><p>${t('Website audit · portable report', 'サイト検査・改善候補の報告書')}</p></header><main><section class="summary"><h1>${escapeHtml(summaryTitle(report, lang))}</h1><p class="url">${urlHtml(scan.startUrl)}</p>${report.kind === 'comparison' ? `<p class="muted">${t('Baseline', '比較元')}: ${urlHtml(report.baseline.startUrl)}</p>` : ''}<div class="counts"><div><b>${scan.pages.length}</b> ${t('pages', 'ページ')}</div><div><b>${scan.checks.length}</b> ${t('URL records', 'URL')}</div><div><b>${summary.improvements}</b> ${t('improvements', '改善候補')}</div><div><b>${coverageComplete(report) ? t('Complete', '完了') : t('Incomplete', '一部未確認')}</b> ${t('chosen scope', '指定した検査範囲')}</div></div><p class="muted">${escapeHtml(scan.finishedAt)}. ${scope}</p>${scan.seoAudit ? `<p>${t('Pages evaluated for SEO', 'SEOを確認できたページ')}: ${scan.seoAudit.pagesEvaluated?.length ?? 0}</p>` : ''}${report.kind === 'comparison' ? `<p><strong>Baseline:</strong> ${report.baseline.coverage.complete ? 'complete' : 'incomplete'} · <strong>Current:</strong> ${scan.coverage.complete ? 'complete' : 'incomplete'}</p>${(report.baseline.coverage.notes || []).map(note => `<p class="muted">Baseline: ${escapeHtml(note)}</p>`).join('')}` : ''}${(scan.coverage.notes || []).map(note => `<p class="muted">Current: ${escapeHtml(note)}</p>`).join('')}</section>${progressHtml(scan, lang)}${crawlDetailsHtml(scan, lang)}${discoveryHtml(scan, lang)}${issueHtml}<section><h2>${t('Pages checked', '検査したページ')}</h2><div class="table-wrap"><table><thead><tr><th>${t('Page', 'ページ')}</th><th>${t('Title', 'タイトル')}</th><th>HTTP</th><th>${t('HTML coverage', 'HTMLの取得')}</th><th>SEO</th></tr></thead><tbody>${scan.pages.map(page => `<tr><td>${urlHtml(page.url)}</td><td>${escapeHtml(page.title || '—')}</td><td>${escapeHtml(page.status ?? '—')}</td><td>${escapeHtml(page.parseState)}</td><td>${page.parseState === 'complete' && page.seo ? t('Evaluated', '確認済み') : t('Not evaluated', '未確認')}</td></tr>`).join('')}</tbody></table></div></section><footer>PageGate ${VERSION}. ${t('A completed scan describes the configured scope, not every website feature. External checks', '完了は指定範囲の検査完了を指し、サイト全機能の動作を保証するものではありません。外部URLの検査')}: ${scan.config.checkExternal ? t('enabled', 'あり') : t('disabled', 'なし')}.</footer></main></html>`;
 }
 
 // Report objects may be edited between exports. Keep indexes only for the
@@ -275,7 +327,8 @@ function renderWithIndexes(report, render, options) {
   try { return render(report, options); }
   finally {
     reportIndexes.delete(currentScan(report));
-    if (report.kind === 'comparison') reportIndexes.delete(report.baseline);
+    clearCrawlDetailsCache(currentScan(report));
+    if (report.kind === 'comparison') { reportIndexes.delete(report.baseline); clearCrawlDetailsCache(report.baseline); }
   }
 }
 export function renderMarkdown(report, options = {}) { return renderWithIndexes(report, renderMarkdownBody, options); }

@@ -26,9 +26,11 @@ function page(scan, path, html, { finalPath = path, parseState = 'complete', sta
 const rules = (scan) => analyzeSeo(scan).map((finding) => finding.rule);
 
 test('metadata evidence has source positions without becoming navigable crawl references', () => {
-  const html = '<!doctype html><html lang="ja"><head>\n<title>予定の作り方</title>\n<meta name="description" content="勤務表を作る手順">\n<link rel="canonical" href="https://example.test/manual"></head><body><h1>予定の作り方</h1><a href="/next">次へ</a><template><meta name="robots" content="noindex"><img src="hidden.png"></template></body></html>';
+  const html = '<!doctype html><html lang="ja"><head>\n<title>予定の作り方</title>\n<meta name="description" content="勤務表を作る手順">\n<link rel="canonical" href="https://example.test/manual"></head><body><h1>予定の作り方</h1><a href="/next" rel="nofollow sponsored">次へ</a><template><meta name="robots" content="noindex"><img src="hidden.png"></template></body></html>';
   const extracted = extractPage(html, { url: `${origin}/manual` });
   assert.equal(extracted.references.length, 1);
+  assert.equal(extracted.references[0].rel, 'nofollow sponsored');
+  assert.equal(extracted.references[0].relTruncated, false);
   assert.equal(extracted.seo.titleElements[0].line, 2);
   assert.equal(extracted.seo.descriptions[0].line, 3);
   assert.equal(extracted.seo.titleElements[0].text, '予定の作り方');

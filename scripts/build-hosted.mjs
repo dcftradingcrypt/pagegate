@@ -40,9 +40,11 @@ export async function buildHostedAssets() {
   const runnerName = `/runner.${digest(runner)}.js`;
   assets[runnerName] = assets['/runner.js'];
   assets['/app.js'].body = assets['/app.js'].body.replaceAll("'./runner.js'", `'./${runnerName.slice(1)}'`).replaceAll('"./runner.js"', `"./${runnerName.slice(1)}"`);
-  const diagnosisName = `coverage-diagnosis.${digest(assets['/coverage-diagnosis.js'].body)}.js`;
-  assets[`/${diagnosisName}`] = assets['/coverage-diagnosis.js'];
-  assets['/app.js'].body = assets['/app.js'].body.replaceAll("'./coverage-diagnosis.js'", `'./${diagnosisName}'`).replaceAll('"./coverage-diagnosis.js"', `"./${diagnosisName}"`);
+  for (const name of ['coverage-diagnosis.js', 'crawl-details.js']) {
+    const versioned = `${path.basename(name, '.js')}.${digest(assets[`/${name}`].body)}.js`;
+    assets[`/${versioned}`] = assets[`/${name}`];
+    assets['/app.js'].body = assets['/app.js'].body.replaceAll(`'./${name}'`, `'./${versioned}'`).replaceAll(`"./${name}"`, `"./${versioned}"`);
+  }
   for (const name of ['app.js', 'styles.css']) {
     const asset = assets[`/${name}`];
     const versioned = `${path.basename(name, path.extname(name))}.${digest(asset.body)}${path.extname(name)}`;

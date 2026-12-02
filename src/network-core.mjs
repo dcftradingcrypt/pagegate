@@ -66,11 +66,15 @@ export function createFetchUrl(requestOnce) {
   let currentUrl = requestedUrl;
   const seen = new Set();
   const redirectChain = [];
+  const robots = [];
+  let robotsOmitted = 0, requestCount = 0, cacheHits = 0;
   const result = (outcome, reason, response = {}) => ({
     check: {
       requestedUrl, finalUrl: currentUrl, status: response.status ?? null,
       contentType: response.contentType ?? null, outcome, reason, redirectChain,
       xRobotsTag: response.xRobotsTag ?? [], linkHeader: response.linkHeader ?? [],
+      readMode: opts.readMode, requestCount, cacheHits,
+      ...(opts.beforeRequest ? { robots, robotsOmitted } : {}),
     },
     body: response.body ?? '', truncated: response.truncated ?? false,
   });
@@ -81,14 +85,17 @@ export function createFetchUrl(requestOnce) {
     try {
       if (opts.beforeRequest) {
         const policy = await opts.beforeRequest(currentUrl);
+        if (policy?.robots) robots.push(policy.robots);
+        if (policy?.robotsEvidenceOmitted) robotsOmitted++;
         if (policy && !policy.allowed) return result(policy.reason === 'robots-disallowed' ? 'skipped' : 'unverified', policy.reason);
       }
       const key = `${opts.readMode}:${currentUrl}`;
       let responsePromise = opts.responseCache?.get(key);
       if (!responsePromise) {
+        requestCount++;
         responsePromise = requestOnce(currentUrl, opts);
         opts.responseCache?.set(key, responsePromise);
-      }
+      } else cacheHits++;
       const response = await responsePromise;
       if (REDIRECTS.has(response.status)) {
         redirectChain.push({ url: currentUrl, status: response.status, location: response.location });
@@ -121,40 +128,77 @@ function robotOctets(value) {
 }
 
 /** Allow/Disallow groups, merged matching groups, wildcard and end anchoring. */
+export const ROBOTS_TRACE_LIMITS = Object.freeze({ policies: 32, rules: 128, ruleCharacters: 512, rawTextCharacters: 8192, crawlDelays: 16, valueCharacters: 128, bytes: 8 * 1024 * 1024 });
+
+function ruleEvidence(rule) {
+  return {
+    directive: rule.allow ? 'allow' : 'disallow',
+    path: rule.path.slice(0, ROBOTS_TRACE_LIMITS.ruleCharacters),
+    ...(rule.path.length > ROBOTS_TRACE_LIMITS.ruleCharacters ? { pathTruncated: true } : {}),
+    line: rule.line, specificity: rule.length, group: rule.group,
+  };
+}
+
 export function parseRobots(text, product = 'PageGate') {
   const groups = [];
-  let group = { agents: [], rules: [] };
+  let group = { agents: [], rules: [], crawlDelay: [] };
   let hadDirective = false;
-  for (const rawLine of String(text).replace(/^\uFEFF/, '').split(/\r?\n/)) {
+  const lines = String(text).replace(/^\uFEFF/, '').split(/\r?\n/);
+  for (const [index, rawLine] of lines.entries()) {
     const line = rawLine.split('#', 1)[0].trim();
     const colon = line.indexOf(':');
     if (colon < 0) continue;
     const key = line.slice(0, colon).trim().toLowerCase();
     const value = line.slice(colon + 1).trim();
     if (key === 'user-agent') {
-      if (hadDirective) { groups.push(group); group = { agents: [], rules: [] }; hadDirective = false; }
+      if (hadDirective) { groups.push(group); group = { agents: [], rules: [], crawlDelay: [] }; hadDirective = false; }
       if (value) group.agents.push(value.toLowerCase());
     } else if ((key === 'allow' || key === 'disallow') && group.agents.length) {
       hadDirective = true;
-      if (value) group.rules.push({ allow: key === 'allow', path: value });
+      if (value) group.rules.push({ allow: key === 'allow', path: value, line: index + 1 });
+    } else if (key === 'crawl-delay' && group.agents.length) {
+      // Observed for the report only. It deliberately does not change the
+      // existing Allow/Disallow grouping or add unimplemented request delays.
+      group.crawlDelay.push({ value, line: index + 1 });
     }
   }
   groups.push(group);
+  groups.forEach((item, index) => { item.number = index + 1; });
   let selected = groups.filter((item) => item.agents.includes(product.toLowerCase()));
+  const specific = selected.length > 0;
   if (!selected.length) selected = groups.filter((item) => item.agents.includes('*'));
-  const rules = selected.flatMap((item) => item.rules).flatMap((rule) => {
+  const selection = specific ? 'specific' : selected.length ? 'wildcard' : 'none';
+  const selectedAgents = specific ? [product.toLowerCase()] : selected.length ? ['*'] : [];
+  let ignoredRuleCount = 0;
+  const rules = selected.flatMap((item) => item.rules.map(rule => ({ ...rule, group: item.number }))).flatMap((rule) => {
     try {
       const path = robotOctets(rule.path);
       const anchored = path.endsWith('$');
       const body = anchored ? path.slice(0, -1) : path;
       const pattern = body.split('*').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*');
-      return [{ allow: rule.allow, length: (body.replace(/\*/g, '').match(/%[\dA-F]{2}|./g) ?? []).length, pattern: new RegExp(`^${pattern}${anchored ? '$' : ''}`) }];
-    } catch { return []; }
+      return [{ ...rule, length: (body.replace(/\*/g, '').match(/%[\dA-F]{2}|./g) ?? []).length, pattern: new RegExp(`^${pattern}${anchored ? '$' : ''}`) }];
+    } catch { ignoredRuleCount++; return []; }
   });
-  return (url) => {
+  const matchingRules = (url) => {
     const target = new URL(url);
     const path = robotOctets(target.pathname + target.search);
-    const matched = rules.filter((rule) => rule.pattern.test(path)).sort((a, b) => b.length - a.length || Number(b.allow) - Number(a.allow));
-    return matched[0]?.allow ?? true;
+    return rules.filter((rule) => rule.pattern.test(path)).sort((a, b) => b.length - a.length || Number(b.allow) - Number(a.allow));
   };
+  const test = url => matchingRules(url)[0]?.allow ?? true;
+  test.explain = url => {
+    const matched = matchingRules(url);
+    return { product, allowed: matched[0]?.allow ?? true, selection, selectedAgents: [...selectedAgents], matchedRule: matched.length ? ruleEvidence(matched[0]) : null, matchedRuleCount: matched.length, ignoredRuleCount };
+  };
+  test.describe = () => {
+    const delays = selected.flatMap(item => item.crawlDelay);
+    return {
+      product, selection, selectedAgents: [...selectedAgents], groupCount: selected.length,
+      ruleCount: rules.length, ignoredRuleCount,
+      rules: rules.slice(0, ROBOTS_TRACE_LIMITS.rules).map(ruleEvidence),
+      rulesOmitted: Math.max(0, rules.length - ROBOTS_TRACE_LIMITS.rules),
+      crawlDelay: delays.slice(0, ROBOTS_TRACE_LIMITS.crawlDelays).map(({ value, line }) => ({ value: value.slice(0, ROBOTS_TRACE_LIMITS.valueCharacters), line, ...(value.length > ROBOTS_TRACE_LIMITS.valueCharacters ? { valueTruncated: true } : {}) })),
+      crawlDelayOmitted: Math.max(0, delays.length - ROBOTS_TRACE_LIMITS.crawlDelays), crawlDelaySupported: false,
+    };
+  };
+  return test;
 }
