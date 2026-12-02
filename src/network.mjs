@@ -5,6 +5,7 @@ import { isIP } from 'node:net';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import ipaddr from 'ipaddr.js';
 import { createFetchUrl } from './network-core.mjs';
+import { decodeSitemapBytes } from './sitemap.mjs';
 export { normalizeHttpUrl, parseRobots } from './network-core.mjs';
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
@@ -71,7 +72,7 @@ export async function requestOnce(urlString, options) {
       const transport = url.protocol === 'https:' ? https : http;
       const req = transport.request(url, {
         method: 'GET', agent: false, signal, family: pinned.family,
-        headers: { 'User-Agent': 'PageGate/0.3.0', Accept: '*/*', 'Accept-Encoding': 'identity' },
+        headers: { 'User-Agent': 'PageGate/0.4.0', Accept: '*/*', 'Accept-Encoding': 'identity' },
         lookup(_hostname, lookupOptions, callback) {
           if (lookupOptions?.all) callback(null, [pinned]);
           else callback(null, pinned.address, pinned.family);
@@ -87,7 +88,7 @@ export async function requestOnce(urlString, options) {
           body: '', truncated: false,
         };
         const read = !REDIRECTS.has(result.status) &&
-          (options.readMode === 'text' || (options.readMode === 'html' && HTML_TYPES.has(contentType)));
+          (['text', 'sitemap'].includes(options.readMode) || (options.readMode === 'html' && HTML_TYPES.has(contentType)));
         if (!read) { finish(null, result); res.destroy(); return; }
         let stream = res;
         const encoding = String(res.headers['content-encoding'] ?? '').trim().toLowerCase();
@@ -99,9 +100,13 @@ export async function requestOnce(urlString, options) {
         const chunks = [];
         let bytes = 0;
         const destroy = () => { stream.destroy(); res.destroy(); };
-        const complete = () => {
-          result.body = decodeBody(Buffer.concat(chunks), rawType);
-          finish(null, result);
+        const complete = async () => {
+          try {
+            const content = Buffer.concat(chunks);
+            if (options.readMode === 'sitemap' && !result.truncated) Object.assign(result, await decodeSitemapBytes(content, { maxBytes: options.maxBytes, signal }));
+            else if (options.readMode !== 'sitemap') result.body = decodeBody(content, rawType);
+            finish(null, result);
+          } catch (error) { finish(new NetworkError(error.reason ?? 'connection-error')); }
         };
         res.on('error', (error) => { finish(error); if (stream !== res) stream.destroy(); });
         stream.on('error', (error) => { finish(error); res.destroy(); });

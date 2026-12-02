@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       current_url:
-        description: 'Current or preview URL (https://...)'
+        description: 'Website homepage or starting URL (the scan follows the whole origin)'
         required: true
         type: string
       baseline_url:
@@ -11,10 +11,10 @@ on:
         required: false
         type: string
       max_pages:
-        description: 'Maximum pages per site'
+        description: 'Maximum pages per site (partial coverage is reported at the limit)'
         type: choice
-        options: ['40', '100']
-        default: '40'
+        options: ['40', '100', '500']
+        default: '500'
       external:
         description: 'Also check external destinations'
         type: boolean
@@ -38,6 +38,7 @@ jobs:
           PAGEGATE_CURRENT_URL: ${{ inputs.current_url }}
           PAGEGATE_BASELINE_URL: ${{ inputs.baseline_url }}
           PAGEGATE_MAX_PAGES: ${{ inputs.max_pages }}
+          PAGEGATE_MAX_CHECKS: '3000'
           PAGEGATE_EXTERNAL: ${{ inputs.external }}
       - name: Save report even when problems are found
         if: always()

@@ -1,3 +1,5 @@
+import { decodeSitemapBytes } from '../src/sitemap.mjs';
+
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const HTML_TYPES = new Set(['text/html', 'application/xhtml+xml']);
 const securityHeaders = {
@@ -86,7 +88,7 @@ export function createWorker(assets, { fetchImpl = globalThis.fetch.bind(globalT
     async fetch(request) {
       const local = new URL(request.url);
       if (local.pathname === '/api/status' && request.method === 'GET') {
-        return json({ mode: 'hosted', version: '0.3.0', limits: { maxPages: 40, maxChecks: 400 }, capabilities: { allowPrivate: false } });
+        return json({ mode: 'hosted', version: '0.4.0', limits: { maxPages: 500, maxChecks: 3000 }, capabilities: { allowPrivate: false } });
       }
       if (local.pathname === '/api/fetch') {
         if (request.method !== 'POST') return json({ error: 'Use POST.' }, 405);
@@ -104,7 +106,7 @@ export function createWorker(assets, { fetchImpl = globalThis.fetch.bind(globalT
         try {
           const target = publicTarget(input.url, local.origin);
           const readMode = input.readMode ?? 'html';
-          if (!['html', 'text'].includes(readMode)) throw networkError('invalid-options');
+          if (!['html', 'text', 'sitemap'].includes(readMode)) throw networkError('invalid-options');
           const timeoutMs = integer(input.timeoutMs, 8000, 50, 12000);
           const maxBytes = integer(input.maxBytes, 2000000, 128, readMode === 'text' ? 512000 : 2000000);
           const controller = new AbortController();
@@ -116,7 +118,7 @@ export function createWorker(assets, { fetchImpl = globalThis.fetch.bind(globalT
             const response = await fetchImpl(target.href, {
               method: 'GET',
               redirect: 'manual',
-              headers: { 'User-Agent': 'PageGate/0.3.0', Accept: '*/*', 'Accept-Encoding': 'identity' },
+              headers: { 'User-Agent': 'PageGate/0.4.0', Accept: '*/*', 'Accept-Encoding': 'identity' },
               signal: controller.signal,
             });
             const rawType = response.headers.get('Content-Type') ?? '';
@@ -126,11 +128,12 @@ export function createWorker(assets, { fetchImpl = globalThis.fetch.bind(globalT
               xRobotsTag: response.headers.has('X-Robots-Tag') ? [response.headers.get('X-Robots-Tag')] : [],
               linkHeader: response.headers.has('Link') ? [response.headers.get('Link')] : [],
             };
-            const shouldRead = !REDIRECTS.has(result.status) && (readMode === 'text' || HTML_TYPES.has(contentType));
+            const shouldRead = !REDIRECTS.has(result.status) && (['text', 'sitemap'].includes(readMode) || HTML_TYPES.has(contentType));
             if (shouldRead) {
               const content = await boundedBytes(response.body, maxBytes, controller.signal);
-              result.body = decodeBody(content.bytes, rawType);
               result.truncated = content.truncated;
+              if (readMode === 'sitemap' && !result.truncated) Object.assign(result, await decodeSitemapBytes(content.bytes, { maxBytes, signal: controller.signal }));
+              else if (readMode !== 'sitemap') result.body = decodeBody(content.bytes, rawType);
             } else if (response.body) await response.body.cancel();
             return json({ ok: true, response: result });
           } catch (error) {

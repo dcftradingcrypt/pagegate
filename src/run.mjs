@@ -5,7 +5,7 @@ import { validateReport } from './report.mjs';
 export async function runCheck({current,baseline=null},{signal,onProgress}={}) {
   let before = null;
   if(baseline) {
-    before = baseline.kind === 'scan' ? validateReport(baseline) : baseline.kind === 'comparison' ? validateReport(baseline).current : await scanSite(baseline,{signal,onProgress:event=>onProgress?.({...event,phase:'baseline'})});
+    before = baseline.kind === 'scan' ? validateReport(baseline) : baseline.kind === 'comparison' ? validateReport(baseline).current : await scanSite(baseline,{signal,onProgress:event=>onProgress?.({...event,stage:event.phase,phase:'baseline'})});
   }
   const config={...current};
   if(before) {
@@ -18,6 +18,6 @@ export async function runCheck({current,baseline=null},{signal,onProgress}={}) {
     const priorRoutes=before.pages.filter(p=>p.parseState==='complete'&&p.status>=200&&p.status<300).flatMap(p=>[p.url,p.finalUrl].filter(Boolean));
     config.seedUrls=[...new Set([...(config.seedUrls||[]),...priorRoutes.map(url=>mapSiteUrl(url,before,config))])];
   }
-  const after=await scanSite(config,{signal,onProgress:event=>onProgress?.({...event,phase:'current'})});
+  const after=await scanSite(config,{signal,onProgress:event=>onProgress?.({...event,stage:event.phase,phase:'current'})});
   return before ? {schemaVersion:1,kind:'comparison',baseline:before,current:after,delta:compareReports(before,after)} : after;
 }

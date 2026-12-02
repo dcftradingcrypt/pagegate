@@ -23,7 +23,8 @@ const worker = createWorker(assets, { fetchImpl: async (url, options) => {
   if (response.contentType) headers['Content-Type'] = `${response.contentType}; charset=utf-8`;
   if (response.location) headers.Location = response.location.startsWith(fixture.url)
     ? response.location.replace(fixture.url, 'https://fixture.pagegate.example.com/') : response.location;
-  return new Response([204, 205, 304].includes(response.status) ? null : response.body, { status: response.status, headers });
+  const body = isFixture ? response.body.replaceAll(fixture.url, 'https://fixture.pagegate.example.com/') : response.body;
+  return new Response([204, 205, 304].includes(response.status) ? null : body, { status: response.status, headers });
 } });
 const server = http.createServer(async (req, res) => {
   try {

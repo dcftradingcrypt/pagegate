@@ -27,7 +27,7 @@ test('hosted API serves the app and status, and rejects cross-origin API use', a
   assert.match(page.headers.get('Content-Security-Policy'), /connect-src 'self'/);
   const status = await (await worker.fetch(new Request(`${origin}/api/status`))).json();
   assert.equal(status.mode, 'hosted');
-  assert.equal(status.limits.maxChecks, 400);
+  assert.equal(status.limits.maxChecks, 3000);
   const crossOrigin = await worker.fetch(request({ url: 'https://example.com' }, { Origin: 'https://elsewhere.com' }));
   assert.equal(crossOrigin.status, 403);
   const missingHeader = await worker.fetch(request({ url: 'https://example.com' }, { 'X-PageGate-Client': '' }));

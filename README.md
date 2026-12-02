@@ -2,7 +2,7 @@
 
 **Find what to fix on your website — broken links, technical SEO, and the changes since your last check.**
 
-Download the app, open it, and paste a URL. PageGate checks the site's served HTML and HTTP responses, then explains **which page to change, why it matters, and what to do next**. No account, API key, paid AI service, Node.js installation, or Git installation is needed for the portable app.
+Download the app, open it, and paste your homepage URL. PageGate follows internal links and reads sitemaps to inspect pages across the site, then explains **which page to change, why it matters, and what to do next**. No account, API key, paid AI service, Node.js installation, or Git installation is needed for the portable app.
 
 **[Download PageGate](https://github.com/dcftradingcrypt/pagegate/releases/latest)** · [Try the sample report](https://dcftradingcrypt.github.io/pagegate/) · [日本語](README.ja.md)
 
@@ -24,6 +24,16 @@ Download the app, open it, and paste a URL. PageGate checks the site's served HT
 Keep the launcher's window open while using PageGate. Close it or press Ctrl+C to stop. The archives contain the runtime and app; they are portable packages, not signed installers. Your OS may ask you to approve first launch. See [desktop setup and troubleshooting](docs/desktop.md).
 
 Scans run on your computer and send requests to the websites you choose. Results are not uploaded to an analysis service. The latest ten results are saved in that browser. To see whether a repair worked, choose **Compare with previous and check** from history.
+
+## One URL starts a site crawl
+
+![PageGate site discovery and audit coverage](docs/screenshot-crawl-en.jpg)
+
+The app checks the same site's pages automatically, including links found on pages beyond the homepage. It also reads `Sitemap:` declarations in `robots.txt` and sitemap indexes, using `/sitemap.xml` as a fallback, so a page listed only in a sitemap can still receive the same SEO and link checks.
+
+The result shows **page candidates found / HTML and SEO audited / not fully audited**. Open the page inventory to see every discovered URL, how it was found, its status, and any reason it could not be inspected. A homepage redirect into `/home/` no longer narrows an otherwise whole-site scan.
+
+The default is 500 page records and 3,000 URL checks. Limits, inaccessible pages, blocked routes, and incomplete sitemap discovery remain visible. The app starts at the site root unless you explicitly restrict the base path; subdomains and other origins are separate sites. A discovered frontier being processed is not a guarantee that every existing URL was found. [Crawl scope and discovery details](docs/crawling.md)
 
 ## A useful list of changes, with evidence
 
@@ -128,8 +138,8 @@ Paths are relative to the site's base path. An absolute external destination kee
 - Crawls server-delivered HTML. **Does not execute JavaScript** or inspect links inserted only after rendering. Use a browser test tool for interactions and client-rendered applications.
 - Audits technical SEO in fully received HTML, not actual search-engine index status, search rankings, keyword demand, content quality, or Core Web Vitals. JavaScript-created metadata needs a rendered-browser check.
 - Checks HTTP responses, redirects, static anchors, and clear HTML fallbacks for images/scripts/styles. Does not decode image pixels, validate every file format, or detect every soft 404.
-- Uses the entry URL's directory as the default crawl base path. Override with `--base-path`; use `--baseline-base-path` for a different production prefix.
-- Default limits: 40 page records, 400 destinations, four concurrent requests, an eight-second request timeout, and 2 MB per HTML body. Assets and redirects are checked, not recursively crawled as external sites.
+- The app and GitHub workflow use the whole effective origin by default. The CLI/API keep the entry URL's directory unless `basePath` is explicit; use `--base-path /` to scan the whole origin from an interior URL, or `--baseline-base-path` for a different production prefix. Starting at `/` keeps root scope through redirects.
+- Default limits: 500 page records, 3,000 URL checks including sitemap requests, four concurrent requests, an eight-second request timeout, and 2 MB per HTML body. Assets and redirects are checked, not recursively crawled as external sites. `--no-sitemaps` limits discovery to links and known routes.
 - Lists external URLs but checks them only with `--external`. Honors robots.txt by default. 401, 403, 429, timeouts, and unreadable robots policies are unverified, not declared broken.
 - Public targets by default. Local/private sites require `--allow-private`. Credentials in URLs are rejected. It has no authenticated-site or custom-cookie mode.
 - The local server listens only on loopback. Direct DNS/network access is required; HTTP proxy environments are not supported in this first release.

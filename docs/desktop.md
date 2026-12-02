@@ -17,6 +17,14 @@ The portable download includes its own runtime. You do not need to install Node.
 2. Extract the **whole** archive. Keep the `runtime` and `app` folders next to the launcher. On Windows, choose **Extract All** first; do not run a file while browsing inside the ZIP.
 3. Open the launcher. Your default browser opens PageGate. Paste the website's address and start the scan.
 
+## Check the website from its homepage
+
+Enter the homepage URL. The app follows internal links and discovers pages from sitemaps, so you do not need to paste each page separately. Its initial scope is the website's origin, including when the homepage redirects into a path such as `/home/`. The optional path restriction in check settings can limit the scan to a section.
+
+The app defaults to a maximum of **500 page records and 3,000 destination checks**. Results show the discovered pages and coverage limits. A small result can mean that the site has only a few discoverable pages, its navigation depends on JavaScript, or access/scan limits prevented further inspection. Read the coverage explanation before treating the scan as complete. Completing all discovered URLs does not prove that every URL on the site was found.
+
+The optional GitHub Actions workflow uses the same page/check defaults and whole-origin scope. It saves partial results after a shared 12-minute scan budget, before its 15-minute job timeout. The command-line scanner keeps its directory-based default for interior URLs; use `--base-path /` when you want to inspect the whole origin from an interior starting page.
+
 Keep the launch window open while you use PageGate. Close it, or press Ctrl+C, to stop the local app. Closing only the browser tab does not stop the launch window. Nothing is registered to start automatically. Delete the extracted folder to remove the app; browser history can be cleared separately inside PageGate.
 
 Linux file managers differ: some run executable scripts, others show their contents. In the extracted folder, run `./PageGate.sh` in a terminal. Desktop browser opening needs `xdg-open`; if it is absent, open the local URL printed by PageGate yourself.
@@ -61,7 +69,11 @@ Build on the target OS and CPU. The script bundles the Node.js runtime currently
 1. [最新のダウンロード](https://github.com/dcftradingcrypt/pagegate/releases/latest)で、自分のOS用のファイルを選びます。`Source code` ではなく、`PageGate-Windows-x64.zip` などを選んでください。
 2. ファイルをすべて展開します。Windowsでは「すべて展開」を使ってください。
 3. Windowsは `Start PageGate.cmd`、Macは `Start PageGate.command` を開きます。Linuxは展開したフォルダーで `./PageGate.sh` を実行します。
-4. 開いたブラウザーに、調べたいサイトのURLを入力します。
+4. 開いたブラウザーに、調べたいサイトのホームページのURLを入力します。
+
+内部リンクとサイトマップをたどるため、調べたいページを1件ずつ入力する必要はありません。初期設定はサイト全体を対象に、最大 **500ページ・3,000件のURL** を検査します。特定の配下だけに絞りたい場合は、検査設定のパス制限を指定してください。
+
+結果では、発見したページと調べられた範囲を確認できます。上限に達した場合や、アクセス制限などで調べられない部分がある場合は、その理由を表示します。JavaScriptで作られるリンクや、どこからもリンクされていないページなど、発見できないURLもあります。
 
 使用中は起動用ウィンドウを開いたままにします。閉じると終了します。ブラウザーのタブを閉じるだけでは、起動用ウィンドウは終了しません。自動起動の登録は行いません。
 

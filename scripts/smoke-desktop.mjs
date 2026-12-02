@@ -71,10 +71,13 @@ try{
   assert.equal(job.report.kind,'scan');
   assert.ok(job.report.findings.some(f=>f.rule==='http-error'),'Packaged scanner must detect the broken fixture link.');
   assert.ok(job.report.findings.some(f=>f.category==='seo'),'Packaged scanner must include SEO advice.');
+  assert.ok(job.report.pages.some(p=>p.url.endsWith('/preview/guides/setup/')&&p.parseState==='complete'),'Packaged scanner must audit sitemap-only pages.');
+  assert.ok(job.report.pages.some(p=>p.url.endsWith('/preview/help/billing/details/')&&p.parseState==='complete'),'Packaged scanner must follow links beyond the homepage.');
+  assert.ok(job.report.discovery.counts.fromSitemaps>0,'Packaged scanner must report sitemap discovery.');
   const exported=await fetch(`${address}api/jobs/${id}/export?format=html&lang=ja`);
   assert.equal(exported.status,200);
   assert.match(await exported.text(),/<html lang="ja"/);
-  console.log(`Portable smoke passed: ${metadata.platform}/${metadata.arch}; launcher from a path with spaces; local UI; real HTTP + SEO scan; Japanese export.`);
+  console.log(`Portable smoke passed: ${metadata.platform}/${metadata.arch}; launcher from a path with spaces; local UI; linked and sitemap-only pages; real HTTP + SEO scan; Japanese export.`);
 }finally{
   if(child&&child.exitCode===null){
     const closed=once(child,'close').catch(()=>{});

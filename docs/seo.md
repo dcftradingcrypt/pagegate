@@ -48,7 +48,7 @@ The report separates new, still present, confirmed resolved, and not rechecked. 
 
 ## What still needs a different measurement
 
-Search Console is needed for actual Google index status and search performance. A real browser or performance tool is needed for rendered JavaScript, Core Web Vitals, layout, contrast, interactions, and form submission. Sitemap coverage, hreflang consistency, keyword demand, competitor analysis, backlink analysis, and the usefulness of the written content are not audited in this release.
+Search Console is needed for actual Google index status and search performance. A real browser or performance tool is needed for rendered JavaScript, Core Web Vitals, layout, contrast, interactions, and form submission. Sitemaps are used to discover additional pages and their read/skip status is reported; this does not establish that a sitemap lists every real URL or that Google has indexed those URLs. Hreflang consistency, keyword demand, competitor analysis, backlink analysis, and the usefulness of the written content are not audited in this release.
 
 日本語で言えば、ここで分かるのは「サイトの作り方に見直せるところがあるか」です。「この文章なら検索1位になるか」「実際にGoogleへ登録済みか」までは判断できません。
 

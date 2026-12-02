@@ -125,7 +125,7 @@ test('critical source pages are seeded and checked without a link from the entry
 
 test('bounded concurrency does not overshoot check or page limits', async (t) => {
   const { url, hits } = await fixture(t, (req, res) => html(res, req.url === '/' ? Array.from({ length: 12 }, (_, index) => `<a href="/p${index}">${index}</a>`).join('') : '<h1>Page</h1>'));
-  const report = await scanSite({ startUrl: url, allowPrivate: true, maxPages: 2, maxChecks: 3, concurrency: 8 });
+  const report = await scanSite({ startUrl: url, allowPrivate: true, discoverSitemaps: false, maxPages: 2, maxChecks: 3, concurrency: 8 });
   const actualChecks = [...hits.entries()].filter(([path]) => path !== '/robots.txt').reduce((total, [, count]) => total + count, 0);
   assert.equal(actualChecks, 3);
   assert.equal(report.coverage.checksPerformed, 3);
@@ -154,7 +154,7 @@ test('linked images and videos do not consume HTML page slots, regardless of fil
   assert.deepEqual(report.pages.map((page) => new URL(page.url).pathname).sort(), ['/', '/guide', '/looks-like-image.png']);
   assert.equal(report.pages.every((page) => page.parseState === 'complete'), true);
   for (const path of assets) assert.equal(report.checks.find((check) => check.requestedUrl === `${url}${path}`).outcome, 'ok');
-  assert.equal(report.coverage.checksPerformed, 7);
+  assert.equal(report.coverage.checksPerformed, 8); // Seven destinations plus the optional sitemap discovery request.
   assert.equal(report.coverage.pageLimitReached, false);
   assert.equal(report.coverage.complete, true);
 });
@@ -233,7 +233,7 @@ test('entry redirects update crawl origin/path; redirect loops stay bounded', as
     html(res, '<h1>Child</h1>');
   });
   const report = await scanSite({ startUrl: `${url}/old`, allowPrivate: true });
-  assert.equal(report.config.basePath, '/site/');
+  assert.equal(report.config.basePath, '/'); // A homepage redirect must not hide sibling pages from the crawl.
   assert.equal(hits.get('/site/child'), 1);
   assert.equal(hits.get('/site/loop'), 1);
   assert.equal(report.checks.find((check) => check.requestedUrl.endsWith('/loop')).reason, 'redirect-loop');

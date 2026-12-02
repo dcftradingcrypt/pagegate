@@ -8,7 +8,7 @@ The hosted app starts with one URL and shows results in place. The owner instanc
 
 Each request is separate: there is no long-lived server job or database. Keep the tab open while a scan runs. The current browser stores the last ten scans in IndexedDB; history is not synced across browsers or devices. Storage failure does not prevent viewing or exporting the current result. Clearing the site's browser data removes its saved history.
 
-Web limits: 40 page records, 400 destinations, four simultaneous requests, eight-second per-hop timeout, and 2 MB of HTML. External destinations are skipped unless selected. Local/private addresses and authenticated websites are not supported by the hosted app; use the local CLI for local development servers.
+Web limits: 500 page records, 3,000 URL checks including sitemap requests, four simultaneous requests, eight-second per-hop timeout, and 2 MB of HTML. The app uses whole-origin scope by default and reports discovered pages that remain unvisited or unavailable. External destinations are skipped unless selected. Local/private addresses and authenticated websites are not supported by the hosted app; use the local CLI for local development servers.
 
 ## Build
 

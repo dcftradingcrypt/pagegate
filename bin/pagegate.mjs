@@ -28,8 +28,8 @@ Options:
   --html <file>             Portable HTML (default reports/pagegate.html)
   --markdown <file>         Repair brief for an issue or developer
   --contracts <file>        JSON array of important link contracts
-  --max-pages <n>           HTML page limit (default 40, max 500)
-  --max-checks <n>          HTTP destination limit (default 400, max 3000)
+  --max-pages <n>           HTML page limit (default 500, max 500)
+  --max-checks <n>          URL-check limit (default 3000, max 3000)
   --timeout <ms>            Per-request timeout (default 8000)
   --concurrency <n>         Concurrent requests (default 4, max 8)
   --base-path <path>        Current site path prefix
@@ -37,6 +37,7 @@ Options:
   --external               Also check exact external destinations
   --allow-private          Explicitly allow localhost/private network targets
   --ignore-robots          Explicitly ignore robots.txt exclusions
+  --no-sitemaps            Discover pages from links only
   --json                   Print report JSON to stdout; progress goes to stderr
   --quiet                  Hide progress
   --help                   Show help
@@ -46,7 +47,7 @@ Exit codes: 0 no new confirmed errors in completed scope; 1 confirmed errors;
 errors; existing errors remain visible. HTTP/served HTML only: no JS rendering,
 logins, form submissions, or purchase verification. No API keys or account.
 `;
-const boolean=['help','version','external','allow-private','ignore-robots','json','quiet','strictPort','strict-port','open','no-open'];
+const boolean=['help','version','external','allow-private','ignore-robots','no-sitemaps','json','quiet','strictPort','strict-port','open','no-open'];
 const strings=['baseline','out','html','markdown','contracts','max-pages','max-checks','timeout','concurrency','base-path','baseline-base-path','port','host'];
 async function save(file,content){await mkdir(path.dirname(path.resolve(file)),{recursive:true});await writeFile(file,content);}
 async function loadReport(file){return validateReport(JSON.parse(await readFile(file,'utf8')));}
@@ -71,7 +72,7 @@ async function main(){
     report={schemaVersion:1,kind:'comparison',baseline,current,delta:compareReports(baseline,current)};
   } else if(command==='scan'){
     if(args.length!==1)throw new Error('scan needs one current site URL.');
-    const input={startUrl:args[0],checkExternal:!!values.external,allowPrivate:!!values['allow-private'],respectRobots:!values['ignore-robots']};
+    const input={startUrl:args[0],checkExternal:!!values.external,allowPrivate:!!values['allow-private'],respectRobots:!values['ignore-robots'],discoverSitemaps:!values['no-sitemaps']};
     if(values.contracts)input.criticalLinks=JSON.parse(await readFile(values.contracts,'utf8'));
     for(const [flag,key] of Object.entries({'max-pages':'maxPages','max-checks':'maxChecks','timeout':'timeoutMs','concurrency':'concurrency','base-path':'basePath'}))if(values[flag]!==undefined)input[key]=values[flag];
     const current=validateConfig(input);let baseline=null;
@@ -85,6 +86,8 @@ async function main(){
   await save(out,JSON.stringify(report,null,2)+'\n');await save(html,renderHtml(report));if(values.markdown)await save(values.markdown,renderMarkdown(report));
   if(values.json)console.log(JSON.stringify(report,null,2));
   const s=reportSummary(report);process.stderr.write(`\n${s.title}. ${s.pages} page records; ${s.checks} destination checks.\nJSON: ${path.resolve(out)}\nHTML: ${path.resolve(html)}\n`);
+  const discovery=(report.kind==='comparison'?report.current:report).discovery;
+  if(discovery)process.stderr.write(`Site coverage: ${discovery.counts.pagesDiscovered} page candidates; ${discovery.counts.pagesAudited} HTML + SEO audited; ${discovery.counts.pagesRemaining} not fully audited.\n`);
   if(values.markdown)process.stderr.write(`Fix brief: ${path.resolve(values.markdown)}\n`);
   process.exitCode=gateExitCode(report);
 }

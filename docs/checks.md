@@ -6,7 +6,7 @@ PageGate sends bounded HTTP GET requests without user cookies or authorization h
 
 Page count is the number of page records, including unavailable routes. Destination checks include explicitly skipped external destinations; `coverage.checksPerformed` counts attempted destination checks. Redirect hops and robots.txt requests are additional HTTP requests. A maximum destination count is not an exact packet/request budget.
 
-The crawler traverses HTTP links within the effective entry origin and base path. Assets and off-scope links may be checked, but off-scope pages are not recursively parsed. Query strings are preserved; fragments share the underlying HTTP request. The first valid HTML base URL is honored.
+The crawler traverses HTTP links within the effective entry origin and base path and discovers page URLs through same-origin XML sitemaps. Prior routes and required-link pages are prioritized, then other pages, then asset checks. Assets and off-scope links may be checked, but off-scope pages are not recursively parsed. Query strings are preserved; fragments share the underlying HTTP request. The first valid HTML base URL is honored. See [site discovery](crawling.md) for scope, sitemap bounds, and the discovered-page inventory.
 
 ## Link and availability rules
 
@@ -39,7 +39,7 @@ The result is grouped as `added`, `existing`, `resolved`, or `notRechecked`. A p
 
 ## Limits and local access
 
-The UI and CLI accept up to 500 pages, 3,000 destinations, eight concurrent requests, a 60-second per-request timeout, and 5 MB HTML bodies. Defaults are smaller. Redirect chains are bounded. Abort returns partial results with incomplete coverage.
+The UI and CLI accept up to 500 pages, 3,000 URL checks, eight concurrent requests, a 60-second per-request timeout, and 5 MB HTML bodies. Default page/check budgets are 500/3,000; the default concurrency, timeout, and HTML body cap are four, eight seconds, and 2 MB. Sitemap requests consume the URL-check budget. Redirect chains are bounded. Abort returns partial results with incomplete coverage.
 
 Public-target mode validates resolved addresses before a socket opens and pins the chosen address. Every redirect is revalidated. Loopback, private, link-local, and non-public address ranges require explicit `allowPrivate`. That option is useful for local development; it authorizes the configured scan to reach private targets. There is no proxy transport in this release.
 
