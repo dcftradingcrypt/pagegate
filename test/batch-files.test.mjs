@@ -88,6 +88,28 @@ test('overall request budgets save the pending frontier and an already cancelled
   await assert.rejects(() => runBatches({ current, directory, signal: controller.signal }), /No batch was started/u);
 });
 
+test('automatic no-progress stops after one batch while the saved queue remains manually resumable', { timeout: 5000 }, async t => {
+  const { current, directory, origin, hits } = await fixture(t, { broken: false });
+  const continuation = {
+    version: 1, sessionId: 'retry-paused-discovery', batch: 1, startUrl: `${origin}/`, origin, basePath: '/',
+    audited: [`${origin}/`], processedOther: [], pending: [], pendingSitemaps: [`${origin}/sitemap.xml`], reviewedSitemaps: [],
+    discoveryComplete: false, discoveryIssues: [], canContinue: true,
+  };
+  let completedBatches = 0;
+  const paused = await runBatches({ current, continuation, directory, onBatch: () => { completedBatches++; } });
+  assert.equal(completedBatches, 1, 'a non-advancing automatic run must not repeat');
+  assert.equal(paused.manifest.stopReason, 'no-progress');
+  assert.equal(paused.checkpoint.canContinue, true);
+  assert.equal(paused.checkpoint.pendingSitemaps.length, 1);
+  assert.equal(hits.length, 0);
+  const resumed = await runBatches({ current: { ...current, discoverSitemaps: true }, continuation: paused.checkpoint, directory });
+  assert.equal(resumed.checkpoint.sessionId, continuation.sessionId);
+  assert.equal(resumed.checkpoint.pendingSitemaps.length, 0);
+  assert.equal(resumed.checkpoint.canContinue, false);
+  assert.equal(hits.filter(url => url === '/sitemap.xml').length, 1);
+  assert.equal(hits.filter(url => url === '/').length, 0, 'resume does not redo the audited entry');
+});
+
 test('cancellation during a batch persists its completed pages and pending continuation before returning', async t => {
   const { current, directory } = await fixture(t);
   const controller = new AbortController();

@@ -632,10 +632,11 @@ export async function scanSite(input, { signal, onProgress, continuation = null 
   const progressed = auditedUrls.size + processedOther.size > (previous?.audited.length ?? 0) + (previous?.processedOther.length ?? 0)
     || knownAfter > knownBefore || reviewedSitemaps.size > (previous?.reviewedSitemaps.length ?? 0)
     || pendingSitemaps.size < (previous?.pendingSitemaps.length ?? 0);
-  const canContinue = Boolean(pendingPageUrls.size || pendingSitemaps.size) && (Boolean(signal?.aborted) || progressed);
-  if (!canContinue && (pendingPageUrls.size || pendingSitemaps.size)) {
+  const canContinue = Boolean(pendingPageUrls.size || pendingSitemaps.size);
+  if (canContinue && !signal?.aborted && !progressed) {
     coverage.complete = false;
-    discoveryIssue('Continuation stopped because this batch made no progress. Review the limits and recorded access problems before starting another scan.');
+    const message = 'Automatic continuation paused because this batch made no progress. Review the limits and settings, then resume the saved queue.';
+    discoveryNote(message); note(message);
   }
   const checkpoint = validateContinuation({
     version: 1, sessionId: previous?.sessionId ?? newSessionId(), batch: (previous?.batch ?? 0) + 1,
@@ -646,7 +647,7 @@ export async function scanSite(input, { signal, onProgress, continuation = null 
     discoveryIssues: [...discoveryIssues], canContinue,
   });
   const report = {
-    schemaVersion: 1, kind: 'scan', toolVersion: '0.6.0',
+    schemaVersion: 1, kind: 'scan', toolVersion: '0.6.1',
     startUrl: config.startUrl, effectiveOrigin, startedAt, finishedAt: new Date().toISOString(), config,
     pages: [...pages.values()].sort((a, b) => a.url.localeCompare(b.url)),
     checks: [...checks.values()].sort((a, b) => a.requestedUrl.localeCompare(b.requestedUrl)),

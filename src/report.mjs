@@ -1,7 +1,7 @@
 import { validateContinuation } from './continuation.mjs';
 
 const MAX_ITEMS = 1000000;
-export const VERSION = '0.6.0';
+export const VERSION = '0.6.1';
 export const GROUPS = ['added', 'existing', 'resolved', 'notRechecked'];
 const str = value => String(value ?? '');
 const choose = (lang, en, ja) => lang === 'ja' ? ja : en;

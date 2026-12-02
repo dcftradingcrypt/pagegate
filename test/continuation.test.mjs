@@ -105,6 +105,30 @@ test('old discovery reports can seed a continuation while legacy reports without
   assert.throws(() => continuationFromReport(storedBatch), /session checkpoint\.json/u);
 });
 
+test('portable saved-crawl reports and checkpoint downloads resume the same scope without refetching completed pages', async t => {
+  const site = await fixture(t, (req, res) => {
+    if (req.url === '/sitemap.xml') { res.writeHead(404); res.end(); return; }
+    html(res, req.url, req.url === '/' ? '<a href="/next/">Next</a>' : '');
+  });
+  const current = { startUrl: `${site.origin}/`, basePath: '/', allowPrivate: true, maxPages: 1 };
+  const first = await runCheck({ current });
+  const portable = { ...first, crawlProgress: { version: 1, sessionId: first.continuation.sessionId, batch: first.continuation.batch, basePath: '/' }, savedCrawl: { version: 1, sessionId: first.continuation.sessionId, latestBatch: first.continuation.batch, checkpoint: first.continuation, batches: [] } };
+  delete portable.continuation;
+  const checkpoint = continuationFromReport(JSON.parse(JSON.stringify(portable)));
+  assert.deepEqual(checkpoint, first.continuation);
+  const wrapper = { schemaVersion: 1, kind: 'crawl-checkpoint', current, checkpoint };
+  assert.deepEqual(continuationFromReport(wrapper), checkpoint);
+  const second = await runCheck({ current, continuation: checkpoint });
+  assert.equal(second.continuation.counts.audited, 2);
+  assert.equal(site.hits.get('/'), 1);
+  assert.equal(site.hits.get('/next/'), 1);
+  assert.throws(() => continuationFromReport({ ...portable, savedCrawl: { ...portable.savedCrawl, sessionId: 'different-session' } }), /does not match/u);
+  assert.throws(() => continuationFromReport({ ...portable, savedCrawl: { ...portable.savedCrawl, latestBatch: 9 } }), /does not match/u);
+  assert.throws(() => continuationFromReport({ ...portable, effectiveOrigin: 'https://unrelated.example' }), /origin/u);
+  assert.throws(() => continuationFromReport({ ...portable, config: { ...portable.config, basePath: '/different/' } }), /same starting URL and crawl path/u);
+  assert.throws(() => continuationFromReport({ ...wrapper, current: { ...current, startUrl: `${site.origin}/different/` } }), /same starting URL/u);
+});
+
 test('an oversized page is deferred whole, then recorded unavailable instead of looping forever', async t => {
   const huge = Array.from({ length: SCAN_LIMITS.references + 1 }, () => '<a href="/child/">Child</a>').join('');
   const site = await fixture(t, (req, res) => {
@@ -129,17 +153,32 @@ test('an oversized page is deferred whole, then recorded unavailable instead of 
   assert.equal(site.hits.get('/child/') ?? 0, 0);
 });
 
-test('a continuation that cannot advance stops automatic repetition with an explicit reason', async t => {
-  const site = await fixture(t, (_req, res) => html(res, 'Unused'));
+test('a no-progress pause retains a manually resumable queue and can recover an older checkpoint', async t => {
+  let origin;
+  const site = await fixture(t, (req, res) => {
+    if (req.url === '/sitemap.xml') { res.writeHead(200, { 'Content-Type': 'application/xml' }); res.end(`<urlset><url><loc>${origin}/next/</loc></url></urlset>`); return; }
+    html(res, 'Resumed page');
+  });
+  origin = site.origin;
   const checkpoint = {
     version: 1, sessionId: 'no-progress', batch: 1, startUrl: `${site.origin}/`, origin: site.origin, basePath: '/',
     audited: [`${site.origin}/`], processedOther: [], pending: [], pendingSitemaps: [`${site.origin}/sitemap.xml`], reviewedSitemaps: [], discoveryComplete: false, discoveryIssues: [], canContinue: true,
   };
   const report = await runCheck({ current: { startUrl: `${site.origin}/`, allowPrivate: true, discoverSitemaps: false }, continuation: checkpoint });
-  assert.equal(report.continuation.canContinue, false);
+  assert.equal(report.continuation.canContinue, true);
   assert.equal(report.coverage.complete, false);
-  assert.ok(report.continuation.discoveryIssues.some(issue => issue.includes('no progress')));
+  assert.ok(report.coverage.notes.some(issue => issue.includes('no progress')));
   assert.equal(site.hits.size, 0);
+  const oldCheckpoint = { ...report.continuation, canContinue: false, discoveryIssues: ['Continuation stopped because this batch made no progress. Review the limits and recorded access problems before starting another scan.'] };
+  assert.equal(validateContinuation(oldCheckpoint).canContinue, true, 'v0.6 false flag cannot hide a remaining queue');
+  const resumed = await runCheck({ current: { startUrl: `${site.origin}/`, allowPrivate: true, discoverSitemaps: true }, continuation: oldCheckpoint });
+  assert.equal(resumed.continuation.sessionId, checkpoint.sessionId);
+  assert.equal(resumed.continuation.counts.audited, 2);
+  assert.equal(resumed.continuation.pending.length, 0);
+  assert.equal(resumed.continuation.pendingSitemaps.length, 0);
+  assert.equal(resumed.continuation.canContinue, false);
+  assert.equal(resumed.continuation.discoveryComplete, true);
+  assert.equal(site.hits.get('/') ?? 0, 0, 'the previously checked entry page is not fetched again');
 });
 
 test('out-of-scope sitemap entries cannot consume the entire discovery allowance before valid scoped pages', async t => {

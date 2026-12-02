@@ -47,21 +47,41 @@ export function validateContinuation(value, current = null) {
   if (current) {
     if (normalizeHttpUrl(current.startUrl) !== startUrl || (current.basePath !== undefined && scopePath(current.basePath) !== basePath)) throw new Error('Continue with the same starting URL and crawl path, or start a new scan.');
   }
-  const discoveryIssues = [...new Set(value.discoveryIssues)];
+  // v0.6 checkpoints treated a no-progress pause as a permanent discovery
+  // failure. It is a retryable pause: changing the settings can advance the
+  // same queue without discarding the pages already checked.
+  const discoveryIssues = [...new Set(value.discoveryIssues)].filter(issue => !issue.startsWith('Continuation stopped because this batch made no progress.'));
   return {
     version: 1, sessionId: value.sessionId, batch: value.batch, startUrl, origin, basePath,
     audited, processedOther: [...processed.values()], pending, pendingSitemaps, reviewedSitemaps,
     discoveryComplete: value.discoveryComplete && !pending.length && !pendingSitemaps.length && !discoveryIssues.length,
     discoveryIssues,
     counts: { audited: audited.length, processedOther: processed.size, pending: pending.length, known: audited.length + processed.size + pending.length },
-    canContinue: value.canContinue && Boolean(pending.length || pendingSitemaps.length),
+    // A saved queue remains manually resumable. Automatic runners separately
+    // compare progress and stop after a batch that did not advance.
+    canContinue: Boolean(pending.length || pendingSitemaps.length),
   };
 }
 
 /** Older discovery reports can start a continuation without importing their bodies. */
 export function continuationFromReport(input) {
   if (input?.version === 1 && input?.sessionId && input?.pending) return validateContinuation(input);
+  if (input?.kind === 'crawl-checkpoint') {
+    if (input.schemaVersion !== 1) throw new Error('Unsupported saved crawl checkpoint.');
+    return validateContinuation(input.checkpoint, input.current ?? null);
+  }
   const report = input?.kind === 'comparison' ? input.current : input;
+  const saved = report?.savedCrawl ?? input?.savedCrawl;
+  if (saved) {
+    if (saved.version !== 1 || typeof saved.sessionId !== 'string' || !Number.isInteger(saved.latestBatch) || saved.latestBatch < 1) throw new Error('Unsupported saved crawl bundle.');
+    if (!saved.checkpoint) throw new Error('This saved crawl has no resume checkpoint. Open the latest checkpoint.json file.');
+    if (!report || report.kind !== 'scan') throw new Error('The saved crawl must include a scan report.');
+    const checkpoint = validateContinuation(saved.checkpoint, { startUrl: report.startUrl, basePath: report.config?.basePath ?? report.crawlProgress?.basePath ?? '/' });
+    const origin = new URL(normalizeHttpUrl(report.effectiveOrigin ?? report.startUrl)).origin;
+    if (checkpoint.sessionId !== saved.sessionId || checkpoint.batch !== saved.latestBatch || checkpoint.origin !== origin) throw new Error('The saved crawl checkpoint does not match the report session, batch, or origin.');
+    if (report.crawlProgress && (report.crawlProgress.sessionId !== checkpoint.sessionId || report.crawlProgress.batch > checkpoint.batch)) throw new Error('The displayed batch does not belong to the saved crawl checkpoint.');
+    return checkpoint;
+  }
   if (report?.continuation) return validateContinuation(report.continuation);
   if (report?.crawlProgress || report?.discovery?.inventoryScope === 'batch') throw new Error('This saved batch omits the full remaining queue. Continue with the session checkpoint.json file or its latest saved checkpoint.');
   if (!report || !Array.isArray(report.discovery?.pages) || !Array.isArray(report.discovery?.sitemaps)) throw new Error('This report has no complete pending-page inventory. Start a fresh scan.');

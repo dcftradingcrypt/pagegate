@@ -6,11 +6,11 @@ Choose **Check the whole site**. PageGate reads at most 250 page records and per
 
 Choose **Stop**, wait until the result is saved, and close the tab when needed. In history, choose **Resume remaining pages**. An unexpected close loses only the work since the last successful batch save; that unsaved work may be fetched again. Previously saved HTML pages are skipped, while robots policies and unfinished sitemaps may be read again.
 
-Each session retains its earlier batches. History initially lists ten recent sessions; it does not keep only the last ten batches. Open a session's batch selector to revisit earlier findings. Reports are stored in IndexedDB in that browser, not synced between devices. Clearing browser data removes them. If saving fails, automatic checking stops; export the current JSON/checkpoint before closing the tab.
+Each session retains its earlier batches. History initially lists ten recent sessions; it does not keep only the last ten batches. Opening a session shows findings from all saved batches by default, with matching totals, search, evidence, and exports. Choose an individual batch explicitly to inspect only that batch. Reports are stored in IndexedDB in that browser, not synced between devices. Clearing browser data removes them. If saving fails, automatic checking stops; export the current JSON/checkpoint before closing the tab.
 
 **Cumulative progress** counts unique audited final HTML URLs, other processed URLs, pending URLs, and the known union. Pending/known candidates can include redirects, downloads, or deferred internal asset checks. They are not proof of an equivalent number of unique HTML pages. New candidates can appear while the crawl runs, so the known total can increase.
 
-**This batch's findings** describe that batch's HTTP and HTML evidence. Title/description duplicate checks and anchor checks do not reuse detailed evidence from earlier batches. Cross-batch duplicate metadata is not evaluated. A continuation is not a baseline comparison and does not mark earlier findings resolved. Earlier reports retain those findings.
+**Saved findings** retain the HTTP and HTML evidence from the batch that found them. The combined view collects these observations; it does not run additional comparisons between batches. Title/description duplicate checks and anchor checks do not reuse detailed evidence from earlier batches. Cross-batch duplicate metadata is not evaluated. A continuation is not a baseline comparison and does not mark earlier findings resolved. Missing earlier report files are explicitly shown as missing evidence, never as a clean result.
 
 ## Starting fresh or continuing
 
@@ -18,7 +18,11 @@ Each session retains its earlier batches. History initially lists ten recent ses
 
 **Resume remaining pages** keeps the starting URL, effective origin, path scope, and processed URL identities from the checkpoint. It does not retry URLs already recorded as unavailable. For a fresh view after fixing the site, start another scan or use an intentional before/after comparison. A resume checkpoint is progress, not durable proof that previously read content has stayed unchanged.
 
+If a batch makes no progress, automatic continuation pauses to avoid repeating forever. The pending queue remains resumable manually. Version 0.6.1 also recovers older checkpoints that incorrectly marked a nonempty pending queue as non-resumable. A temporary connection failure offers a connection retry and preserves the saved checkpoint; reconnecting alone does not start a new crawl.
+
 The complete remaining queue is in the latest checkpoint. Each batch's `discovery.pages` lists URLs attempted or newly discovered in that batch, not repeated copies of the entire old frontier. Saved batch reports contain a small `crawlProgress` snapshot; the complete checkpoint is stored separately.
+
+**Export JSON** includes the available saved findings, their source evidence, and the latest checkpoint. Open that JSON in PageGate to move the crawl to another browser or computer. Existing detailed batches are preserved when importing a portable copy. HTML and Markdown exports contain the visible result scope for reading and sharing; they do not run a scanner. The app accepts JSON files up to 100 MiB and checks that limit before exporting a portable JSON file.
 
 ## CLI
 
@@ -54,6 +58,10 @@ A processed discovered queue does not prove that every URL exists in it. Pages a
 
 「サイト全体を調べる」は、250ページずつを目安に保存しながら続けます。「停止」後に保存を待てば、履歴の「続きから再開」で未処理のURLへ進めます。画面を急に閉じた場合は、最後に保存できた回からの再開です。
 
-上の累計は巡回全体の進み具合、下の指摘は表示している回の分です。前の指摘は各回の結果に残ります。候補URLには転送や画像などが混ざることがあり、候補数がそのままHTMLページ数になるわけではありません。
+結果を開くと、保存した全回の指摘と改善候補をまとめて表示します。最後の回に新しい指摘がなくても、前の回の19件などが0件に置き換わることはありません。各回だけを見たい場合は、その回を選びます。候補URLには転送や画像などが混ざることがあり、候補数がそのままHTMLページ数になるわけではありません。
+
+進展がなかった場合は自動継続を一度止めますが、未処理のURLが残っていれば手動で再開できます。0.6.0で「再開不可」と記録された途中データも、残りのURLがあれば再開できます。接続確認に失敗した場合は「検査機能に接続し直す」から接続を確かめ直します。
 
 保存容量が足りない場合は自動継続を止めます。そのときは画面を閉じる前にJSONを書き出してください。別の回に分かれたページ同士のタイトル・説明文の重複判定は、今回の版では行いません。
+
+JSONの書き出しには、保存した指摘と根拠、最新の再開用データを含めます。別のブラウザーやPCへ移る場合は、そのJSONをPageGateで開いてください。HTMLとMarkdownは閲覧・共有用です。JSONの読み込み・書き出しの上限は100 MiBです。
