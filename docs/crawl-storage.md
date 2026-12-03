@@ -18,7 +18,7 @@ An entry-only interrupted crawl can discover a redirect to a different effective
 
 ## Durable records
 
-The `pagegate-history` database upgrades additively to version 3. Existing reports and checkpoints remain available.
+The `pagegate-history` database upgrades additively to version 4 in v0.6.8. Existing reports and checkpoints remain available. Version 4 adds a `checks.createdAt` index for bounded legacy-history browsing and prevents an already-open version 3 writer from reopening after deletion support is enabled.
 
 | Record | Contents | Normal automatic batch behavior |
 | --- | --- | --- |
@@ -33,6 +33,14 @@ The `pagegate-history` database upgrades additively to version 3. Existing repor
 The report, batch metadata, delta, head, and session totals commit in the same transaction. A failure cannot commit progress without its report or a report without its progress. Parent batch, scope, changed URL validity, and count transitions are checked before commit. A per-result commit identity makes retries idempotent while rejecting a different tab's same-numbered batch; a batch number alone does not identify the same frontier. A missing or inconsistent journal entry is an error when reading saved progress; it is never silently skipped to produce a shorter queue.
 
 Legacy batch metadata is migrated once when a session is first saved with the new format. Full checkpoint reconstruction and complete batch-index reads occur when requested for resume, export, or result browsing. They are not part of the ordinary automatic save path. Detailed report browsing remains limited to the displayed batch group; this does not delete the other reports.
+
+## Deleting one saved crawl
+
+Deletion checks the displayed `updatedAt`, `latestBatch`, and saved batch count inside one write transaction. If another tab has appended a result, confirmation fails and the user must review the updated target. Native key-range deletes remove this session’s batch reports, batch metadata, bases, and deltas; scalar deletes remove its legacy checkpoint and journal head. No report bodies or large URL inventories are loaded to perform deletion. Transaction failure rolls back the whole operation.
+
+The session record becomes a tiny `{id, deleted, deletedAt}` marker without a URL or `updatedAt`, so it no longer appears in history. Saves and imports check that marker in their write transactions. Checkpoint readers do not replace a deleted record with a cached runtime or imported fallback. Deliberately reopening a backup that was deleted before import began creates a new session ID while preserving its evidence and checkpoint. A deletion that wins against an in-flight import aborts that import. Legacy `checks` entries are deleted independently by record ID, never by matching site URL.
+
+The confirmation is blocked for a matching active scan, pending save, or AI export. After commit, only the deleted target’s report, resume pointers, and findings views are cleared. History can reveal earlier entries ten at a time without loading historical crawl report bodies.
 
 ## Recovery
 

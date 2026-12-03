@@ -2,7 +2,9 @@
 // forever. Keep the deadline around the transaction, not only its last request:
 // IndexedDB reports a request's success before committing the transaction.
 export const STORAGE_TIMEOUT_MS = 30_000;
-export const HISTORY_DATABASE_VERSION = 3;
+// A version boundary also closes older tabs whose writers do not understand
+// deleted-session tombstones. They must reload before saving again.
+export const HISTORY_DATABASE_VERSION = 4;
 
 function storageError(code, message) {
   const error = new Error(message);
@@ -39,7 +41,9 @@ export function openCrawlDatabase(factory, { timeoutMs = STORAGE_TIMEOUT_MS, blo
         if (settled) { try { request.transaction.abort(); } catch {} return; }
         try {
           const db = request.result;
-          if (!db.objectStoreNames.contains('checks')) db.createObjectStore('checks', { keyPath: 'id' });
+          const checks = db.objectStoreNames.contains('checks')
+            ? request.transaction.objectStore('checks') : db.createObjectStore('checks', { keyPath: 'id' });
+          if (!checks.indexNames.contains('createdAt')) checks.createIndex('createdAt', 'createdAt');
           if (!db.objectStoreNames.contains('crawlSessions')) {
             const store = db.createObjectStore('crawlSessions', { keyPath: 'id' });
             store.createIndex('updatedAt', 'updatedAt');
@@ -125,5 +129,75 @@ export function readCrawlRecord(db, store, key, options) {
   return storageTransaction(db, store, 'readonly', (tx, { setResult, guard }) => {
     const request = tx.objectStore(store).get(key);
     request.onsuccess = guard(() => setResult(request.result));
+  }, options);
+}
+
+export function assertCrawlSessionAvailable(record) {
+  if (record?.deleted) throw storageError('PAGEGATE_SESSION_DELETED', 'This saved crawl was deleted. Start a new check to create new results.');
+  return record;
+}
+
+const SESSION_DELETE_STORES = Object.freeze([
+  'crawlSessions', 'crawlBatches', 'crawlBatchMetadata', 'crawlCheckpoints',
+  'crawlCheckpointHeads', 'crawlCheckpointBases', 'crawlCheckpointDeltas',
+]);
+const SESSION_RANGE_STORES = Object.freeze([
+  'crawlBatches', 'crawlBatchMetadata', 'crawlCheckpointBases', 'crawlCheckpointDeltas',
+]);
+
+function requireHistoryId(value) {
+  if (typeof value !== 'string' || !value.length) throw new TypeError('A saved history ID is required.');
+}
+
+function checkExpectation(selection, key, actual) {
+  if (Object.hasOwn(selection, key) && selection[key] !== actual) {
+    throw storageError('PAGEGATE_HISTORY_CHANGED', 'The saved results changed after you selected them. Review the latest results before deleting them.');
+  }
+}
+
+/**
+ * Delete one crawl atomically without reading its report bodies or URL ledger.
+ * Expected values describe the result the user selected, and are checked after
+ * this transaction acquires its write lock. A tiny tombstone prevents later
+ * saves/imports of the same session from recreating the removed history.
+ */
+export async function deleteCrawlSession(db, selection, options = {}) {
+  requireHistoryId(selection?.sessionId);
+  const expected = { ...selection }, { sessionId } = expected;
+  const keyRange = options.keyRange ?? globalThis.IDBKeyRange;
+  if (typeof keyRange?.bound !== 'function') throw new TypeError('IndexedDB key ranges are unavailable.');
+  const range = keyRange.bound([sessionId, 0], [sessionId, Number.MAX_SAFE_INTEGER]);
+  return storageTransaction(db, SESSION_DELETE_STORES, 'readwrite', (tx, { setResult, guard }) => {
+    const sessions = tx.objectStore('crawlSessions'), request = sessions.get(sessionId);
+    request.onsuccess = guard(() => {
+      const current = request.result;
+      if (!current || current.deleted) { setResult({ deleted: false }); return; }
+      checkExpectation(expected, 'expectedUpdatedAt', current.updatedAt);
+      checkExpectation(expected, 'expectedLatestBatch', current.latestBatch);
+      checkExpectation(expected, 'expectedSavedBatchCount', current.savedBatchCount ?? (Array.isArray(current.batches) ? current.batches.length : 0));
+      for (const store of SESSION_RANGE_STORES) tx.objectStore(store).delete(range);
+      tx.objectStore('crawlCheckpoints').delete(sessionId);
+      tx.objectStore('crawlCheckpointHeads').delete(sessionId);
+      // Deliberately omit updatedAt: the recent-history index must not show
+      // this marker, and no URLs, findings or checkpoint data need to remain.
+      sessions.put({ id: sessionId, deleted: true, deletedAt: new Date().toISOString() });
+      setResult({ deleted: true });
+    });
+  }, options);
+}
+
+/** Delete one legacy standalone report; crawl sessions are a separate scope. */
+export async function deleteLegacyReport(db, selection, options = {}) {
+  requireHistoryId(selection?.id);
+  const expected = { ...selection }, { id } = expected;
+  return storageTransaction(db, 'checks', 'readwrite', (tx, { setResult, guard }) => {
+    const reports = tx.objectStore('checks'), request = reports.get(id);
+    request.onsuccess = guard(() => {
+      const current = request.result;
+      if (!current) { setResult({ deleted: false }); return; }
+      checkExpectation(expected, 'expectedCreatedAt', current.createdAt);
+      reports.delete(id);
+      setResult({ deleted: true });
+    });
   }, options);
 }

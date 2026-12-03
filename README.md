@@ -23,7 +23,7 @@ Download the app, open it, and paste your homepage URL. PageGate follows interna
 
 Keep the launcher's window open while using PageGate. Close it or press Ctrl+C to stop. The archives contain the runtime and app; they are portable packages, not signed installers. Your OS may ask you to approve first launch. See [desktop setup and troubleshooting](docs/desktop.md).
 
-Scans run on your computer and send requests to the websites you choose. Results are not uploaded to an analysis service. Each completed batch and its latest continuation checkpoint are saved in that browser. History lists ten recent crawl sessions; it does not delete earlier batches when a session passes ten batches.
+Scans run on your computer and send requests to the websites you choose. Results are not uploaded to an analysis service. Each completed batch and its latest continuation checkpoint are saved in that browser. History lists recent crawl sessions in groups of ten, with a button to show earlier sessions; it does not delete earlier batches when a session passes ten batches.
 
 ## One URL starts a site crawl
 
@@ -46,6 +46,10 @@ Session totals include all saved batches. The **Improvements** tab searches all 
 Limits, inaccessible pages, blocked routes, and incomplete sitemap discovery remain visible. The app starts at the site root unless you explicitly restrict the base path; subdomains and other origins are separate sites. A discovered queue being processed is not proof that every existing URL was found. [Crawl scope and discovery details](docs/crawling.md)
 
 Opening an old result does not recheck its missing pages. Use **Rescan the whole site** to start with current limits and root scope instead of silently inheriting an old 40-page limit or directory restriction.
+
+## Remove unwanted saved history
+
+In v0.6.8, open **Check a website → Recent crawls → Delete this crawl**. Review the full URL, last saved date, and batch count, then confirm. This removes that crawl’s reports, findings, and resume records together. Other crawls remain available. Use **Show 10 earlier crawls** for older entries, or **Earlier saved reports → Delete this saved report** for a standalone result. A crawl being checked, saved, or exported cannot be deleted. An explicitly imported backup of a deleted crawl receives a new identity, so an old running tab cannot recreate the deleted history.
 
 ## Find every saved improvement
 

@@ -224,3 +224,13 @@ body{font-size:16px}
 @media(max-width:650px){.improvement-intro{grid-template-columns:1fr;padding:20px;gap:20px}.improvement-intro h2{font-size:23px}.improvement-total{padding:18px}.improvement-total strong{font-size:36px}.improvement-export{grid-template-columns:1fr;padding:20px}.improvement-export>.button{max-width:none;width:100%}.improvement-export p{font-size:15px}.improvement-search-hint{flex-basis:100%}.improvement-search-hint+.search-field{min-width:0;width:100%}.improvement-pagination{padding:12px 14px;flex-wrap:wrap}.improvement-pagination>div{margin-left:auto}.improvement-body{grid-template-columns:1fr}.improvement-body .issue-list{max-height:360px}.improvement-detail{padding:22px 16px}.improvement-readable h2{font-size:22px}.improvement-row{padding:16px 14px}.improvement-warning{margin:14px;font-size:15px}}
 
 .ai-export-status{padding:16px 20px;margin:0 0 18px;border:1px solid var(--line);border-radius:10px;background:#f5f6ff;overflow-wrap:anywhere}.ai-export-status[hidden]{display:none}.ai-export-status p{margin:4px 0 10px;line-height:1.7}.ai-export-status p:last-child{margin-bottom:0}
+
+/* History deletion is a separate, explicit action beside the saved result. */
+.history-delete-button{color:var(--red);min-height:40px;padding:8px 2px}
+.history-more{margin:14px 0 4px}
+.history-delete-dialog{max-width:560px}
+.history-delete-details{padding:14px 16px;border:1px solid #e0e4ed;border-radius:9px;background:#f7f8fc;margin:16px 0}
+.history-delete-details p{margin:6px 0;font-size:14px;line-height:1.65}
+.history-delete-details .history-delete-url{font-size:16px;font-weight:600;overflow-wrap:anywhere;color:var(--ink)}
+.history-delete-dialog .dialog-footer{justify-content:flex-end}
+.history-delete-dialog .dialog-footer .button{min-height:44px}

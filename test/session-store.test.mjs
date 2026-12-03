@@ -37,7 +37,7 @@ test('blocked opens reject clearly and close their late connection', async () =>
   assert.equal(closed, 1);
 });
 
-test('v3 upgrade adds journal stores without rewriting v2 checkpoints or saved reports', async () => {
+test('the current upgrade adds journal stores and the history index without rewriting v2 records', async () => {
   const factory = new IDBFactory();
   const first = await new Promise((resolve, reject) => {
     const request = factory.open('pagegate-history', 2);
@@ -52,7 +52,7 @@ test('v3 upgrade adds journal stores without rewriting v2 checkpoints or saved r
     request.onerror = () => reject(request.error);
   });
   await storageTransaction(first, ['checks', 'crawlCheckpoints', 'crawlSessions', 'crawlBatches'], 'readwrite', tx => {
-    tx.objectStore('checks').put({ id: 'legacy', report: { findings: ['original evidence'] } });
+    tx.objectStore('checks').put({ id: 'legacy', createdAt: '2026-12-02', report: { findings: ['original evidence'] } });
     tx.objectStore('crawlCheckpoints').put({ id: 'existing', checkpoint: { batch: 2567 } });
     tx.objectStore('crawlSessions').put({ id: 'existing', latestBatch: 2567, updatedAt: '2026-12-03' });
     tx.objectStore('crawlBatches').put({ sessionId: 'existing', batch: 1, report: { findings: ['first batch evidence'] } });
@@ -60,15 +60,60 @@ test('v3 upgrade adds journal stores without rewriting v2 checkpoints or saved r
   first.close();
   const reopened = await openCrawlDatabase(factory);
   assert.equal(reopened.version, HISTORY_DATABASE_VERSION);
-  assert.equal(reopened.version, 3);
+  assert.equal(reopened.version, 4);
   assert.deepEqual(Array.from(reopened.objectStoreNames), ['checks', 'crawlBatchMetadata', 'crawlBatches', 'crawlCheckpointBases', 'crawlCheckpointDeltas', 'crawlCheckpointHeads', 'crawlCheckpoints', 'crawlSessions']);
   assert.deepEqual(Array.from(reopened.transaction('crawlBatchMetadata').objectStore('crawlBatchMetadata').indexNames), ['sessionId']);
+  assert.deepEqual(Array.from(reopened.transaction('checks').objectStore('checks').indexNames), ['createdAt']);
   assert.deepEqual((await readCrawlRecord(reopened, 'checks', 'legacy')).report.findings, ['original evidence']);
   assert.equal((await readCrawlRecord(reopened, 'crawlCheckpoints', 'existing')).checkpoint.batch, 2567);
   assert.equal((await readCrawlRecord(reopened, 'crawlSessions', 'existing')).latestBatch, 2567);
   assert.deepEqual((await readCrawlRecord(reopened, 'crawlBatches', ['existing', 1])).report.findings, ['first batch evidence']);
   assert.equal(await readCrawlRecord(reopened, 'crawlCheckpointHeads', 'existing'), undefined);
   reopened.close();
+});
+
+test('v4 indexes existing legacy reports and makes older v3 writers reload', async () => {
+  const factory = new IDBFactory();
+  const old = await new Promise((resolve, reject) => {
+    const request = factory.open('pagegate-history', 3);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      db.createObjectStore('checks', { keyPath: 'id' });
+      db.createObjectStore('crawlSessions', { keyPath: 'id' }).createIndex('updatedAt', 'updatedAt');
+      for (const name of ['crawlCheckpoints', 'crawlCheckpointHeads']) db.createObjectStore(name, { keyPath: 'id' });
+      for (const name of ['crawlBatches', 'crawlCheckpointBases', 'crawlCheckpointDeltas']) db.createObjectStore(name, { keyPath: ['sessionId', 'batch'] });
+      db.createObjectStore('crawlBatchMetadata', { keyPath: ['sessionId', 'batch'] }).createIndex('sessionId', 'sessionId');
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  const entries = [
+    { id: 'first', createdAt: '2026-12-01', report: { findings: ['first original evidence'] } },
+    { id: 'second', createdAt: '2026-12-02', report: { findings: ['second original evidence'] } },
+  ];
+  const head = { id: 'existing', batch: 2567, summary: { counts: { audited: 543814 } } };
+  await storageTransaction(old, ['checks', 'crawlCheckpointHeads'], 'readwrite', tx => {
+    for (const entry of entries) tx.objectStore('checks').put(entry);
+    tx.objectStore('crawlCheckpointHeads').put(head);
+  });
+  let versionChanges = 0;
+  old.onversionchange = () => { versionChanges++; old.close(); };
+  const current = await openCrawlDatabase(factory);
+  assert.equal(current.version, 4);
+  assert.equal(versionChanges, 1);
+  assert.throws(() => old.transaction('checks', 'readwrite'), { name: 'InvalidStateError' });
+  await assert.rejects(new Promise((resolve, reject) => {
+    const request = factory.open('pagegate-history', 3);
+    request.onsuccess = () => { request.result.close(); resolve(); };
+    request.onerror = () => reject(request.error);
+  }), { name: 'VersionError' });
+  const indexed = await storageTransaction(current, 'checks', 'readonly', (tx, { setResult, guard }) => {
+    const request = tx.objectStore('checks').index('createdAt').getAll();
+    request.onsuccess = guard(() => setResult(request.result));
+  });
+  assert.deepEqual(indexed, entries, 'index creation preserves and indexes the existing report bodies');
+  assert.deepEqual(await readCrawlRecord(current, 'crawlCheckpointHeads', 'existing'), head);
+  current.close();
 });
 
 test('a failed report write rolls back checkpoint and session metadata atomically', async () => {

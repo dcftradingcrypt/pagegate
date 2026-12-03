@@ -10,7 +10,7 @@ const source = await readFile(new URL('../../web/app.js', import.meta.url), 'utf
 const startup = source.lastIndexOf('\ntranslateStatic();setView(');
 assert.ok(startup > 0, 'the app startup boundary is available to the test harness');
 // Run the shipped shared modules, supplying their exports to this script VM.
-const sharedImport = /^import\s*\{([^}]+)\}\s*from\s*['"]\.\/(coverage-diagnosis|crawl-details|session-store|checkpoint-journal|session-findings|ai-findings-export)\.js['"];?\s*$/gm;
+const sharedImport = /^import\s*\{([^}]+)\}\s*from\s*['"]\.\/(coverage-diagnosis|crawl-details|session-store|checkpoint-journal|session-findings|ai-findings-export|history-identity)\.js['"];?\s*$/gm;
 const diagnosisBindings = {};
 for (const imported of source.matchAll(sharedImport)) {
   const module = await import(`../../web/${imported[2]}.js`);
