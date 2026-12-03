@@ -147,6 +147,12 @@ class ChangingMap extends Map {
 }
 
 const liveSessions = new WeakMap();
+function clearDeferredResponses(state) { state.deferredResponses.clear(); state.deferredResponsesBytes = 0; }
+function removeDeferredResponse(state, url) {
+  const entry = state.deferredResponses.get(url);
+  if (entry) { state.deferredResponses.delete(url); state.deferredResponsesBytes -= entry.bytes; }
+  return entry;
+}
 function sessionState(session) {
   const state = liveSessions.get(session);
   if (!state) throw new TypeError('Unknown crawl session. Create a live session before continuing it.');
@@ -165,6 +171,10 @@ export function createCrawlSession(input, continuation = null) {
     pendingResources: new ChangingSet(previous?.pendingResources), checkedResources: new ChangingSet(previous?.checkedResources),
     pendingSitemaps: new ChangingSet(previous?.pendingSitemaps), reviewedSitemaps: new ChangingSet(previous?.reviewedSitemaps),
     discoveryIssues: new ChangingSet(previous?.discoveryIssues), unavailable: 0, nonHtml: 0, busy: false,
+    // Only completed responses deferred by a batch limit are carried forward.
+    // Bodies are retained only for HTML still needing an audit. These bounded
+    // responses are private runtime state, never checkpoint contents.
+    deferredResponses: new Map(), deferredResponsesBytes: 0, deferredResponsesPolicy: null,
   };
   state.processedOther = new ChangingMap((previous?.processedOther ?? []).map(item => [item.url, item]), (before, after) => {
     state.unavailable += Number(after?.state === 'unavailable') - Number(before?.state === 'unavailable');
@@ -280,6 +290,10 @@ export async function scanSite(input, { signal, onProgress, continuation = null,
   if (input?.basePath === undefined && state.batch) input = { ...input, basePath: state.basePath };
   const config = normalizeConfig(input);
   if (config.startUrl !== state.startUrl || config.basePath !== state.basePath) throw new Error('Continue with the same starting URL and crawl path, or start a new scan.');
+  const deferredPolicy = JSON.stringify([config.allowPrivate, config.respectRobots, config.checkExternal, config.maxHtmlBytes, config.maxRedirects]);
+  if (state.deferredResponsesPolicy !== deferredPolicy || signal?.aborted) clearDeferredResponses(state);
+  state.deferredResponsesPolicy = deferredPolicy;
+  while (state.deferredResponses.size > config.concurrency) removeDeferredResponse(state, state.deferredResponses.keys().next().value);
   const before = { batch: state.batch, origin: state.origin, basePath: state.basePath };
   state.busy = true;
   for (const collection of state.collections) collection.reset();
@@ -289,9 +303,13 @@ export async function scanSite(input, { signal, onProgress, continuation = null,
     // A failed batch is not a committed journal entry. Preserve every identity
     // so an explicit retry starts from the last completed checkpoint.
     for (const collection of state.collections) collection.rollback();
+    clearDeferredResponses(state);
     Object.assign(state, before);
     throw error;
-  } finally { state.busy = false; }
+  } finally {
+    if (signal?.aborted || !state.pending.size) clearDeferredResponses(state);
+    state.busy = false;
+  }
 }
 
 async function scanBatch(input, config, state, { signal, onProgress, checkpointMode }) {
@@ -307,7 +325,7 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
   const releasedBodies = new WeakSet();
   const robotsCache = new Map();
   const crawlTrace = {
-    version: 1, product: 'PageGate', userAgent: 'PageGate/0.6.6', robots: [], robotsOmitted: 0, decisionsOmitted: 0,
+    version: 1, product: 'PageGate', userAgent: 'PageGate/0.6.7', robots: [], robotsOmitted: 0, decisionsOmitted: 0,
     limits: { ...ROBOTS_TRACE_LIMITS },
     crawlLimits: {
       references: SCAN_LIMITS.references, knownUrls: SCAN_LIMITS.knownUrls, evidenceBytes: BATCH_LIMITS.evidenceBytes,
@@ -436,6 +454,21 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
     result.body = '';
   }
 
+  function deferResponse(url, result) {
+    const check = result.check;
+    // A concrete HTTP response can be reused as an observation. Cancellation,
+    // check limits, denied requests and transport failures have no such status.
+    if (signal?.aborted || !Number.isInteger(check.status) || check.status < 200 || check.status > 599 || !['ok', 'broken', 'unverified'].includes(check.outcome)) return;
+    const needsBody = check.outcome === 'ok' && HTML_TYPES.has(check.contentType) && !result.truncated;
+    if (needsBody && typeof result.body !== 'string') return;
+    const body = needsBody ? result.body : '', bytes = body.length * 2;
+    if (bytes > RESPONSE_CACHE_LIMITS.maxBytes) return;
+    removeDeferredResponse(state, url);
+    while (state.deferredResponses.size && (state.deferredResponses.size >= config.concurrency || state.deferredResponsesBytes + bytes > RESPONSE_CACHE_LIMITS.maxBytes)) removeDeferredResponse(state, state.deferredResponses.keys().next().value);
+    state.deferredResponses.set(url, { bytes, batch: previous.batch + 1, check: { ...check }, body, truncated: !!result.truncated });
+    state.deferredResponsesBytes += bytes;
+  }
+
   function getCheck(url, { requireBody = false } = {}) {
     const existing = requests.get(url);
     if (existing) return existing.then((result) => {
@@ -454,7 +487,11 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
       promise = Promise.resolve(skippedCheck(url, 'check-limit'));
     } else {
       checksPerformed += 1;
-      promise = fetchUrl(url, {
+      const deferred = requireBody ? removeDeferredResponse(state, url) : null;
+      promise = deferred ? Promise.resolve({
+        check: { ...deferred.check, requestCount: 0, cacheHits: 1, reusedFromBatch: deferred.check.reusedFromBatch ?? deferred.batch },
+        body: deferred.body, truncated: deferred.truncated,
+      }) : fetchUrl(url, {
         allowPrivate: config.allowPrivate, timeoutMs: config.timeoutMs,
         maxBytes: config.maxHtmlBytes, maxRedirects: config.maxRedirects,
         signal, readMode: 'html', responseCache, beforeRequest: robotsPolicy,
@@ -479,7 +516,7 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
   }
 
   const wasProcessed = (url, asPage = true) => auditedUrls.has(url) || processedOther.has(url) || (!asPage && checkedResources.has(url));
-  function removePending(url) { pendingPageUrls.delete(url); pendingResources.delete(url); }
+  function removePending(url) { pendingPageUrls.delete(url); pendingResources.delete(url); removeDeferredResponse(state, url); }
   function finishOther(url, state, reason) {
     removePending(url); checkedResources.delete(url);
     if (!auditedUrls.has(url)) processedOther.set(url, { url, state, reason });
@@ -585,8 +622,8 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
     }
     // No await separates this guard from pages.set, so concurrent responses
     // cannot reserve more HTML/unavailable pages than the configured maximum.
-    if (['reference-limit', 'report-size-limit'].includes(stopReason)) return;
-    if (pages.size >= config.maxPages) { coverage.pageLimitReached = true; stopReason ||= 'page-limit'; return; }
+    if (['reference-limit', 'report-size-limit'].includes(stopReason)) { deferResponse(url, result); return; }
+    if (pages.size >= config.maxPages) { coverage.pageLimitReached = true; stopReason ||= 'page-limit'; deferResponse(url, result); return; }
     let parseState = successful && html ? (result.truncated ? 'truncated' : check.outcome === 'ok' ? 'complete' : 'unavailable') : successful ? 'not-html' : 'unavailable';
     let extracted = { title: '', ids: [], references: [] };
     if (parseState === 'complete') {
@@ -615,7 +652,7 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
     if (overBudget) {
       coverage.referenceLimitReached ||= overBudget === 'reference-limit';
       coverage.reportSizeLimitReached ||= overBudget === 'report-size-limit';
-      if (pages.size) { stopReason = overBudget; return; }
+      if (pages.size) { stopReason = overBudget; deferResponse(url, result); return; }
       // One oversized page cannot be retried forever without making progress.
       check.outcome = 'unverified'; check.reason = overBudget;
       pages.set(url, { url, finalUrl, status: check.status, title: '', parseState: 'unavailable', ids: [], referenceIds: [], evidenceTruncated: true, reason: overBudget });
@@ -948,7 +985,7 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
   const delta = checkpointDelta(state, previous.batch);
   if (!scopeTransition) validateChangedIdentities(state, delta);
   const report = {
-    schemaVersion: 1, kind: 'scan', toolVersion: '0.6.6',
+    schemaVersion: 1, kind: 'scan', toolVersion: '0.6.7',
     startUrl: config.startUrl, effectiveOrigin, startedAt, finishedAt: new Date().toISOString(), config,
     pages: [...pages.values()].sort((a, b) => a.url.localeCompare(b.url)),
     checks: [...checks.values()].sort((a, b) => a.requestedUrl.localeCompare(b.requestedUrl)),

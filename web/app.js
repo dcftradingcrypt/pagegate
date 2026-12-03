@@ -82,8 +82,8 @@ Object.assign(dictionary.ja,{
 Object.assign(dictionary.en,{remaining:'Remaining URLs (latest)',latestPending:'Latest queue after batch {n}, including pending page and asset requests. This list is separate from the batch report below.',showLatestPending:'View the latest remaining URLs',batchInventoryHint:'This inventory contains URLs attempted or newly discovered in this batch. The latest remaining queue is shown separately.',batchCoverageTitle:'Coverage in this batch',cumulativeOtherDetail:'{unavailable} unavailable · {nonHtml} non-HTML',checkpointOnly:'This file saves resume information; earlier batch reports are not included.',batchResultLabel:'Batch {n} · findings in this batch',sessionProgressSaving:'Batch {n} · {audited} audited so far · {pending} known pages remaining'});
 Object.assign(dictionary.ja,{remaining:'残りのURL（最新）',latestPending:'{n}回目の後に残った最新の検査待ちURLです。ページと画像などの確認待ちを含み、今回のレポートとは別に表示しています。',showLatestPending:'最新の未検査URLを見る',batchInventoryHint:'今回、取得を試みたURLと新たに見つけたURLの一覧です。最新の検査待ちURLは別に表示します。',batchCoverageTitle:'今回、どこまで調べたか',cumulativeOtherDetail:'取得できず {unavailable}・HTML以外 {nonHtml}',checkpointOnly:'このファイルは再開用の情報です。以前の各回のレポートは含みません。',batchResultLabel:'{n}回目 · 今回の指摘・改善候補',sessionProgressSaving:'{n}回目 · これまでに検査{audited}ページ · 判明済みの残り{pending}URL'});
 
-Object.assign(dictionary.en,{pendingExportHint:'Download the resume checkpoint to save the complete remaining queue.',pendingUrlState:'Awaiting check',storageBlocked:'Another older PageGate tab is preventing the history update. Close that tab and reload this page.',progressDiscovered:'URLs found in this batch',progressAudited:'Audited in this batch'});
-Object.assign(dictionary.ja,{pendingExportHint:'残りの全URLは「再開用の記録をダウンロード」で保存できます。',pendingUrlState:'確認待ち',storageBlocked:'別のタブで開いた旧版のPageGateが履歴の更新を止めています。そのタブを閉じてから、ここを再読み込みしてください。',progressDiscovered:'今回見つけたURL',progressAudited:'今回のHTML・SEO検査'});
+Object.assign(dictionary.en,{pendingExportHint:'Download the resume checkpoint to save the complete remaining queue.',pendingUrlState:'Awaiting check',storageBlocked:'Another older PageGate tab is preventing the history update. Close that tab and reload this page.',progressDiscovered:'URL candidates in this batch',progressAudited:'Audited in this batch',progressRequests:'URL checks performed',progressScopeHint:'Candidates include unfinished URLs from earlier batches and newly discovered URLs. The remaining queue can grow while new URLs are found.'});
+Object.assign(dictionary.ja,{pendingExportHint:'残りの全URLは「再開用の記録をダウンロード」で保存できます。',pendingUrlState:'確認待ち',storageBlocked:'別のタブで開いた旧版のPageGateが履歴の更新を止めています。そのタブを閉じてから、ここを再読み込みしてください。',progressDiscovered:'今回のURL候補',progressAudited:'今回のHTML・SEO検査',progressRequests:'実施したURL確認',progressScopeHint:'URL候補には前回からの続きと、新しく見つけた分を含みます。新しいURLの発見により、残りが増える場合があります。'});
 
 Object.assign(dictionary.en,{savedFindingsTitle:'Findings across saved batches',savedFindingTotals:'{errors} errors · {improvements} improvement suggestions (sum of batch counts)',savedFindingScope:'{saved} of {total} batches are saved and included. Counts may include repeated findings.',savedFindingMissing:'Results from {missing} missing batches are not included.',savedFindingUnavailable:'No saved-batch summary is available in this browser. The report below covers this batch only.',savedFindingUnknown:'Some saved batches do not have recorded finding counts.',problemBatchLabel:'Choose a batch with findings',problemBatchOption:'Batch {batch} · {errors} errors · {improvements} suggestions',openProblemBatch:'Open a batch with findings',earlierFindingsTitle:'Saved batches contain findings to review',earlierFindingsVerdict:'Across the saved batches: {errors} errors and {improvements} improvement suggestions, counting each batch separately. Open a batch with findings to review its evidence.',missingBatchesTitle:'Earlier batch results are not fully available',missingBatchesVerdict:'This batch does not establish that the whole crawl is clear. Some earlier results or finding counts are missing from this browser.',latestProgressSnapshot:'Progress and saved finding totals are current through batch {latest}. The report below shows batch {viewed}.',latestQueueFinished:'The latest saved checkpoint has no queue that can be continued.',batchErrors:'Errors in this batch',batchImprovements:'Suggestions in this batch',batchPages:'Page responses in this batch',batchUnverified:'Unverified responses in this batch'});
 Object.assign(dictionary.ja,{savedFindingsTitle:'保存した各回の指摘をまとめて確認',savedFindingTotals:'不具合 延べ{errors}件・改善候補 延べ{improvements}件',savedFindingScope:'通算{total}回のうち、保存済み{saved}回分を集計しています。同じ指摘が重複する場合があります。',savedFindingMissing:'未保存の{missing}回分の結果は、集計に含みません。',savedFindingUnavailable:'このブラウザーには、各回をまとめた保存記録がありません。下に表示するのは今回の検査結果です。',savedFindingUnknown:'指摘の件数が記録されていない回があります。',problemBatchLabel:'指摘を記録した回',problemBatchOption:'{batch}回目 · 不具合{errors}件・候補{improvements}件',openProblemBatch:'指摘のある回を開く',earlierFindingsTitle:'保存した検査結果に、確認する指摘があります',earlierFindingsVerdict:'保存した各回を合わせて、不具合は延べ{errors}件、改善候補は延べ{improvements}件です。「指摘のある回を開く」で、対象と根拠を確認してください。',missingBatchesTitle:'以前の回の結果を、すべて確認できません',missingBatchesVerdict:'今回の結果だけでは、巡回全体に指摘がないと判断できません。このブラウザーには、以前の回の結果や指摘件数が一部残っていません。',latestProgressSnapshot:'全体の進み具合と指摘の集計は、最新の保存{latest}回目までです。下のレポートは{viewed}回目の結果です。',latestQueueFinished:'最新の保存記録では、続けられる検査待ちURLはありません。',batchErrors:'今回の不具合',batchImprovements:'今回の改善候補',batchPages:'今回取得したページ',batchUnverified:'今回の通信確認不能'});
@@ -150,10 +150,15 @@ Object.assign(dictionary.en, {
   "improvementEvidence": "View HTML evidence and detailed check records",
   "improvementSearchCancelled": "Reading cancelled. Your saved results remain available.",
   "aiExportTitle": "Give the complete findings to AI",
-  "aiExportHint": "Export findings, including errors, improvements and unverified checks, with their evidence from every saved batch. The file is compressed. If your AI cannot open it, extract it and attach the JSONL file inside.",
+  "aiExportHint": "Export the latest saved findings and evidence when you press this button, including any completed current batch that is still waiting to be saved. The file is compressed. If your AI cannot open it, extract it and attach the JSONL file inside.",
   "aiExportButton": "Save all findings for AI",
   "aiExportMenuHint": "All saved findings and evidence · compressed file",
   "aiExportProgress": "Exporting {done} of {total} batches; {findings} findings written…",
+  "aiExportPreparing": "Reading the latest saved results for this crawl…",
+  "aiExportScope": "Export: {url} · through batch {batch}",
+  "aiExportMemory": "Includes {n} completed batches that are still waiting to be saved in this browser. They are identified in the file.",
+  "aiExportEmpty": "The recorded findings could not be read, so no empty file was downloaded. Your saved results are unchanged. Try reading the results again.",
+  "aiExportConflict": "This tab and the saved history contain different results for the same batch. Download the unsaved batch with “Download this batch and resume data” before reloading the saved results.",
   "aiExportCancel": "Cancel export",
   "aiExportDone": "Exported {n} findings from all {batches} batches, including {improvements} improvements.",
   "aiExportIncomplete": "Exported {n} available findings. Some batches or evidence are missing, so this is incomplete. The file’s final summary identifies the missing records.",
@@ -195,10 +200,15 @@ Object.assign(dictionary.ja, {
   "improvementEvidence": "根拠のHTML・詳しい検査記録を見る",
   "improvementSearchCancelled": "読み込みを中止しました。保存済みの結果は残っています。",
   "aiExportTitle": "結果をまとめてAIへ渡す",
-  "aiExportHint": "不具合・改善候補・未確認の指摘と、その根拠を全保存回分まとめます。圧縮ファイルで保存します。AIが圧縮ファイルを読めない場合は、解凍して中のJSONLファイルを添付してください。",
+  "aiExportHint": "押した時点の最新の保存結果から、不具合・改善候補・未確認の指摘と根拠を全回分まとめます。検査が終わって保存待ちの今回分も含めます。AIが圧縮ファイルを読めない場合は、解凍して中のJSONLファイルを添付してください。",
   "aiExportButton": "AI用に全結果を保存",
   "aiExportMenuHint": "全保存回の指摘と根拠・圧縮ファイル",
   "aiExportProgress": "全{total}回のうち {done}回分、指摘 {findings}件を書き出しています…",
+  "aiExportPreparing": "この巡回の最新の保存結果を読み込んでいます…",
+  "aiExportScope": "書き出し対象：{url} · {batch}回目まで",
+  "aiExportMemory": "ブラウザーへの保存待ちの{n}回分も含めました。ファイル内に保存待ちと記載しています。",
+  "aiExportEmpty": "記録された指摘の中身を読み出せなかったため、空のファイルは保存しませんでした。保存済みの記録は変更していません。もう一度読み込みを試してください。",
+  "aiExportConflict": "このタブと保存済みの履歴に、同じ回数で異なる結果があります。「今回の結果・再開データを保存」で未保存の今回分を残してから、保存済みの結果を開き直してください。",
   "aiExportCancel": "書き出しを中止",
   "aiExportDone": "全{batches}回分の指摘 {n}件を書き出しました（改善候補 {improvements}件）。",
   "aiExportIncomplete": "読めた指摘 {n}件を書き出しました。読めない回や不足した根拠があるため、全件ではありません。欠けた記録はファイル末尾の集計に記載しています。",
@@ -224,7 +234,12 @@ const urlLink = (url,label,cls='') => {const safe=safeUrl(url);return safe?`<a c
 const dateLabel = date => {const d=new Date(date);return Number.isFinite(d.getTime())?new Intl.DateTimeFormat(state.lang==='ja'?'ja-JP':'en-US',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).format(d):'—';};
 const ruleMap = {'http-error':['ruleHttp','fixHttp'],'server-error':['ruleServer','fixServer'],'redirect-error':['ruleRedirect','fixRedirect'],'missing-anchor':['ruleAnchor','fixAnchor'],'missing-route':['ruleRoute','fixRoute'],'critical-link-missing':['ruleCritical','fixCritical'],'asset-type-mismatch':['ruleAsset','fixAsset'],'check-unverified':['ruleUnverified','fixUnverified']};
 const findingTitle = finding => state.lang==='ja' && typeof finding.titleJa==='string' ? finding.titleJa : state.lang==='ja' && ruleMap[finding.rule] ? t(ruleMap[finding.rule][0]) : finding.title || t(ruleMap[finding.rule]?.[0] || 'issues');
-const findingFix = finding => state.lang==='ja' && typeof finding.fixJa==='string' ? finding.fixJa : state.lang==='ja' && ruleMap[finding.rule] ? t(ruleMap[finding.rule][1]) : finding.fix || t(ruleMap[finding.rule]?.[1] || 'fixUnverified');
+const findingFix = finding => {
+  if(['seo-title-duplicate','seo-description-duplicate'].includes(finding.rule))return state.lang==='ja'
+    ?'まず同じ一覧のページ送りか確認してください。ページ送りなら、タイトル・説明文が同じという理由だけで変える必要はありません。内容や目的が異なる独立したページなら、それぞれの内容が伝わる文章を検討します。各ページの正しい代表URLも確認してください。重複だけで順位の低下とは断定できません。'
+    :'First check whether these are pages in the same paginated list. Pagination can use the same titles and descriptions; this alone does not require a change. For independent pages with different purposes, consider text describing each page. Verify the correct canonical URL for each page. Repeated metadata alone does not prove a ranking penalty.';
+  return state.lang==='ja' && typeof finding.fixJa==='string' ? finding.fixJa : state.lang==='ja' && ruleMap[finding.rule] ? t(ruleMap[finding.rule][1]) : finding.fix || t(ruleMap[finding.rule]?.[1] || 'fixUnverified');
+};
 const severityLabel = severity => t(severity === 'error'?'severityError':severity === 'warning'?'severityWarning':'severityInfo');
 
 function findingDetail(entry){
@@ -1041,7 +1056,7 @@ function renderReport(){
     ${sessionView()?'':`<div class="seo-scope-bar">${icon('search')}<div><strong>${escapeHtml(scan.seoAudit?.version?t('seoScope',pluralValues(asArray(scan.seoAudit.pagesEvaluated).length)):t('seoNotChecked'))}</strong>${scan.seoAudit?.version?`<span>${escapeHtml(t('seoScopeHint'))}</span>`:''}</div>${scan.seoAudit?.version?`<button type="button" class="text-button" data-explorer="seoPages">${escapeHtml(t('seoPages'))}${icon('arrow')}</button>`:''}</div>`}
     <section class="report-workbench" id="report-workbench" aria-label="${escapeHtml(t('issues'))}"></section>
     ${sessionView()?'':renderCoverage(scan,base)}`;
-  renderWorkbench();
+  renderWorkbench();renderAiExportStatus();
 }
 function metric(value,label,iconName){if(['sessionAllMetric','batchImprovements','improvements'].includes(label))return improvementMetric(value,label,progressOf(currentScan())?.sessionId||'');return `<div class="metric">${icon(iconName)}<div class="metric-number">${number(value)}</div><div class="metric-label">${escapeHtml(t(label))}</div></div>`;}
 function renderEmptyReport(message=''){
@@ -1054,10 +1069,10 @@ const IMPROVEMENT_PAGE_SIZE = 50;
 const improvementGuidance = {
   'seo-title-missing':['ページのタイトルが設定されていません。','検索結果やブラウザーのタブで、何のページか伝わりにくくなります。'],
   'seo-title-multiple':['1つのページに複数のタイトルが設定されています。','テーマとSEO設定などが重なって出力していないか確認が必要です。'],
-  'seo-title-duplicate':['複数のページに同じタイトルが付いています。','内容が違うページを、検索結果やタブから見分けにくくなります。'],
+  'seo-title-duplicate':['複数のページに同じタイトルが付いています。','別の内容のページか、同じ一覧の続きかを確認する候補です。一覧のページ送りでは、タイトルが同じでも構いません。'],
   'seo-description-missing':['ページの説明文が設定されていません。','検索結果に伝えたい要約を指定する余地があります。説明文がなくても検索エンジンが本文から要約する場合があります。'],
   'seo-description-multiple':['1つのページに複数の説明文が設定されています。','どの説明文を使う意図なのか、出力元の重複を確認してください。'],
-  'seo-description-duplicate':['複数のページで同じ説明文が使われています。','内容が違うページには、それぞれの特徴が伝わる説明文を用意する余地があります。'],
+  'seo-description-duplicate':['複数のページで同じ説明文が使われています。','別の内容のページか、同じ一覧の続きかを確認する候補です。一覧のページ送りでは、説明文が同じでも構いません。'],
   'seo-canonical-missing':['検索エンジンへ伝える代表URLの指定がありません。','似た内容のURLが複数ある場合に、どれを代表にするか確認するための候補です。指定がないだけで不具合とは限りません。'],
   'seo-canonical-invalid':['代表URLの指定を正しいURLとして読めませんでした。','意図した代表ページを検索エンジンへ伝えられない可能性があります。'],
   'seo-canonical-conflict':['代表URLの指定が複数あり、行き先が食い違っています。','テーマ・SEO設定・HTTPヘッダーのうち、どこから異なる指定が出ているか確認が必要です。'],
@@ -1101,7 +1116,7 @@ function renderImprovementsFrame(){
   const batches=asArray(view.metadata?.batches).length;
   $('#report-label').hidden=false;
   $('#report-label').innerHTML=`${icon('file')}<span>${escapeHtml(t('improvementSavedScope'))}${view.metadata?.startUrl?` · ${escapeHtml(displaySite(view.metadata.startUrl))}`:''}</span>`;
-  $('#report-content').innerHTML=`<section class="improvement-intro"><div><div class="eyebrow">${escapeHtml(t('improvementTab'))}</div><h2>${escapeHtml(t('improvementHeading'))}</h2><p>${escapeHtml(t('improvementExplanation'))}</p></div><div class="improvement-total"><strong>${number(total)}</strong><span>${escapeHtml(t('improvementTotalLabel'))}</span><small>${escapeHtml(view.sessionId&&!view.metadata?.singleReport?t('improvementAllBatches',{n:number(batches)}):t('improvementSingleReport'))}</small>${view.sessionId&&!view.metadata?.singleReport?`<button type="button" class="text-button" data-open-improvements="${escapeHtml(view.sessionId)}">${escapeHtml(t('refreshImprovements'))}</button>`:''}</div></section><section class="improvement-export"><div><h3>${escapeHtml(t('aiExportTitle'))}</h3><p>${escapeHtml(t('aiExportHint'))}</p></div><button type="button" class="button primary" data-export-ai>${icon('download')}${escapeHtml(t('aiExportButton'))}</button><div id="ai-export-status" role="status" aria-live="polite"></div></section><section class="report-workbench" id="report-workbench" aria-label="${escapeHtml(t('improvementTab'))}"></section>`;
+  $('#report-content').innerHTML=`<section class="improvement-intro"><div><div class="eyebrow">${escapeHtml(t('improvementTab'))}</div><h2>${escapeHtml(t('improvementHeading'))}</h2><p>${escapeHtml(t('improvementExplanation'))}</p></div><div class="improvement-total"><strong>${number(total)}</strong><span>${escapeHtml(t('improvementTotalLabel'))}</span><small>${escapeHtml(view.sessionId&&!view.metadata?.singleReport?t('improvementAllBatches',{n:number(batches)}):t('improvementSingleReport'))}</small>${view.sessionId&&!view.metadata?.singleReport?`<button type="button" class="text-button" data-open-improvements="${escapeHtml(view.sessionId)}">${escapeHtml(t('refreshImprovements'))}</button>`:''}</div></section><section class="improvement-export"><div><h3>${escapeHtml(t('aiExportTitle'))}</h3><p>${escapeHtml(t('aiExportHint'))}</p></div><button type="button" class="button primary" data-export-ai>${icon('download')}${escapeHtml(t('aiExportButton'))}</button></section><section class="report-workbench" id="report-workbench" aria-label="${escapeHtml(t('improvementTab'))}"></section>`;
   renderImprovementsWorkbench();renderAiExportStatus();
 }
 function renderImprovementsWorkbench(){
@@ -1232,23 +1247,87 @@ function renderImprovementDetail(entry){
   const copy=describeImprovement(entry),f=entry.finding;
   return `<div class="improvement-readable"><span class="pill neutral">${escapeHtml(priorityLabel(f))}</span><h2>${escapeHtml(copy.problem)}</h2><dl><div><dt>${escapeHtml(t('improvementWhy'))}</dt><dd>${escapeHtml(copy.why)}</dd></div><div><dt>${escapeHtml(t('improvementWhere'))}</dt><dd>${urlLink(f.targetUrl,f.targetUrl)}${f.sourceUrl&&f.sourceUrl!==f.targetUrl?`<p>${urlLink(f.sourceUrl,f.sourceUrl)}</p>`:''}<small>${escapeHtml(t('sessionEvidenceBatch',{n:number(entry.batch)}))}</small></dd></div><div><dt>${escapeHtml(t('improvementAction'))}</dt><dd>${escapeHtml(copy.action)}</dd></div></dl><button type="button" class="button primary" data-copy-brief="${escapeHtml(entry.key)}">${icon('copy')}${escapeHtml(t('copyFix'))}</button></div><details class="improvement-evidence"><summary>${escapeHtml(t('improvementEvidence'))}</summary>${renderIssueDetail(entry).replace('data-crawl-details=',`data-improvement-crawl="${escapeHtml(entry.key)}" data-crawl-details=`)}</details>`;
 }
-function aiExportMessage(summary){return t(summary.complete?'aiExportDone':'aiExportIncomplete',{n:number(summary.findings),batches:number(summary.scannedBatches),improvements:number(summary.byType?.improvement||0)});}
+// Export takes its own fresh snapshot. The reader's snapshot intentionally
+// stays fixed while the user searches or pages through earlier findings.
+async function aiExportContext({sessionId,report,pendingReport},signal){
+  const options={...state.storageOptions,signal},memory=new Map();
+  let metadata,db;
+  if(sessionId){
+    db=await openHistoryDb();
+    metadata=await completeImprovementMetadata(await readCrawlRecord(db,'crawlSessions',sessionId,options),signal);
+  }
+  const candidates=new Map();
+  for(const original of [pendingReport,report]){
+    const scan=scanOf(original),progress=progressOf(scan);
+    if(!scan||(progress?.sessionId||null)!==sessionId)continue;
+    const batch=progress?.batch||1;
+    if(!candidates.has(batch))candidates.set(batch,{original,scan,pending:original===pendingReport});
+  }
+  if(!metadata){
+    const candidate=[...candidates.values()][0];
+    if(!candidate)throw new Error(t('resumeUnavailable'));
+    // A disappeared saved index cannot be represented as an all-results file
+    // merely because a single report happens to remain open in memory.
+    if(sessionId&&state.sessions.some(item=>item.id===sessionId))throw new Error(t('improvementIndexIncomplete'));
+    metadata=singleImprovementMetadata(candidate.scan);
+    metadata={...metadata,batches:[],findingTotals:{improvements:0}};
+  }
+  if(metadata.indexIncomplete)throw new Error(t('improvementIndexIncomplete'));
+  const byBatch=new Map(asArray(metadata.batches).map(item=>[item.batch,{...item,source:'saved'}]));
+  let improvements=metadata.findingTotals?.improvements;
+  if(!Number.isSafeInteger(improvements)||improvements<0)improvements=undefined;
+  for(const [batch,candidate] of candidates){
+    const previous=byBatch.get(batch);
+    if(stripHash(candidate.scan.startUrl)!==stripHash(metadata.startUrl))continue;
+    if(previous){
+      const commitId=batchCommitIds.get(candidate.original);
+      // The same number may belong to another tab's different result. Do not
+      // silently replace its saved evidence or discard an unsaved conflicting run.
+      const conflict=candidate.pending?(!commitId||previous.commitId!==commitId):commitId&&previous.commitId&&previous.commitId!==commitId;
+      if(conflict)throw Object.assign(new Error(t('aiExportConflict')),{code:'PAGEGATE_EXPORT_CONFLICT'});
+      const saved=await readCrawlRecord(db,'crawlBatches',[sessionId,batch],options);
+      if(saved?.report)continue;
+    }
+    const findings=asArray(candidate.scan.findings),count=findings.filter(isImprovement).length;
+    memory.set(batch,{sessionId:sessionId||'report',batch,report:candidate.original});
+    byBatch.set(batch,{batch,source:'memory',findings:findings.length,improvements:count});
+    if(improvements!==undefined){
+      if(previous&&!Number.isSafeInteger(previous.improvements))improvements=undefined;
+      else improvements+=count-(previous?.improvements||0);
+    }
+  }
+  const batches=[...byBatch.values()].sort((a,b)=>a.batch-b.batch);
+  if(!batches.length)throw new Error(t('resumeUnavailable'));
+  return {sessionId:sessionId||'report',startUrl:metadata.startUrl,batches,expectedTotals:{improvements},readBatch:async batch=>{
+    if(signal.aborted)throw Object.assign(new Error('Cancelled'),{name:'AbortError'});
+    if(memory.has(batch))return memory.get(batch);
+    return readCrawlRecord(db,'crawlBatches',[sessionId,batch],options);
+  }};
+}
+function aiExportMessage(summary){
+  const message=t(summary.complete?'aiExportDone':'aiExportIncomplete',{n:number(summary.findings),batches:number(summary.scannedBatches),improvements:number(summary.byType?.improvement||0)});
+  return message+(summary.unsavedBatches?.length?' '+t('aiExportMemory',{n:number(summary.unsavedBatches.length)}):'');
+}
 function renderAiExportStatus(){
-  const task=state.aiExport,target=$('#ai-export-status');if(!target||!task)return;
-  target.innerHTML=task.running?`<p>${escapeHtml(t('aiExportProgress',{done:number(task.progress?.scannedBatches||0),total:number(task.totalBatches||0),findings:number(task.progress?.findings??task.progress?.findingCount??0)}))}</p><button type="button" class="button secondary small" data-cancel-ai>${escapeHtml(t('aiExportCancel'))}</button>`:task.error?`<p role="alert">${escapeHtml(task.error)}</p>`:task.summary?`<p>${escapeHtml(aiExportMessage(task.summary))}</p>`:'';
+  const task=state.aiExport,target=$('#ai-export-status');if(!target)return;
+  target.hidden=!task;if(!task){target.innerHTML='';return;}
+  const scope=task.startUrl?`<p class="tiny-label">${escapeHtml(t('aiExportScope',{url:displaySite(task.startUrl),batch:number(task.lastBatch)}))}</p>`:'';
+  target.innerHTML=scope+(task.running?`<p>${escapeHtml(task.preparing?t('aiExportPreparing'):t('aiExportProgress',{done:number(task.progress?.scannedBatches||0),total:number(task.totalBatches||0),findings:number(task.progress?.findings??task.progress?.findingCount??0)}))}</p><button type="button" class="button secondary small" data-cancel-ai>${escapeHtml(t('aiExportCancel'))}</button>`:task.error?`<p role="alert">${escapeHtml(task.error)}</p>`:task.summary?`<p>${escapeHtml(aiExportMessage(task.summary))}</p>`:'');
 }
 async function exportAiResults(){
   $('#export-menu').open=false;
   if(state.aiExport?.running)return;
-  if(!state.improvements?.metadata)await openImprovements();
-  const view=state.improvements;if(!view?.metadata)return;
-  if(view.metadata.indexIncomplete){state.aiExport={running:false,error:t('improvementIndexIncomplete')};renderAiExportStatus();return;}
-  const controller=new AbortController();const task={running:true,controller,totalBatches:view.metadata.batches.length,progress:null,error:null,summary:null};state.aiExport=task;renderAiExportStatus();
+  // Capture the explicit history selection before any await, including while
+  // that view is loading and state.report still belongs to the previous crawl.
+  const target={sessionId:state.explorer==='improvements'&&state.improvements?state.improvements.sessionId:progressOf(currentScan())?.sessionId||null,report:state.report,pendingReport:state.pendingSave?.report};
+  const controller=new AbortController();const task={running:true,preparing:true,controller,totalBatches:0,progress:null,error:null,summary:null};state.aiExport=task;renderAiExportStatus();
   try{
-    const result=await exportAiFindings({sessionId:view.sessionId||'report',startUrl:view.metadata.startUrl,batches:view.metadata.batches,readBatch:improvementReader(view,controller.signal),signal:controller.signal,kind:'all',expectedTotals:{improvements:view.metadata.findingTotals?.improvements},describeFinding:(finding,{scan,batch,index})=>describeImprovement({finding,scan,batch,index}),onProgress:progress=>{task.progress=progress;renderAiExportStatus();}});
+    const context=await aiExportContext(target,controller.signal);
+    task.preparing=false;task.totalBatches=context.batches.length;task.startUrl=context.startUrl;task.lastBatch=context.batches.at(-1).batch;renderAiExportStatus();
+    const result=await exportAiFindings({...context,signal:controller.signal,kind:'all',describeFinding:(finding,{scan,batch,index})=>describeImprovement({finding,scan,batch,index}),onProgress:progress=>{task.progress=progress;renderAiExportStatus();}});
     if(controller.signal.aborted)return;
     saveBlob(result.blob,result.filename);task.summary=result.summary;notify(aiExportMessage(result.summary),!result.summary.complete);
-  }catch(error){task.error=error.name==='AbortError'?t('aiExportCancelled'):error.code==='PAGEGATE_EXPORT_TOO_LARGE'?t('aiExportTooLarge'):error.code==='PAGEGATE_EXPORT_COMPRESSION_UNAVAILABLE'?t('aiExportUnsupported'):error.message||t('downloadError');}
+  }catch(error){task.error=error.name==='AbortError'?t('aiExportCancelled'):error.code==='PAGEGATE_EXPORT_EMPTY'?t('aiExportEmpty'):error.code==='PAGEGATE_EXPORT_TOO_LARGE'?t('aiExportTooLarge'):error.code==='PAGEGATE_EXPORT_COMPRESSION_UNAVAILABLE'?t('aiExportUnsupported'):error.message||t('downloadError');}
   finally{task.running=false;renderAiExportStatus();}
 }
 
@@ -1437,7 +1516,9 @@ async function importReport(report,{label=''}={}){
             if(diagnostics!==existing.coverageDiagnostics||crawlDiagnostics!==existing.crawlDiagnostics){kept={...existing,coverageDiagnostics:diagnostics,...(crawlDiagnostics?{crawlDiagnostics}:{})};write=true;}
           }
           if(write){const saved={...kept};if(kept.continuation)saved.crawlProgress=progressSummary(kept.continuation);delete saved.continuation;delete saved.continuationDelta;delete saved.savedCrawl;batches.put({...record,sessionId:bundle.sessionId,batch,createdAt:record?.createdAt||kept.finishedAt||new Date().toISOString(),report:saved});}
-          metadata.set(batch,{batch,finishedAt:kept.finishedAt,pages:kept.coverage.pagesFetched,audited:kept.seoAudit?.pagesEvaluated?.length||0,errors:kept.findings.filter(f=>f.severity==='error').length,improvements:kept.findings.filter(isImprovement).length});finish();
+          // Re-importing unchanged evidence must retain its committed identity.
+          // A newly supplied replacement does not inherit that identity.
+          metadata.set(batch,{...(kept===existing?metadata.get(batch):{}),batch,finishedAt:kept.finishedAt,pages:kept.coverage.pagesFetched,audited:kept.seoAudit?.pagesEvaluated?.length||0,errors:kept.findings.filter(f=>f.severity==='error').length,improvements:kept.findings.filter(isImprovement).length,findings:kept.findings.length,unverified:kept.coverage.unverified,checks:kept.coverage.checksPerformed});finish();
         });
       }
       finish();
@@ -1687,7 +1768,7 @@ function renderProgress(){
   const progressUrl=p.url||scanOf(job.report)?.startUrl||(state.running?t('waitingPage'):'');
   const title=job.state==='saving'?t('batchSaving'):job.state==='done'?t('scanDone'):job.state==='cancelled'?t('scanCancelled'):job.state==='error'?t('scanFailed'):phase==='baseline'?t('scanBaseline'):phase==='starting'?t('scanStarting'):stage==='discovering'?t('discoveryWorking'):t('scanCurrent');
   const count=value=>Number.isInteger(value)&&value>=0?number(value):'—';
-  panel.innerHTML=`<div class="progress-heading">${state.running?'<span class="spinner"></span>':`<span class="pill ${job.state==='error'?'error':job.state==='cancelled'?'warning':'success'}">${icon(job.state==='error'?'alert':job.state==='cancelled'?'clock':'check')}</span>`}<div><h2>${escapeHtml(title)}</h2><p>${escapeHtml(job.state==='saving'?t(state.stopRequested?'stoppingSaveHint':'savingHint'):job.state==='cancelled'?t('cancelledHint'):job.state==='done'?t('scanDone'):t('progressScopeHint'))}</p></div>${state.running?`<button class="button danger small" type="button" data-cancel ${state.cancelling?'disabled':''}>${icon('stop')}${escapeHtml(t(state.cancelling?'cancelling':'cancelCheck'))}</button>`:job.report?`<button class="button secondary small" type="button" data-view="report">${escapeHtml(t('viewResults'))}</button>`:''}</div><div class="progress-stats discovery-progress-stats"><div><strong>${count(p.discoveredPages)}</strong><span>${escapeHtml(t('progressDiscovered'))}</span></div><div><strong>${count(p.auditedPages)}</strong><span>${escapeHtml(t('progressAudited'))}</span></div><div><strong>${count(p.checks)}</strong><span>${escapeHtml(t('progressRequests'))}</span></div></div>${state.running?`<div class="discovery-progress-stage"><span>${icon(stage==='discovering'?'search':'file')}${escapeHtml(t(stage==='discovering'?'discoveryStage':'auditStage'))}</span><span>${escapeHtml(t('progressSitemaps'))}: <b>${count(p.sitemapsRead)}</b></span></div>`:''}${progressUrl?`<div class="progress-url">${escapeHtml(progressUrl)}</div>`:''}${job.error?`<p class="progress-note">${escapeHtml(job.error)}</p>`:''}${state.running&&state.checkpoint?`<p class="progress-note">${escapeHtml(t('sessionProgressSaving',{n:number((state.checkpoint.batch||0)+(job.state==='saving'?0:1)),audited:number(p.cumulativeAuditedPages??state.checkpoint.counts?.audited??0),pending:number(p.pendingPages??state.checkpoint.counts?.pending??0)}))}</p>`:''}${state.running?'<div class="progress-indicator"></div>':''}`;
+  panel.innerHTML=`<div class="progress-heading">${state.running?'<span class="spinner"></span>':`<span class="pill ${job.state==='error'?'error':job.state==='cancelled'?'warning':'success'}">${icon(job.state==='error'?'alert':job.state==='cancelled'?'clock':'check')}</span>`}<div><h2>${escapeHtml(title)}</h2><p>${escapeHtml(job.state==='saving'?t(state.stopRequested?'stoppingSaveHint':'savingHint'):job.state==='cancelled'?t('cancelledHint'):job.state==='done'?t('scanDone'):t('progressScopeHint'))}</p></div>${state.running?`<button class="button danger small" type="button" data-cancel ${state.cancelling?'disabled':''}>${icon('stop')}${escapeHtml(t(state.cancelling?'cancelling':'cancelCheck'))}</button>`:job.report?`<button class="button secondary small" type="button" data-view="report">${escapeHtml(t('viewResults'))}</button>`:''}</div><div class="progress-stats discovery-progress-stats"><div><strong>${count(p.discoveredPages)}</strong><span>${escapeHtml(t('progressDiscovered'))}</span></div><div><strong>${count(p.auditedPages)}</strong><span>${escapeHtml(t('progressAudited'))}</span></div><div><strong>${count(p.checksPerformed)}</strong><span>${escapeHtml(t('progressRequests'))}</span></div></div>${state.running?`<div class="discovery-progress-stage"><span>${icon(stage==='discovering'?'search':'file')}${escapeHtml(t(stage==='discovering'?'discoveryStage':'auditStage'))}</span><span>${escapeHtml(t('progressSitemaps'))}: <b>${count(p.sitemapsRead)}</b></span></div>`:''}${progressUrl?`<div class="progress-url">${escapeHtml(progressUrl)}</div>`:''}${job.error?`<p class="progress-note">${escapeHtml(job.error)}</p>`:''}${state.running&&state.checkpoint?`<p class="progress-note">${escapeHtml(t('sessionProgressSaving',{n:number((state.checkpoint.batch||0)+(job.state==='saving'?0:1)),audited:number(p.cumulativeAuditedPages??state.checkpoint.counts?.audited??0),pending:number(p.pendingPages??state.checkpoint.counts?.pending??0)}))}</p>`:''}${state.running?'<div class="progress-indicator"></div>':''}`;
 }
 
 function markdownSafe(value){return String(value??'').replace(/([\\`*_{}\[\]<>])/g,'\\$1').replace(/\r?\n/g,' ');}
@@ -1880,7 +1961,7 @@ async function detectLocalMode(){
         if(response.ok&&response.headers.get('content-type')?.includes('application/json')){
           const result=await response.json();
           if(result.mode==='hosted'||result.mode==='local'&&typeof result.token==='string'){
-            state.mode=result.mode;state.token=result.token||null;$('#version-label').textContent=result.version||'0.6.6';
+            state.mode=result.mode;state.token=result.token||null;$('#version-label').textContent=result.version||'0.6.7';
             for(const [key,id] of [['maxPages','max-pages'],['maxChecks','max-checks']]){const limit=result.limits?.[key];if(Number.isInteger(limit)&&limit>0){$(`#${id}`).max=String(limit);$(`#${id}`).value=String(Math.min(Number($(`#${id}`).value),limit));}}
             connected=true;break;
           }

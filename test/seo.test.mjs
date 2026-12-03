@@ -79,6 +79,171 @@ test('duplicate metadata identifies all affected distinct pages but excludes red
   assert.equal(analyzeSeo(scan).filter((finding) => finding.rule === 'seo-description-duplicate').length, 2);
 });
 
+test('self-canonical numbered pagination with explicit rel links may share titles and descriptions', () => {
+  const scan = report(), first = '/en/genres/g1_2.html', next = '/en/genres/g1_3.html';
+  page(scan, first, document({ canonical: origin + first, head: `<link rel="next" href="${next}">` }));
+  page(scan, next, document({ canonical: origin + next, head: `<link rel="prev" href="${first}">` }));
+  assert.ok(!rules(scan).some(rule => rule.endsWith('-duplicate')));
+  assert.equal(scan.references.length, 0, 'pagination metadata must not add requests to the crawl link budget');
+  assert.equal(scan.pages[0].seo.paginationLinks[0].evidence, 'rel');
+  assert.equal(scan.pages[0].seo.paginationLinks[0].resolvedUrl, origin + next);
+  assert.equal(scan.pages[0].seo.canonicals[0].resolvedUrl, origin + first);
+  assert.equal(scan.pages[1].seo.canonicals[0].resolvedUrl, origin + next);
+});
+
+test('classed or labeled numeric navigation proves filename and query pagination including page one', () => {
+  const cases = [
+    ['/en/genres/g1_2.html', '/en/genres/g1_3.html', '2', '3'],
+    ['/en/genres/g1.html', '/en/genres/g1_2.html', '1', '2'],
+    ['/en/list?category=games&page=2', '/en/list?category=games&page=3', '2', '3'],
+    ['/en/list?category=games', '/en/list?category=games&paged=2', '1', '2']
+  ];
+  for (const [first, next, firstNumber, nextNumber] of cases) {
+    const scan = report();
+    page(scan, first, document({ canonical: origin + first, body: `<h1>List</h1><nav aria-label="Page navigation"><a href="${next}">${nextNumber}</a></nav>` }));
+    page(scan, next, document({ canonical: origin + next, body: `<h1>List</h1><div class="wp-pagenavi"><a href="${first}">${firstNumber}</a></div>` }));
+    assert.ok(!rules(scan).some(rule => rule.endsWith('-duplicate')), first);
+    assert.equal(scan.pages[0].seo.paginationLinks[0].evidence, 'navigation');
+  }
+});
+
+test('Japanese labeled previous and next navigation proves directory pagination', () => {
+  const scan = report(), first = '/blog/', next = '/blog/page/2/';
+  page(scan, first, document({ lang: 'ja', canonical: origin + first, body: `<h1>一覧</h1><nav aria-label="ページ送り"><a href="${next}">次のページ</a></nav>` }));
+  page(scan, next, document({ lang: 'ja', canonical: origin + next, body: `<h1>一覧</h1><nav aria-label="ページ送り"><a href="${first}">前のページ</a></nav>` }));
+  assert.ok(!rules(scan).some(rule => rule.endsWith('-duplicate')));
+});
+
+test('ordinary numbered articles remain duplicate findings without proven pagination', () => {
+  const scan = report();
+  for (const [path, target] of [['/articles/guide_2.html', '/articles/guide_3.html'], ['/articles/guide_3.html', '/articles/guide_2.html']]) {
+    page(scan, path, document({ canonical: origin + path, body: `<h1>Article</h1><div class="related-posts"><a href="${target}">3</a></div>` }));
+  }
+  assert.equal(analyzeSeo(scan).filter(finding => finding.rule === 'seo-title-duplicate').length, 2);
+  assert.equal(analyzeSeo(scan).filter(finding => finding.rule === 'seo-description-duplicate').length, 2);
+  assert.ok(scan.pages.every(page => page.seo.paginationLinks.length === 0));
+
+  const nextArticles = report();
+  page(nextArticles, '/articles/123/', document({ canonical: `${origin}/articles/123/`, head: '<link rel="next" href="/articles/124/">' }));
+  page(nextArticles, '/articles/124/', document({ canonical: `${origin}/articles/124/`, head: '<link rel="prev" href="/articles/123/">' }));
+  assert.equal(analyzeSeo(nextArticles).filter(finding => finding.rule === 'seo-title-duplicate').length, 2, 'adjacent article IDs are not a supported page-number family');
+});
+
+test('article navigation and negated pagination classes never prove a numbered series', () => {
+  const cases = [
+    { name: 'bare body rel', markup: (target, relation) => `<a rel="${relation}" href="${target}">Next</a>` },
+    { name: 'article navigation label', markup: (target, relation) => `<nav aria-label="Article navigation"><a rel="${relation}" href="${target}">${relation === 'next' ? 'Next' : 'Previous'} article</a></nav>` },
+    { name: 'article label overrides page-number child', markup: (target, relation, number) => `<nav aria-label="Article navigation"><a class="page-numbers" rel="${relation}" href="${target}">${number}</a></nav>` },
+    { name: 'article text overrides pagination class', markup: (target, relation) => `<nav class="pagination"><a rel="${relation}" href="${target}">${relation === 'next' ? 'Next' : 'Previous'} article</a></nav>` },
+    ...['no-pagination', 'not-pagination', 'non-pagination', 'pagination-disabled'].map(className => ({ name: className, markup: (target, _relation, number) => `<section class="${className}"><h2>Related articles</h2><a href="${target}">${number}</a></section>` }))
+  ];
+  for (const { name, markup } of cases) {
+    const scan = report();
+    for (const number of [2, 3]) {
+      const path = `/articles/story_${number}.html`, target = `/articles/story_${number === 2 ? 3 : 2}.html`;
+      page(scan, path, document({ canonical: origin + path, body: `<h1>Independent story ${number}</h1>${markup(target, number === 2 ? 'next' : 'prev', number === 2 ? 3 : 2)}` }));
+    }
+    assert.equal(analyzeSeo(scan).filter(finding => finding.rule.endsWith('-duplicate')).length, 4, name);
+    assert.ok(scan.pages.every(page => page.seo.paginationLinks.length === 0), name);
+  }
+});
+
+test('hidden, inert, and aria-hidden pagination is not evidence for suppressing duplicate findings', () => {
+  for (const attribute of ['hidden', 'inert', 'aria-hidden="true"']) {
+    const scan = report();
+    for (const number of [2, 3]) {
+      const path = `/articles/story_${number}.html`, target = `/articles/story_${number === 2 ? 3 : 2}.html`;
+      page(scan, path, document({ canonical: origin + path, body: `<h1>Independent story ${number}</h1><section ${attribute}><nav class="pagination"><a href="${target}">${number === 2 ? 3 : 2}</a></nav></section>` }));
+    }
+    assert.equal(analyzeSeo(scan).filter(finding => finding.rule.endsWith('-duplicate')).length, 4, attribute);
+    assert.ok(scan.pages.every(page => page.seo.paginationLinks.length === 0), attribute);
+  }
+});
+
+test('head next and previous links on numbered filenames require matching unambiguous main headings', () => {
+  for (const bodies of [
+    ['<h1>A story about cats</h1>', '<h1>A story about dogs</h1>'],
+    ['<p>No main heading</p>', '<p>No main heading</p>'],
+    ['<h1>Stories</h1><h1>Related</h1>', '<h1>Stories</h1><h1>Related</h1>']
+  ]) {
+    const scan = report();
+    page(scan, '/articles/story_2.html', document({ canonical: `${origin}/articles/story_2.html`, head: '<link rel="next" href="/articles/story_3.html">', body: bodies[0] }));
+    page(scan, '/articles/story_3.html', document({ canonical: `${origin}/articles/story_3.html`, head: '<link rel="prev" href="/articles/story_2.html">', body: bodies[1] }));
+    assert.equal(analyzeSeo(scan).filter(finding => finding.rule.endsWith('-duplicate')).length, 4, bodies.join(' / '));
+  }
+});
+
+test('visible pagination context still permits body next and previous links', () => {
+  const scan = report();
+  for (const number of [2, 3]) {
+    const path = `/en/genres/g1_${number}.html`, target = `/en/genres/g1_${number === 2 ? 3 : 2}.html`;
+    page(scan, path, document({ canonical: origin + path, body: `<h1>Genre list</h1><nav class="pagination"><a rel="${number === 2 ? 'next' : 'prev'}" href="${target}">${number === 2 ? 'Next' : 'Previous'} page</a></nav>` }));
+  }
+  assert.ok(!rules(scan).some(rule => rule.endsWith('-duplicate')));
+});
+
+test('independent categories or articles sharing pagination metadata are still reviewed', () => {
+  const scan = report();
+  for (const category of ['g1', 'g2']) for (const number of [2, 3]) {
+    const path = `/en/genres/${category}_${number}.html`, other = `/en/genres/${category}_${number === 2 ? 3 : 2}.html`;
+    page(scan, path, document({ canonical: origin + path, body: `<h1>List</h1><div class="pagination"><a href="${other}">${number === 2 ? 3 : 2}</a></div>` }));
+  }
+  assert.equal(analyzeSeo(scan).filter(finding => finding.rule === 'seo-title-duplicate').length, 4);
+  const mixed = report();
+  page(mixed, '/list?page=2', document({ canonical: `${origin}/list?page=2`, head: '<link rel="next" href="/list?page=3">' }));
+  page(mixed, '/list?page=3', document({ canonical: `${origin}/list?page=3`, head: '<link rel="prev" href="/list?page=2">' }));
+  page(mixed, '/independent-article', document({ canonical: `${origin}/independent-article` }));
+  assert.equal(analyzeSeo(mixed).filter(finding => finding.rule === 'seo-title-duplicate').length, 3, 'one pagination pair must not hide an unrelated duplicate');
+});
+
+test('pagination exceptions preserve language, origin, and non-pagination query boundaries', () => {
+  const cases = [
+    { first: '/en/list?page=2', next: '/ja/list?page=3', firstLang: 'en', nextLang: 'ja' },
+    { first: '/list?page=2', next: '/list?page=3', firstLang: 'en', nextLang: 'ja' },
+    { first: '/list?page=2&category=a', next: '/list?page=3&category=b' },
+    { first: '/list?page=2&sort=newest', next: '/list?page=3&sort=oldest' },
+    { first: '/list?page=2', next: 'https://other.test/list?page=3' },
+    { first: '/list?page=2', next: '/list?page=3', firstLang: '', nextLang: '' }
+  ];
+  for (const { first, next, firstLang = 'en', nextLang = 'en' } of cases) {
+    const scan = report();
+    page(scan, first, document({ lang: firstLang, canonical: new URL(first, origin).href, head: `<link rel="next" href="${next}">` }));
+    page(scan, next, document({ lang: nextLang, canonical: new URL(next, origin).href, head: `<link rel="prev" href="${first}">` }));
+    assert.equal(analyzeSeo(scan).filter(finding => finding.rule === 'seo-title-duplicate').length, 2, `${first} → ${next} (${firstLang}/${nextLang})`);
+  }
+});
+
+test('old reports without pagination evidence retain qualified manual-review findings', () => {
+  const scan = report();
+  for (const number of [2, 3]) {
+    const path = `/en/genres/g1_${number}.html`;
+    const record = page(scan, path, document({ canonical: origin + path }));
+    delete record.seo.paginationLinks; delete record.seo.paginationLinksTruncated;
+  }
+  const duplicates = analyzeSeo(scan).filter(finding => finding.rule.endsWith('-duplicate'));
+  assert.equal(duplicates.length, 4);
+  assert.ok(duplicates.every(finding => /paginated sequence may share/u.test(finding.fix) && /ページ送りではタイトル・説明文を共通/u.test(finding.fixJa)));
+});
+
+test('pagination metadata exceptions do not suppress conflicting or missing canonical findings', () => {
+  const scan = report(), first = '/en/genres/g1_2.html', next = '/en/genres/g1_3.html';
+  page(scan, first, document({ canonical: origin + first, head: `<link rel="canonical" href="${origin}/other"><link rel="next" href="${next}">` }));
+  page(scan, next, document({ canonical: null, head: `<link rel="prev" href="${first}">` }));
+  const found = rules(scan);
+  assert.ok(!found.some(rule => rule.endsWith('-duplicate')));
+  assert.ok(found.includes('seo-canonical-conflict'));
+  assert.ok(found.includes('seo-canonical-missing'));
+});
+
+test('pagination evidence is bounded and preserves explicit next links after a long numeric pager', () => {
+  const numeric = Array.from({ length: 100 }, (_, index) => `<a href="/en/list?page=${index + 1}">${index + 1}</a>`).join('');
+  const extracted = extractPage(document({ body: `<h1>List</h1><nav class="pagination">${numeric}<a rel="next" href="/en/list?page=2">Next</a></nav>` }), { url: `${origin}/en/list?page=1` });
+  assert.equal(extracted.seo.paginationLinks.length, 32);
+  assert.equal(extracted.seo.paginationLinksTruncated, true);
+  assert.ok(extracted.seo.paginationLinks.some(link => link.evidence === 'rel' && link.relation === 'next'));
+  assert.equal(extracted.references.length, 101, 'existing navigation links remain ordinary crawl references without duplicate metadata entries');
+});
+
 test('large duplicate groups retain every finding with bounded examples and the true affected count', () => {
   const makeGroup = (count) => {
     const scan = report();

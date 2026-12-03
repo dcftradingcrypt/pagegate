@@ -3,7 +3,7 @@ import { diagnoseCoverage, summarizeCoverage } from '../web/coverage-diagnosis.j
 import { crawlSettings, inspectCrawlUrl, crawlDetailRows, clearCrawlDetailsCache, validCrawlDiagnostics, CRAWL_DETAILS_EXPORT_LIMIT } from '../web/crawl-details.js';
 
 const MAX_ITEMS = 1000000;
-export const VERSION = '0.6.6';
+export const VERSION = '0.6.7';
 export const GROUPS = ['added', 'existing', 'resolved', 'notRechecked'];
 const str = value => String(value ?? '');
 const choose = (lang, en, ja) => lang === 'ja' ? ja : en;

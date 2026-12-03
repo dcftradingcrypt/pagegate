@@ -5,6 +5,27 @@ import { once } from 'node:events';
 import { scanSite } from '../src/crawler.mjs';
 import { app } from './helpers/ui-app.mjs';
 
+test('progress counts performed URL checks separately from skipped external link records', async t => {
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end(`<html><head><title>One inspected page</title></head><body>${Array.from({length: 20}, (_, i) => `<a href="https://external.example/page-${i}">External ${i}</a>`).join('')}</body></html>`);
+  });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
+  let progress;
+  await scanSite({ startUrl: `http://127.0.0.1:${server.address().port}/`, allowPrivate: true, checkExternal: false, respectRobots: false, discoverSitemaps: false }, { onProgress: value => { progress = value; } });
+  assert.equal(progress.checks, 21, 'the inventory includes 20 explicitly skipped external URLs');
+  assert.equal(progress.checksPerformed, 1, 'only the entry URL was checked');
+  const ui = app();
+  ui.state.running = true;
+  ui.state.job = { state: 'running', progress };
+  ui.call('renderProgress');
+  const html = ui.node('#progress-panel').innerHTML;
+  assert.match(html, /<strong>1<\/strong><span>実施したURL確認<\/span>/u);
+  assert.doesNotMatch(html, /<strong>21<\/strong>/u);
+  assert.match(html, /前回からの続き/u);
+});
+
 test('automatic checking continues when a failed pending sitemap is replaced without changing queue length', async t => {
   let origin, resumed = false;
   const hits = new Map();

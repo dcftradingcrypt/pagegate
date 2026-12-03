@@ -114,6 +114,79 @@ const quoted = (text) => JSON.stringify(String(text).slice(0, 180));
 const MAX_RELATED_PAGES = 50;
 const MAX_DUPLICATE_OBSERVATIONS = 20;
 
+function paginationFamily(value) {
+  let url;
+  try { url = new URL(value); } catch { return null; }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+  url.hash = '';
+  const identity = url.href;
+  const parameters = ['page', 'paged'].filter(name => url.searchParams.has(name));
+  const directory = /^(.*\/)page\/([1-9]\d*)\/?$/u.exec(url.pathname);
+  const filename = /^(.*\/[^/]+)_([1-9]\d*)\.(html?)$/u.exec(url.pathname);
+  if (parameters.length > 1 || parameters.length && (directory || filename)) return null;
+  let number = 1, explicit = false;
+  if (parameters.length) {
+    const values = url.searchParams.getAll(parameters[0]);
+    if (values.length !== 1 || !/^[1-9]\d*$/u.test(values[0])) return null;
+    number = Number(values[0]); explicit = true; url.searchParams.delete(parameters[0]);
+  } else if (directory) {
+    number = Number(directory[2]); explicit = true; url.pathname = directory[1];
+  } else if (filename) {
+    number = Number(filename[2]); explicit = true; url.pathname = `${filename[1]}.${filename[3]}`;
+  }
+  if (!Number.isSafeInteger(number)) return null;
+  url.pathname = url.pathname.replace(/\/+$/u, '') || '/';
+  url.searchParams.sort();
+  return { identity, key: url.href, number, explicit, numberedFilename: !!filename };
+}
+
+function paginationLanguage(page) {
+  const lang = normalized(page.seo.lang?.text);
+  return !page.seo.lang?.textTruncated && lang !== 'und' && /^[a-z]{2,8}(?:-[a-z\d]{1,8})*$/u.test(lang) ? lang : null;
+}
+
+function mainHeading(page) {
+  const headings = (page.seo.headings ?? []).filter(heading => heading.level === 1);
+  return headings.length === 1 && !headings[0].textTruncated ? normalized(headings[0].text) || null : null;
+}
+
+// A numeric filename alone cannot identify pagination. Require a recorded
+// HTML pager/rel link within that family; preserve origin, locale, category,
+// and every query parameter other than the explicit page number.
+function provenPaginationSeries(pages) {
+  const byUrl = new Map(), series = new Map();
+  for (const page of pages) {
+    const family = paginationFamily(page.finalUrl ?? page.url);
+    if (family) byUrl.set(family.identity, { page, family, language: paginationLanguage(page) });
+  }
+  for (const { page, family, language } of byUrl.values()) {
+    if (!language || !Array.isArray(page.seo.paginationLinks)) continue;
+    for (const link of page.seo.paginationLinks.slice(0, 32)) {
+      if (!link || !['rel', 'navigation'].includes(link.evidence)) continue;
+      if (link.tag === 'a' ? link.context !== 'pagination'
+        : link.tag !== 'link' || link.context !== 'head' || link.evidence !== 'rel') continue;
+      const target = paginationFamily(link.resolvedUrl);
+      if (!target || target.key !== family.key || !(target.explicit || family.explicit) || target.number === family.number) continue;
+      if (link.relation === 'next' ? target.number !== family.number + 1
+        : link.relation === 'prev' ? target.number !== family.number - 1
+          : link.relation !== 'page' || link.evidence !== 'navigation' || link.pageNumber !== target.number) continue;
+      const checkedTarget = byUrl.get(target.identity);
+      if (checkedTarget && checkedTarget.language !== language) continue;
+      // Head next/previous links can also navigate between independent posts.
+      // Ambiguous numbered filenames need matching, unambiguous main headings
+      // on both checked pages when no visible pagination context proves them.
+      if (link.context === 'head' && (family.numberedFilename || target.numberedFilename)) {
+        const heading = mainHeading(page);
+        if (!checkedTarget || !heading || heading !== mainHeading(checkedTarget.page)) continue;
+      }
+      const key = `${language}|${family.key}`;
+      series.set(page, key);
+      if (checkedTarget) series.set(checkedTarget.page, key);
+    }
+  }
+  return series;
+}
+
 /** HTML suggestions are not ranking predictions or release-blocking HTTP errors. */
 export function analyzeSeo(report) {
   const findings = [];
@@ -265,6 +338,7 @@ export function analyzeSeo(report) {
     });
   }
 
+  const paginationSeries = provenPaginationSeries(pages);
   for (const [field, rule, label, labelJa, guide] of [
     ['titleElements', 'seo-title-duplicate', 'title', 'タイトル', guides.title],
     ['descriptions', 'seo-description-duplicate', 'description', '説明文', guides.description],
@@ -281,6 +355,8 @@ export function analyzeSeo(report) {
     }
     for (const group of groups.values()) {
       if (group.length < 2) continue;
+      const series = paginationSeries.get(group[0]);
+      if (series && group.every(page => paginationSeries.get(page) === series)) continue;
       // Pages that deliberately declare the same valid representative are not
       // treated as independent pages with accidentally repeated metadata.
       const representatives = group.map((page) => {
@@ -304,10 +380,10 @@ export function analyzeSeo(report) {
         observations, observationCount: group.length, relatedPages, relatedPageCount, relatedPagesTruncated, scope: 'site', guideUrl: guide,
         title: `Distinguish this page’s ${label} from other pages`,
         detail: `${group.length} distinct checked pages use the same ${label} after normalizing whitespace and letter case: ${quoted(page.seo[field][0].text)}. This comparison covers only fully read pages in this scan.${evidenceNote}${relatedNote}`,
-        fix: `If these pages have different purposes, give each a ${label} that describes its own content. If they are intentional copies, review their canonical settings. Repeated metadata alone does not prove a search ranking penalty.`,
+        fix: `If these pages have different purposes, give each a ${label} that describes its own content. Pages in the same paginated sequence may share titles and descriptions; confirm the navigation when pagination evidence is unavailable. Keep each paginated page's own canonical URL, rather than pointing the sequence to page 1. For intentional copies outside pagination, review their canonical settings. Repeated metadata alone does not prove a search ranking penalty.`,
         titleJa: `他ページと同じ${labelJa}を見直す`,
         detailJa: `検査した ${group.length} ページで${labelJa}が同じです（空白と英字の大文字・小文字は区別せず比較）。内容: ${quoted(page.seo[field][0].text)}。今回、HTMLを最後まで取得できたページ同士を比べています。${evidenceNoteJa}${relatedNoteJa}`,
-        fixJa: `内容や目的が違うページなら、それぞれの内容が伝わる${labelJa}に変えます。意図した複製ページなら代表URLの指定を確認してください。重複だけで検索順位の低下とは断定できません。`,
+        fixJa: `内容や目的が違うページなら、それぞれの内容が伝わる${labelJa}に変えます。同じ一覧のページ送りではタイトル・説明文を共通にできます。ページ送りの証拠がない場合は、実際のナビゲーションを確認してください。各ページの canonical はそのページ自身に向け、1ページ目へまとめないでください。ページ送り以外の意図した複製は代表URLの指定を確認します。重複だけで検索順位の低下とは断定できません。`,
       });
     }
   }

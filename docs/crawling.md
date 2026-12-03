@@ -74,6 +74,14 @@ The coverage view separates **waiting to be checked**, **needs investigation**, 
 
 The combined saved-session view uses the latest checkpoint for current URL states and compact saved observations for evidence. If a URL was pending in an earlier batch and audited in a later one, the old limit reason no longer appears as an outstanding item. Compact snapshots do not copy every old pending frontier. Browser tables paginate 100 rows; HTML and Markdown coverage details include up to 5,000 rows with an explicit truncation notice and full group counts. The portable JSON retains the available saved diagnostic evidence and the latest queue, within the 100 MiB file limit.
 
+## Interpreting large counts
+
+The live **URL candidates in this batch** count contains both unfinished work brought forward and newly discovered candidates. It is not a count of newly found URLs alone. **URL checks performed** uses the actual per-batch check counter; external links recorded as not checked are not added to it. Redirect hops and robots requests mean this still is not a count of HTTP packets or unique HTML pages.
+
+The remaining queue follows `previous remaining + newly admitted candidates - completed candidates`. A batch that finishes 200 pages while discovering 50,000 more URLs can therefore increase the remaining total without revisiting any completed page. The batch boundary preserves the remaining identities; it does not throw away a portion of the discovered URL set. Root scope includes other directories and language variants even when the entry URL is inside a blog.
+
+Cumulative HTML/SEO counts use distinct completed final URLs. Matching titles or descriptions are findings about metadata, not evidence that the same URL was fetched twice. A different URL can still serve similar content; PageGate does not establish content identity from the title alone. Proper pagination pages contain different slices of a list and may intentionally share metadata.
+
 ## Bounded work
 
 The default batch is **250 page records and 2,500 URL checks**. The whole-site app preset continues automatically after saving; the CLI does so with `--all`. Custom per-batch budgets accept up to **10,000/100,000**. Quick app scans use one 500/3,000 batch. GitHub Actions defaults to a total 5,000/50,000 budget for each workflow run and can continue in another run from its checkpoint. Four requests run concurrently by default. Sitemap retrieval uses the URL-check budget; robots policy requests and redirect hops are additional HTTP requests. A URL-check count is not a packet or total HTTP request count.

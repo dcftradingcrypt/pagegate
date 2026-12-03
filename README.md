@@ -49,15 +49,17 @@ Opening an old result does not recheck its missing pages. Use **Rescan the whole
 
 ## Find every saved improvement
 
+Version 0.6.7 fixes stale all-findings exports, reuses bounded responses deferred at automatic batch boundaries, and separates actual URL checks from skipped link records in the progress display. Duplicate metadata in a proven pagination sequence is no longer a repair suggestion.
+
 Since v0.6.6, **Report → Improvements**, the cumulative improvement count, and history's **View improvements** button open one view across every saved batch. It shows 50 findings at a time and searches all saved batches, independently of the ten-batch window used for detailed inventories. Each finding explains the problem, the affected page, and what to change. Original evidence remains attached to its source batch.
 
-**Save all findings for AI** writes errors, improvements, unverified findings, and their evidence from every saved batch in the opened snapshot. It streams one batch at a time into compressed JSONL (`.jsonl.gz`), without rebuilding the crawl checkpoint or loading all reports into memory. Extract the file if the receiving AI does not accept gzip. Repeated findings in different batches remain separate. Missing records or evidence are disclosed in the final summary; the UI does not claim a complete export when records are unavailable. See [saving and exports](docs/resuming.md).
+**Save all findings for AI** writes errors, improvements, unverified findings, and their evidence from every batch saved when the export button is pressed. It streams one batch at a time into compressed JSONL (`.jsonl.gz`), without rebuilding the crawl checkpoint or loading all reports into memory. Extract the file if the receiving AI does not accept gzip. Repeated findings in different batches remain separate. Missing records or evidence are disclosed in the final summary; the UI does not claim a complete export when records are unavailable. See [saving and exports](docs/resuming.md).
 
 ## A useful list of changes, with evidence
 
 | What PageGate checks | What you can act on |
 | --- | --- |
-| Titles and descriptions | Find missing, empty, multiple, or duplicated page metadata; identify the exact pages to rewrite |
+| Titles and descriptions | Find missing, empty, multiple, or duplicated metadata; review independent pages while allowing proven pagination sequences |
 | Search visibility | See `noindex` in HTML or HTTP headers and decide whether excluding that page is intentional |
 | Canonical URLs | Review missing declarations, invalid targets, fragments, or conflicting declarations without assuming every different canonical is wrong |
 | Heading structure and images | Review missing main headings and missing image alternatives; decorative `alt=""` is not automatically an error |

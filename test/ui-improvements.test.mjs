@@ -340,3 +340,270 @@ test('missing both metadata and report body discloses an incomplete index and bl
   assert.equal(restored.downloads.length, 0, 'three surviving findings cannot be downloaded as the complete recorded set of six');
   assert.equal(reads.some(read => ['crawlCheckpoints', 'crawlCheckpointHeads', 'crawlCheckpointBases', 'crawlCheckpointDeltas'].includes(read.store)), false);
 });
+
+async function aiExportRecords(ui) {
+  const download = ui.downloads.findLast(item => item.name.endsWith('.jsonl.gz'));
+  assert.ok(download, ui.state.aiExport?.error || 'the AI export produces a gzip download');
+  return gunzipSync(Buffer.from(await download.blob.arrayBuffer())).toString('utf8').trim().split('\n').map(line => JSON.parse(line));
+}
+
+test('AI export includes newly saved findings while an early clean improvement snapshot stays open', async () => {
+  const ui = app(), id = 'ai-export-live-snapshot';
+  await saveHistory(ui, id, { batches: 1, counts: new Map() });
+  await ui.call('openImprovements', id);
+  const view = ui.state.improvements, metadata = view.metadata, result = view.result;
+  assert.equal(result.total, 0);
+
+  ui.state.running = true;
+  const next = report(id, 2, 3);
+  ui.call('setReport', next, { render: false });
+  await ui.call('saveCrawlBatch', next, config, true);
+  ui.call('renderReport');
+  assert.equal(ui.state.improvements, view);
+  assert.equal(ui.call('improvementTotal'), 3, 'the saved cumulative count has advanced');
+  assert.equal(metadata.latestBatch, 1, 'the reader remains on its stable earlier snapshot');
+
+  await ui.click({ 'data-export-ai': '' });
+  const rows = await aiExportRecords(ui), findings = rows.filter(row => row.type === 'finding');
+  assert.equal(findings.length, 3, 'all-result export reads the latest committed batch index');
+  assert.deepEqual([...new Set(findings.map(row => row.batch))], [2]);
+  assert.ok(findings.every(row => row.source === 'saved'));
+  assert.equal(findings[2].evidenceReferences[0].snippet, '<title>Evidence from batch 2, finding 2</title>');
+  assert.equal(rows.at(-1).complete, true);
+  assert.equal(ui.state.improvements, view, 'export leaves the active reader snapshot intact');
+  assert.equal(view.metadata, metadata);
+  assert.equal(view.result, result);
+  assert.equal(ui.state.explorer, 'improvements');
+});
+
+test('AI export reads new batches saved by another tab even when the local history cache is older', async () => {
+  const ui = app(), id = 'ai-export-other-tab';
+  await saveHistory(ui, id, { batches: 1, counts: new Map() });
+  await ui.call('openImprovements', id);
+  const view = ui.state.improvements, metadata = view.metadata;
+  const other = app(ui.database);
+  await other.call('saveCrawlBatch', report(id, 2, 2), config, true);
+  assert.equal(ui.state.sessions.find(session => session.id === id).latestBatch, 1);
+
+  await ui.click({ 'data-export-ai': '' });
+  const rows = await aiExportRecords(ui), findings = rows.filter(row => row.type === 'finding');
+  assert.equal(findings.length, 2);
+  assert.deepEqual([...new Set(findings.map(row => row.batch))], [2]);
+  assert.equal(findings[1].evidenceReferences[0].snippet, '<title>Evidence from batch 2, finding 1</title>');
+  assert.equal(rows.at(-1).complete, true);
+  assert.equal(ui.state.improvements, view);
+  assert.equal(view.metadata, metadata, 'a fresh export does not reset the displayed result snapshot');
+});
+
+test('AI export includes the current unsaved newer batch with its source and preserves pending storage recovery', async () => {
+  const ui = app(), id = 'ai-export-unsaved';
+  await saveHistory(ui, id, { batches: 1, counts: new Map() });
+  const current = report(id, 2, 3);
+  ui.call('setReport', current);
+  const pending = { report: current, config, automatic: true };
+  ui.state.pendingSave = pending;
+  ui.state.persistenceError = true;
+  assert.equal(ui.state.report.findings.length, 3);
+
+  await ui.click({ 'data-export-ai': '' });
+  const rows = await aiExportRecords(ui), findings = rows.filter(row => row.type === 'finding');
+  assert.equal(findings.length, 3, 'the report currently visible to the user is retained');
+  assert.ok(findings.every(row => row.batch === 2 && row.source === 'memory'));
+  assert.equal(findings[2].evidenceReferences[0].snippet, '<title>Evidence from batch 2, finding 2</title>');
+  assert.deepEqual(rows.at(-1).unsavedBatches, [2]);
+  assert.equal(rows.at(-1).complete, true);
+  assert.equal(ui.state.pendingSave, pending, 'an evidence export does not consume the pending save');
+  assert.equal(ui.state.report, current);
+  assert.equal(ui.state.persistenceError, true);
+  assert.equal(await ui.call('databaseGet', 'crawlBatches', [id, 2]), undefined, 'export does not write an unsaved batch into history');
+});
+
+test('AI export keeps the chosen history session while its improvements view is still loading', async () => {
+  const ui = app(), previousId = 'ai-export-previous', selectedId = 'ai-export-selected';
+  await ui.call('saveCrawlBatch', report(previousId, 1, 0), config, true);
+  const selected = report(selectedId, 1, 3);
+  for (const reference of selected.references) reference.snippet = `Selected-session evidence ${reference.id}`;
+  await ui.call('saveCrawlBatch', selected, config, true);
+  await ui.call('openSession', previousId);
+
+  const originalRead = ui.context.readCrawlRecord;
+  let release, entered, firstRead = true;
+  const gate = new Promise(resolve => { release = resolve; });
+  const ready = new Promise(resolve => { entered = resolve; });
+  ui.context.readCrawlRecord = async (db, store, key, options) => {
+    if (store === 'crawlSessions' && key === selectedId && firstRead) {
+      firstRead = false;
+      entered();
+      await gate;
+    }
+    return originalRead(db, store, key, options);
+  };
+  const opening = ui.call('openImprovements', selectedId);
+  await ready;
+  assert.equal(ui.state.improvements.sessionId, selectedId);
+  assert.equal(ui.state.improvements.metadata, null);
+  assert.equal(ui.call('progressOf', ui.state.report).sessionId, previousId);
+
+  const exporting = ui.click({ 'data-export-ai': '' });
+  release();
+  await Promise.all([opening, exporting]);
+  const rows = await aiExportRecords(ui), findings = rows.filter(row => row.type === 'finding');
+  assert.equal(findings.length, 3);
+  assert.ok(findings.every(row => row.sessionId === selectedId && row.source === 'saved'));
+  assert.equal(findings[2].evidenceReferences[0].snippet, 'Selected-session evidence ref-2');
+  assert.equal(rows.at(-1).sessionId, selectedId);
+  assert.equal(rows.at(-1).complete, true);
+  assert.equal(ui.state.improvements.sessionId, selectedId, 'export does not reopen the previous report session');
+});
+
+for (const attemptedSave of [false, true]) {
+  test(`AI export exposes a competing same-number pending batch ${attemptedSave ? 'after a rejected save' : 'before any save attempt'}`, async () => {
+    const ui = app(), id = `ai-export-competing-${attemptedSave ? 'attempted' : 'pending'}`;
+    await saveHistory(ui, id, { batches: 1, counts: new Map() });
+    const other = app(ui.database), committed = report(id, 2, 2);
+    await other.call('saveCrawlBatch', committed, config, true);
+
+    const competing = report(id, 2, 3);
+    competing.continuation.pending.push('https://example.com/competing-frontier/');
+    competing.continuation.counts.pending++;
+    competing.continuation.counts.known++;
+    competing.references[0].snippet = '<title>Evidence from the competing run</title>';
+    ui.call('setReport', competing);
+    const pending = { report: competing, config, automatic: true };
+    ui.state.pendingSave = pending;
+    ui.state.persistenceError = true;
+    if (attemptedSave) {
+      await assert.rejects(ui.call('saveCrawlBatch', competing, config, true), error => error.code === 'PAGEGATE_CRAWL_CONFLICT');
+    }
+    assert.equal(ui.run('batchCommitIds.has(state.pendingSave.report)'), attemptedSave);
+    const savedBefore = JSON.stringify(await ui.call('databaseGet', 'crawlBatches', [id, 2]));
+    const checkpointBefore = JSON.stringify(await ui.call('latestCheckpoint', id));
+    const reads = await recordReads(ui);
+
+    await ui.click({ 'data-export-ai': '' });
+    assert.equal(ui.downloads.length, 0, 'different reports with the same session and batch cannot be merged silently');
+    assert.equal(ui.state.aiExport.error, ui.call('t', 'aiExportConflict'));
+    assert.equal(ui.node('#ai-export-status').hidden, false, 'the export menu error remains visible in the normal results view');
+    assert.match(ui.node('#ai-export-status').innerHTML, /role="alert"/);
+    assert.ok(ui.node('#ai-export-status').innerHTML.includes(ui.call('t', 'aiExportConflict')));
+    assert.equal(ui.state.explorer, 'issues');
+    assert.equal(ui.state.pendingSave, pending);
+    assert.equal(ui.state.report, competing);
+    assert.equal(ui.state.persistenceError, true);
+    assert.equal(reads.some(read => ['crawlCheckpoints', 'crawlCheckpointHeads', 'crawlCheckpointBases', 'crawlCheckpointDeltas'].includes(read.store)), false);
+    assert.equal(JSON.stringify(await ui.call('databaseGet', 'crawlBatches', [id, 2])), savedBefore);
+    assert.equal(JSON.stringify(await ui.call('latestCheckpoint', id)), checkpointBefore);
+  });
+}
+
+test('AI export uses persisted evidence for a normally loaded report clone without inventing a pending conflict', async () => {
+  const ui = app(), id = 'ai-export-loaded-clone', original = report(id, 1, 2);
+  await ui.call('saveCrawlBatch', original, config, true);
+  await ui.call('openSession', id);
+  const loaded = ui.state.report;
+  assert.notEqual(loaded, original, 'IndexedDB returns a distinct report object');
+  assert.equal(ui.run('batchCommitIds.has(state.report)'), false);
+
+  await ui.click({ 'data-export-ai': '' });
+  const rows = await aiExportRecords(ui), findings = rows.filter(row => row.type === 'finding');
+  assert.equal(findings.length, 2);
+  assert.ok(findings.every(row => row.source === 'saved'));
+  assert.equal(findings[1].evidenceReferences[0].snippet, '<title>Evidence from batch 1, finding 1</title>');
+  assert.deepEqual(rows.at(-1).unsavedBatches, []);
+  assert.equal(rows.at(-1).complete, true);
+  assert.equal(ui.state.report, loaded);
+  assert.equal(ui.node('#ai-export-status').hidden, false);
+  assert.ok(ui.node('#ai-export-status').innerHTML.includes(ui.call('aiExportMessage', rows.at(-1))));
+  assert.equal(ui.state.explorer, 'issues', 'export through the menu does not open another result view');
+});
+
+test('AI export shows a visible error and creates no download when every recorded finding body is missing', async () => {
+  const ui = app(), id = 'ai-export-no-finding-bodies';
+  await saveHistory(ui, id, { batches: 3, counts: new Map([[1, 2], [2, 1]]) });
+  const db = await ui.call('openHistoryDb');
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction('crawlBatches', 'readwrite');
+    for (const batch of [1, 2]) tx.objectStore('crawlBatches').delete([id, batch]);
+    tx.oncomplete = resolve;
+    tx.onerror = tx.onabort = () => reject(tx.error || new Error('Fixture finding-body deletion failed'));
+  });
+  assert.equal(ui.call('improvementTotal'), 3, 'the saved counters still record positive findings');
+  assert.equal(ui.state.report.findings.length, 0, 'the surviving latest report is clean');
+  const reads = await recordReads(ui);
+
+  await ui.click({ 'data-export-ai': '' });
+  assert.equal(ui.downloads.length, 0, 'a header and zero-finding footer are not a usable all-results export');
+  assert.equal(ui.state.aiExport.error, ui.call('t', 'aiExportEmpty'));
+  assert.equal(ui.node('#ai-export-status').hidden, false);
+  assert.match(ui.node('#ai-export-status').innerHTML, /role="alert"/);
+  assert.ok(ui.node('#ai-export-status').innerHTML.includes(ui.call('t', 'aiExportEmpty')));
+  assert.equal(ui.state.explorer, 'issues');
+  assert.equal(reads.some(read => ['crawlCheckpoints', 'crawlCheckpointHeads', 'crawlCheckpointBases', 'crawlCheckpointDeltas'].includes(read.store)), false);
+});
+
+test('reimporting an unchanged portable report in another tab preserves its commit identity and keeps AI export available', async () => {
+  const ui = app(), id = 'ai-export-portable-reimport', original = report(id, 1, 2);
+  await ui.call('saveCrawlBatch', original, config, true);
+  await ui.call('openSession', id, { latest: original });
+  const before = await ui.call('databaseGet', 'crawlBatchMetadata', [id, 1]);
+  const savedBefore = JSON.stringify(await ui.call('databaseGet', 'crawlBatches', [id, 1]));
+  assert.ok(before.commitId);
+  assert.equal(ui.run('batchCommitIds.has(state.report)'), true, 'the live completed report retains its commit identity');
+  const portable = JSON.parse(await (await ui.call('portableJsonBlob')).text());
+  const other = app(ui.database);
+  await other.call('importReport', portable);
+  const imported = await ui.call('databaseGet', 'crawlBatchMetadata', [id, 1]);
+  assert.equal(imported.commitId, before.commitId, 'keeping the existing saved body also keeps its identity');
+  assert.equal(imported.findings, 2);
+  assert.equal(imported.improvements, 2);
+  assert.equal(JSON.stringify(await ui.call('databaseGet', 'crawlBatches', [id, 1])), savedBefore);
+  const reads = await recordReads(ui);
+
+  await ui.click({ 'data-export-ai': '' });
+  const rows = await aiExportRecords(ui), findings = rows.filter(row => row.type === 'finding');
+  assert.equal(findings.length, 2);
+  assert.ok(findings.every(row => row.source === 'saved'));
+  assert.equal(findings[1].evidenceReferences[0].snippet, '<title>Evidence from batch 1, finding 1</title>');
+  assert.equal(rows.at(-1).complete, true);
+  assert.equal(ui.state.report, original);
+  assert.equal(ui.state.pendingSave ?? null, null);
+  assert.equal(ui.state.aiExport.error, null);
+  assert.equal(reads.some(read => ['crawlCheckpoints', 'crawlCheckpointHeads', 'crawlCheckpointBases', 'crawlCheckpointDeltas'].includes(read.store)), false);
+});
+
+test('AI export reads authoritative saved evidence when older metadata has no commit ID and there is no pending result', async () => {
+  const ui = app(), id = 'ai-export-legacy-commit', original = report(id, 1, 2);
+  await ui.call('saveCrawlBatch', original, config, true);
+  await ui.call('openSession', id, { latest: original });
+  const db = await ui.call('openHistoryDb');
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction('crawlBatchMetadata', 'readwrite'), store = tx.objectStore('crawlBatchMetadata');
+    const request = store.get([id, 1]);
+    request.onsuccess = () => {
+      const legacy = request.result;
+      delete legacy.commitId;
+      store.put(legacy);
+    };
+    tx.oncomplete = resolve;
+    tx.onerror = tx.onabort = () => reject(tx.error || new Error('Fixture legacy metadata update failed'));
+  });
+  const metadataBefore = JSON.stringify(await ui.call('databaseGet', 'crawlBatchMetadata', [id, 1]));
+  const bodyBefore = JSON.stringify(await ui.call('databaseGet', 'crawlBatches', [id, 1]));
+  assert.equal(ui.run('batchCommitIds.has(state.report)'), true);
+  assert.equal(ui.state.pendingSave ?? null, null);
+  const reads = await recordReads(ui);
+
+  await ui.click({ 'data-export-ai': '' });
+  const rows = await aiExportRecords(ui), findings = rows.filter(row => row.type === 'finding');
+  assert.equal(findings.length, 2);
+  assert.ok(findings.every(row => row.source === 'saved'));
+  assert.deepEqual(rows.at(-1).unsavedBatches, []);
+  assert.equal(rows.at(-1).complete, true);
+  assert.equal(findings[1].evidenceReferences[0].snippet, '<title>Evidence from batch 1, finding 1</title>');
+  assert.equal(ui.state.aiExport.error, null);
+  assert.equal(ui.state.report, original);
+  assert.equal(ui.state.pendingSave ?? null, null);
+  assert.equal(reads.some(read => ['crawlCheckpoints', 'crawlCheckpointHeads', 'crawlCheckpointBases', 'crawlCheckpointDeltas'].includes(read.store)), false);
+  assert.equal(JSON.stringify(await ui.call('databaseGet', 'crawlBatchMetadata', [id, 1])), metadataBefore, 'viewing evidence does not rewrite legacy identity metadata');
+  assert.equal(JSON.stringify(await ui.call('databaseGet', 'crawlBatches', [id, 1])), bodyBefore);
+});

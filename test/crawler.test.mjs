@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { once } from 'node:events';
 import { gzipSync } from 'node:zlib';
-import { scanSite } from '../src/crawler.mjs';
+import { scanSite, createCrawlSession, exportCrawlCheckpoint, getCrawlSessionProgress } from '../src/crawler.mjs';
 import { fetchUrl, isPublicAddress, normalizeHttpUrl, parseRobots } from '../src/network.mjs';
 
 async function fixture(t, handler) {
@@ -20,6 +20,20 @@ async function fixture(t, handler) {
 }
 
 function html(res, body, status = 200) { res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(body); }
+
+async function batchBoundaryFixture(t) {
+  const waiting = [];
+  let released = false;
+  const site = await fixture(t, (req, res) => {
+    if (req.url === '/') { html(res, '<title>Start</title>' + ['a', 'b', 'c', 'd'].map(path => `<a href="/${path}">${path}</a>`).join('')); return; }
+    const reply = () => html(res, `<title>${req.url}</title><!--${'x'.repeat(1500)}ONLY_RAW_BODY-->`);
+    if (released) { reply(); return; }
+    waiting.push(reply);
+    // All four requests are in flight before the first fills the page budget.
+    if (waiting.length === 4) { released = true; waiting.splice(0).forEach(send => send()); }
+  });
+  return { ...site, config: { startUrl: site.url, allowPrivate: true, respectRobots: false, discoverSitemaps: false, maxPages: 2, concurrency: 4 } };
+}
 
 test('real HTTP crawl retains source evidence, checks fragments, shares redirect responses, and respects robots', async (t) => {
   const handler = (req, res) => {
@@ -233,6 +247,117 @@ test('cancellation returns partial evidence promptly', async (t) => {
   assert.equal(report.coverage.complete, false);
   assert.ok(report.pages.some((page) => page.url === `${url}/` && page.parseState === 'complete'));
   assert.equal(report.checks.find((check) => check.requestedUrl === `${url}/slow`).reason, 'cancelled');
+});
+
+test('live batches reuse deferred HTML without fetching or auditing a page twice', async (t) => {
+  const { config, hits } = await batchBoundaryFixture(t), session = createCrawlSession(config);
+  const first = await scanSite(config, { session, checkpointMode: 'delta' });
+  assert.equal(first.pages.length, 2);
+  assert.equal(first.checks.length, 5);
+  const checkpoint = exportCrawlCheckpoint(session);
+  assert.equal(checkpoint.pending.length, 3);
+  assert.equal(JSON.stringify(checkpoint).includes('ONLY_RAW_BODY'), false);
+  assert.equal(JSON.stringify(first.continuationDelta).includes('ONLY_RAW_BODY'), false);
+  assert.equal(Object.hasOwn(checkpoint, 'deferredResponses'), false);
+  const second = await scanSite(config, { session, checkpointMode: 'delta' });
+  const third = await scanSite(config, { session, checkpointMode: 'delta' });
+  const reports = [first, second, third], audited = reports.flatMap(report => report.pages.map(page => page.finalUrl));
+  assert.deepEqual(reports.map(report => report.pages.length), [2, 2, 1]);
+  assert.equal(audited.length, 5); assert.equal(new Set(audited).size, 5);
+  assert.equal([...hits.values()].reduce((sum, count) => sum + count, 0), 5);
+  assert.ok([...hits.values()].every(count => count === 1));
+  assert.deepEqual(reports.map(report => report.coverage.checksPerformed), [5, 3, 1], 'reused URL checks still obey each batch budget');
+  assert.ok([second, third].flatMap(report => report.checks).every(check => check.requestCount === 0 && check.cacheHits === 1 && check.reusedFromBatch === 1));
+  assert.equal(getCrawlSessionProgress(session).counts.audited, 5);
+  assert.equal(getCrawlSessionProgress(session).counts.pending, 0);
+});
+
+test('HTML deferred by the evidence-size limit is consumed by the next live batch', async (t) => {
+  const waiting = [];
+  const body = '<title>Many descriptions</title>' + `<meta name="description" content="${'x'.repeat(1000)}">`.repeat(3500);
+  const { url, hits } = await fixture(t, (req, res) => {
+    if (req.url === '/') { html(res, '<title>Start</title><a href="/a">A</a><a href="/b">B</a>'); return; }
+    waiting.push(res);
+    if (waiting.length === 2) waiting.splice(0).forEach(response => html(response, body));
+  });
+  const config = { startUrl: url, allowPrivate: true, respectRobots: false, discoverSitemaps: false, maxPages: 10, maxHtmlBytes: 5000000, concurrency: 2 };
+  const session = createCrawlSession(config), first = await scanSite(config, { session });
+  assert.equal(first.coverage.reportSizeLimitReached, true);
+  assert.equal(first.pages.length, 2);
+  assert.equal(first.continuation.pending.length, 1);
+  const second = await scanSite(config, { session });
+  assert.equal(second.pages.length, 1);
+  assert.equal(second.pages[0].seo.descriptions.length, 3500);
+  assert.equal(second.checks[0].requestCount, 0);
+  assert.equal(second.continuation.counts.audited, 3);
+  assert.equal(second.continuation.pending.length, 0);
+  assert.equal(hits.get('/a'), 1); assert.equal(hits.get('/b'), 1);
+});
+
+test('an HTTP error arriving at the page boundary is carried forward without another request', async (t) => {
+  let pageCompleted = false, missingResponse = null;
+  const finishMissing = () => {
+    if (pageCompleted && missingResponse) { html(missingResponse, '<h1>Missing</h1><!--MISSING_BODY_ONLY-->', 404); missingResponse = null; }
+  };
+  const { url, hits } = await fixture(t, (req, res) => {
+    if (req.url === '/') { html(res, '<a href="/ok">OK</a><a href="/missing">Missing</a>'); return; }
+    if (req.url === '/ok') { html(res, '<title>OK</title>'); return; }
+    missingResponse = res; finishMissing();
+  });
+  const config = { startUrl: url, allowPrivate: true, respectRobots: false, discoverSitemaps: false, maxPages: 2, concurrency: 2 };
+  const session = createCrawlSession(config);
+  const first = await scanSite(config, { session, onProgress: progress => {
+    if (progress.phase === 'crawling' && progress.url === `${url}/ok`) { pageCompleted = true; finishMissing(); }
+  } });
+  assert.equal(first.pages.length, 2);
+  assert.deepEqual(first.continuation.pending, [`${url}/missing`]);
+  assert.equal(first.checks.find(check => check.requestedUrl.endsWith('/missing')).status, 404);
+  const second = await scanSite(config, { session });
+  assert.equal(hits.get('/missing'), 1);
+  assert.equal(second.pages[0].parseState, 'unavailable');
+  assert.equal(second.checks[0].status, 404); assert.equal(second.checks[0].reason, 'http-404');
+  assert.equal(second.checks[0].requestCount, 0); assert.equal(second.checks[0].reusedFromBatch, 1);
+  assert.equal(second.continuation.counts.audited, 2); assert.equal(second.continuation.pending.length, 0);
+  assert.equal(second.continuation.processedOther[0].url, `${url}/missing`);
+  assert.equal(JSON.stringify(second).includes('MISSING_BODY_ONLY'), false);
+});
+
+for (const mode of ['cancellation', 'checkpoint import']) test(`${mode} does not retain deferred response bodies`, async (t) => {
+  const { config, hits } = await batchBoundaryFixture(t);
+  let session = createCrawlSession(config);
+  const first = await scanSite(config, { session }), pending = first.continuation.pending;
+  if (mode === 'cancellation') {
+    const cancelled = await scanSite(config, { session, signal: AbortSignal.abort() });
+    assert.equal(cancelled.coverage.cancelled, true); assert.equal(cancelled.pages.length, 0);
+    assert.equal([...hits.values()].reduce((sum, count) => sum + count, 0), 5);
+  } else {
+    const checkpoint = JSON.parse(JSON.stringify(exportCrawlCheckpoint(session)));
+    assert.equal(JSON.stringify(checkpoint).includes('ONLY_RAW_BODY'), false);
+    session = createCrawlSession(config, checkpoint);
+  }
+  const resumed = await scanSite({ ...config, maxPages: 10 }, { session });
+  assert.equal(resumed.pages.length, pending.length);
+  assert.equal(resumed.continuation.counts.audited, 5);
+  for (const url of pending) assert.equal(hits.get(new URL(url).pathname), 2, 'uncompleted pages are fetched again after a stop or a fresh process');
+  for (const page of first.pages) assert.equal(hits.get(new URL(page.url).pathname), 1, 'completed pages remain completed');
+  assert.ok(resumed.checks.every(check => !check.reusedFromBatch));
+});
+
+test('deferred responses obey the current concurrency bound and changed network protections', async (t) => {
+  const { config, hits } = await batchBoundaryFixture(t), session = createCrawlSession(config);
+  const first = await scanSite(config, { session });
+  const next = await scanSite({ ...config, maxPages: 10, concurrency: 1 }, { session });
+  assert.equal(next.checks.filter(check => check.reusedFromBatch).length, 1, 'retained responses never exceed the current concurrency');
+  assert.equal([...hits.values()].reduce((sum, count) => sum + count, 0), 7);
+  assert.equal(next.continuation.counts.audited, 5);
+
+  const protectedSite = await batchBoundaryFixture(t), protectedSession = createCrawlSession(protectedSite.config);
+  const saved = await scanSite(protectedSite.config, { session: protectedSession });
+  const protectedResult = await scanSite({ ...protectedSite.config, allowPrivate: false, maxPages: 10 }, { session: protectedSession });
+  assert.equal(protectedResult.pages.length, saved.continuation.pending.length);
+  assert.ok(protectedResult.checks.every(check => check.reason === 'blocked-private-address' && !check.reusedFromBatch));
+  assert.equal(protectedResult.continuation.counts.audited, first.pages.length);
+  assert.equal([...protectedSite.hits.values()].reduce((sum, count) => sum + count, 0), 5);
 });
 
 test('entry redirects update crawl origin/path; redirect loops stay bounded', async (t) => {

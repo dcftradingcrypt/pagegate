@@ -2,6 +2,44 @@ import { parse } from 'parse5';
 
 const SPACE = /[\t\n\f\r ]/;
 const collapse = (value) => String(value ?? '').replace(/\s+/gu, ' ').trim();
+const MAX_PAGINATION_LINKS = 32;
+const paginationClasses = new Set(['pagination', 'paging', 'pager', 'pagenavi', 'page-numbers', 'wp-pagenavi', 'wp-block-query-pagination', 'wp-block-query-pagination-numbers', 'wp-block-query-pagination-next', 'wp-block-query-pagination-previous']);
+const articleNavigationClasses = new Set(['no-pagination', 'no-pager', 'post-navigation', 'article-navigation', 'post-nav', 'article-nav']);
+const paginationLabel = /\bpagination\b|\bpage\s+navigation\b|\bnavigate\s+pages\b|ページ(?:送り|分け|切り替え|ナビゲーション|ネーション)/iu;
+const articleNavigationLabel = /\b(?:article|post)s?\s+navigation\b|\bnavigation\s+(?:between|for)\s+(?:articles|posts)\b|\b(?:next|previous|prev)\s+(?:article|post)\b|(?:次|前)の?記事|記事(?:間の?|の)?ナビゲーション/iu;
+
+function paginationContext(node, labelledText) {
+  let found = false;
+  for (let current = node; current; current = current.parentNode) {
+    const attrs = attributes(current);
+    const classes = (attrs.class ?? '').toLowerCase().split(/\s+/u);
+    const label = [attrs['aria-label'], ...(attrs['aria-labelledby'] ?? '').split(/\s+/u).map(id => labelledText.get(id))].filter(Boolean).join(' ');
+    if (classes.some(value => articleNavigationClasses.has(value)) || articleNavigationLabel.test(label)) return false;
+    if (classes.some(value => paginationClasses.has(value)) || paginationLabel.test(label)) found = true;
+  }
+  return found;
+}
+
+function paginationLink(node, attrs, base, labelledText) {
+  if (node.tagName !== 'a' && !(node.tagName === 'link' && inHead(node))) return null;
+  if (hiddenFromAssistiveTechnology(node)) return null;
+  if (node.tagName === 'a' && (!paginationContext(node, labelledText) || articleNavigationLabel.test([attrs['aria-label'], humanText(node), attrs.title].filter(Boolean).join(' ')))) return null;
+  const rel = (attrs.rel ?? '').toLowerCase().split(/\s+/u).filter(value => value === 'next' || value === 'prev');
+  const distinct = [...new Set(rel)];
+  let relation = distinct.length === 1 ? distinct[0] : null, evidence = 'rel', pageNumber;
+  if (!relation) {
+    if (distinct.length || node.tagName !== 'a') return null;
+    const label = collapse(attrs['aria-label'] || humanText(node) || attrs.title).toLowerCase();
+    const text = collapse(humanText(node));
+    if (/^[1-9]\d*$/u.test(text) && Number.isSafeInteger(Number(text))) { relation = 'page'; pageNumber = Number(text); }
+    else if (/^(?:next(?:\s+page)?|次(?:の?ページ)?へ?|[›»→>]+)$/iu.test(label) || /(?:^|\s)next(?:\s|$)/u.test(attrs.class ?? '')) relation = 'next';
+    else if (/^(?:prev(?:ious)?(?:\s+page)?|前(?:の?ページ)?へ?|[‹«←<]+)$/iu.test(label) || /(?:^|\s)(?:prev|previous)(?:\s|$)/u.test(attrs.class ?? '')) relation = 'prev';
+    else return null;
+    evidence = 'navigation';
+  }
+  const resolvedUrl = httpUrl(attrs.href, base);
+  return resolvedUrl ? { href: attrs.href, resolvedUrl, relation, evidence, context: node.tagName === 'a' ? 'pagination' : 'head', ...(pageNumber === undefined ? {} : { pageNumber }) } : null;
+}
 
 function walk(node, visit) {
   visit(node);
@@ -58,7 +96,7 @@ function extractSeo(nodes, input, url, base) {
     if (id && !labelledText.has(id)) labelledText.set(id, collapse(humanText(node)));
   }
   const seo = {
-    version: 1, titleElements: [], descriptions: [], canonicals: [], robots: [], headings: [], images: [],
+    version: 1, titleElements: [], descriptions: [], canonicals: [], robots: [], headings: [], images: [], paginationLinks: [], paginationLinksTruncated: false,
     lang: observation(documentNode, 'lang', attributes(documentNode ?? {}).lang ?? ''),
     viewports: [], structuredData: [], documentEvidence: observation(documentNode), headEvidence: observation(headNode),
   };
@@ -78,6 +116,17 @@ function extractSeo(nodes, input, url, base) {
         ...observation(node, 'href', attrs.href ?? ''), href: attrs.href ?? '', resolvedUrl: httpUrl(attrs.href, base), inHead: insideHead,
         unsupportedAttributes: ['hreflang', 'lang', 'media', 'type'].filter((name) => name in attrs),
       });
+    }
+    const pagination = paginationLink(node, attrs, base, labelledText);
+    if (pagination) {
+      const entry = { ...observation(node, 'href', humanText(node)), ...pagination };
+      if (seo.paginationLinks.length < MAX_PAGINATION_LINKS) seo.paginationLinks.push(entry);
+      else {
+        seo.paginationLinksTruncated = true;
+        // Keep explicit next/previous declarations even after a long numbered pager.
+        const replace = pagination.evidence === 'rel' ? seo.paginationLinks.findIndex(link => link.evidence !== 'rel') : -1;
+        if (replace !== -1) seo.paginationLinks[replace] = entry;
+      }
     }
     const semanticLevel = /^h[1-6]$/u.test(node.tagName ?? '') ? Number(node.tagName[1])
       : attrs.role?.toLowerCase() === 'heading' && /^[1-6]$/u.test(attrs['aria-level'] ?? '') ? Number(attrs['aria-level']) : null;

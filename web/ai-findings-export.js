@@ -19,7 +19,9 @@ function metadataFor(batches, kind) {
     if (!Number.isSafeInteger(batch) || batch < 1 || seen.has(batch)) throw new TypeError('Saved batch numbers must be unique positive integers.');
     seen.add(batch);
     const expected = typeof value === 'object' ? value[kind === 'improvements' ? 'improvements' : 'findings'] : null;
-    return { batch, expected: validCount(expected) ? expected : null };
+    const source = typeof value === 'object' && value.source !== undefined ? value.source : 'saved';
+    if (!['saved', 'memory'].includes(source)) throw new TypeError('Batch sources must be saved or memory.');
+    return { batch, expected: validCount(expected) ? expected : null, source };
   }).sort((left, right) => left.batch - right.batch);
 }
 
@@ -67,10 +69,13 @@ function countFinding(summary, finding) {
  * not the ten-batch navigation sample. Unknown counts remain explicitly null.
  * expectedTotals.improvements can independently verify the stored session
  * total, including when older batches do not have their own count metadata.
+ * Metadata source defaults to saved; source: memory includes a current result
+ * that has not been saved, without describing it as a durable saved batch.
  *
  * The returned blob is available only after gzip has closed successfully.
  * Missing/corrupt records yield an explicitly incomplete footer and summary;
- * storage failures, cancellation, and output-limit failures yield no blob.
+ * no readable findings despite expected/unavailable results, storage failures,
+ * cancellation, and output-limit failures yield no blob.
  */
 export async function exportAiFindings({ sessionId, startUrl, batches, readBatch, signal, onProgress, describeFinding, expectedTotals, kind = 'all', maxCompressedBytes = MAX_AI_EXPORT_BYTES } = {}) {
   if (typeof sessionId !== 'string' || !/^[A-Za-z\d_-]{1,100}$/u.test(sessionId)) throw new TypeError('A saved crawl session is required.');
@@ -84,11 +89,12 @@ export async function exportAiFindings({ sessionId, startUrl, batches, readBatch
   if (typeof CompressionStream !== 'function') throw error('PAGEGATE_EXPORT_COMPRESSION_UNAVAILABLE', 'This browser cannot create the compressed AI export. Use a current browser with gzip CompressionStream support.');
 
   const metadata = metadataFor(batches, kind), knownCounts = metadata.filter(item => item.expected !== null);
-  const expected = { savedBatches: metadata.length, firstBatch: metadata[0]?.batch ?? null, lastBatch: metadata.at(-1)?.batch ?? null,
+  const unsavedBatches = metadata.filter(item => item.source === 'memory').map(item => item.batch);
+  const expected = { savedBatches: metadata.length - unsavedBatches.length, totalBatches: metadata.length, firstBatch: metadata[0]?.batch ?? null, lastBatch: metadata.at(-1)?.batch ?? null,
     findings: knownCounts.length === metadata.length ? knownCounts.reduce((sum, item) => sum + item.expected, 0) : null,
     recordedFindings: knownCounts.reduce((sum, item) => sum + item.expected, 0), improvements: expectedTotals?.improvements ?? null,
     batchesWithoutCounts: metadata.filter(item => item.expected === null).map(item => item.batch) };
-  const summary = { sessionId, startUrl: start.href, kind, expected, findings: 0, scannedBatches: 0, attemptedBatches: 0,
+  const summary = { sessionId, startUrl: start.href, kind, expected, unsavedBatches, findings: 0, scannedBatches: 0, attemptedBatches: 0,
     missingBatches: [], corruptBatches: [], countMismatches: [], aggregateMismatches: [], findingsWithMissingEvidence: 0,
     byType: { improvement: 0, error: 0, unverified: 0, other: 0 }, bySeverity: { error: 0, warning: 0, info: 0 },
     byCategory: { seo: 0, accessibility: 0, usability: 0, links: 0, unknown: 0, other: 0 }, byRule: Object.create(null), ruleCountsOmitted: 0, complete: false };
@@ -164,7 +170,7 @@ export async function exportAiFindings({ sessionId, startUrl, batches, readBatch
       const human = describeFinding ? await wait(Promise.resolve(describeFinding(finding, { scan, batch: item.batch, index }))) : null;
       const description = {};
       for (const field of ['problem', 'why', 'action']) if (typeof human?.[field] === 'string') description[field] = human[field];
-      await writeRecord({ type: 'finding', sessionId, batch: item.batch, index, finding: original, ...(Object.keys(description).length ? { description } : {}), evidenceReferences, ...(missingEvidenceIds.length ? { missingEvidenceIds } : {}) });
+      await writeRecord({ type: 'finding', sessionId, batch: item.batch, source: item.source, index, finding: original, ...(Object.keys(description).length ? { description } : {}), evidenceReferences, ...(missingEvidenceIds.length ? { missingEvidenceIds } : {}) });
       countFinding(summary, finding); exported++;
       if (missingEvidenceIds.length) summary.findingsWithMissingEvidence++;
       if (exported % 128 === 0) { notify(item.batch); await wait(new Promise(resolve => setTimeout(resolve, 0))); }
@@ -175,12 +181,15 @@ export async function exportAiFindings({ sessionId, startUrl, batches, readBatch
   }
   try {
     await writeRecord({ type: 'header', schemaVersion: 1, format: 'pagegate-findings-jsonl', compression: 'gzip', kind,
-      source: { tool: 'PageGate', sessionId, startUrl: start.href, scope: 'saved-batches', batchOrder: 'ascending' }, expected,
+      source: { tool: 'PageGate', sessionId, startUrl: start.href, scope: unsavedBatches.length ? 'saved-batches-and-current' : 'saved-batches', batchOrder: 'ascending' }, expected,
       contents: 'Findings and their original served-HTML/HTTP evidence. Findings in different batches remain separate. Page inventories, resume checkpoints, and raw response bodies are not included.' });
     for (const item of metadata) await writeBatch(item);
     check();
     if (expected.improvements !== null && expected.improvements !== summary.byType.improvement) summary.aggregateMismatches.push({ kind: 'improvements', expected: expected.improvements, exported: summary.byType.improvement });
     summary.complete = summary.missingBatches.length === 0 && summary.corruptBatches.length === 0 && summary.countMismatches.length === 0 && summary.aggregateMismatches.length === 0 && summary.findingsWithMissingEvidence === 0;
+    if (summary.findings === 0 && (expected.findings > 0 || expected.recordedFindings > 0 || expected.improvements > 0 || summary.missingBatches.length || summary.corruptBatches.length || summary.countMismatches.length || summary.aggregateMismatches.length)) {
+      throw error('PAGEGATE_EXPORT_EMPTY', 'No findings could be read even though results are recorded or some batches are unavailable. No export was created. Reload the saved results and try again.');
+    }
     await writeRecord({ type: 'summary', ...summary });
     await wait(writer.close()); await collecting; check();
     const blob = new Blob(chunks, { type: 'application/gzip' });
