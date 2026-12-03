@@ -9,6 +9,7 @@ on:
       - scripts/build-desktop.mjs
       - scripts/archive-desktop.py
       - scripts/smoke-desktop.mjs
+      - test/**
   workflow_dispatch:
 
 permissions:

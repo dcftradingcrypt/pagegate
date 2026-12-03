@@ -213,16 +213,26 @@ test('403, 429, and timeouts remain unverified, not broken', async (t) => {
 });
 
 test('cancellation returns partial evidence promptly', async (t) => {
-  const { url } = await fixture(t, (req, res) => { if (req.url === '/') html(res, '<a href="/slow">Slow</a>'); });
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 60);
-  t.after(() => clearTimeout(timer));
-  const started = Date.now();
+  let cancelledAt;
+  const { url, hits } = await fixture(t, (req, res) => {
+    if (req.url === '/') { html(res, '<a href="/slow">Slow</a>'); return; }
+    if (req.url === '/slow') {
+      // This linked request cannot start until the entry HTML was parsed.
+      // Cancel the outstanding request, independent of CI startup speed.
+      cancelledAt = performance.now();
+      controller.abort();
+      return;
+    }
+    res.writeHead(404); res.end();
+  });
   const report = await scanSite({ startUrl: url, allowPrivate: true, timeoutMs: 5000 }, { signal: controller.signal });
-  assert.ok(Date.now() - started < 1500);
+  assert.equal(hits.get('/slow'), 1);
+  assert.ok(performance.now() - cancelledAt < 1500);
   assert.equal(report.coverage.cancelled, true);
   assert.equal(report.coverage.complete, false);
-  assert.ok(report.pages.some((page) => page.parseState === 'complete'));
+  assert.ok(report.pages.some((page) => page.url === `${url}/` && page.parseState === 'complete'));
+  assert.equal(report.checks.find((check) => check.requestedUrl === `${url}/slow`).reason, 'cancelled');
 });
 
 test('entry redirects update crawl origin/path; redirect loops stay bounded', async (t) => {
