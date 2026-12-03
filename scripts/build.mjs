@@ -12,7 +12,7 @@ let html = await readFile(path.join(out, 'index.html'), 'utf8');
 if (!html.includes('PageGate')) throw new Error('Missing app entry');
 // A new HTML deployment must not reuse an older cached translation/controller.
 let app = await readFile(path.join(out, 'app.js'), 'utf8');
-const sharedNames = ['coverage-diagnosis.js', 'crawl-details.js', 'session-store.js', 'checkpoint-journal.js'];
+const sharedNames = ['coverage-diagnosis.js', 'crawl-details.js', 'session-store.js', 'checkpoint-journal.js', 'session-findings.js', 'ai-findings-export.js'];
 const sharedVersions = new Map();
 for (const name of sharedNames) {
   let content = await readFile(path.join(out, name), 'utf8');

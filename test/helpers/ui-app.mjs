@@ -10,7 +10,7 @@ const source = await readFile(new URL('../../web/app.js', import.meta.url), 'utf
 const startup = source.lastIndexOf('\ntranslateStatic();setView(');
 assert.ok(startup > 0, 'the app startup boundary is available to the test harness');
 // Run the shipped shared modules, supplying their exports to this script VM.
-const sharedImport = /^import\s*\{([^}]+)\}\s*from\s*['"]\.\/(coverage-diagnosis|crawl-details|session-store|checkpoint-journal)\.js['"];?\s*$/gm;
+const sharedImport = /^import\s*\{([^}]+)\}\s*from\s*['"]\.\/(coverage-diagnosis|crawl-details|session-store|checkpoint-journal|session-findings|ai-findings-export)\.js['"];?\s*$/gm;
 const diagnosisBindings = {};
 for (const imported of source.matchAll(sharedImport)) {
   const module = await import(`../../web/${imported[2]}.js`);
@@ -75,7 +75,12 @@ export function app(database = new IDBFactory(), options = {}) {
     const event = { target: { closest: () => button }, preventDefault() {} };
     for (const handler of listeners.get('click') || []) await handler(event);
   };
-  return { state, run, call, node, downloads, context, database, document, click };
+  const input = async (id, value) => {
+    node(`#${id}`).value = value;
+    const event = { target: { id, value } };
+    for (const handler of listeners.get('input') || []) await handler(event);
+  };
+  return { state, run, call, node, downloads, context, database, document, click, input };
 }
 
 export const config = {

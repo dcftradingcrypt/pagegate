@@ -9,7 +9,7 @@ test('opening and reloading a saved crawl retains 19 earlier suggestions after a
   await first.call('openSession', 'nineteen');
   assert.equal(first.state.reportScope, 'session');
   assert.equal(first.call('entriesForFilter').length, 19);
-  assert.match(first.node('#report-content').innerHTML, /metric-number">19<\/div><div class="metric-label">[^<]*改善/);
+  assert.match(first.node('#report-content').innerHTML, /metric-number">19<\/span><span class="metric-label">[^<]*改善/);
   for (const output of [first.call('makeHtml'), first.call('makeMarkdown')]) {
     for (let i = 0; i < 19; i++) assert.ok(output.includes(`改善候補 1/${i}`), `export includes suggestion ${i}`);
     assert.ok(output.includes('Evidence from batch 1, finding 18'));

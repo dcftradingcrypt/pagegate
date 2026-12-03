@@ -2,6 +2,8 @@ import { diagnoseCoverage, summarizeCoverage } from './coverage-diagnosis.js';
 import { crawlSettings, inspectCrawlUrl, crawlDetailRows, compactCrawlDetails, validCrawlDiagnostics } from './crawl-details.js';
 import { openCrawlDatabase, storageTransaction, readCrawlRecord } from './session-store.js';
 import { CHECKPOINT_JOURNAL_STORES, prepareCheckpointWrite, readJournalCheckpoint, readCheckpointHead } from './checkpoint-journal.js';
+import { querySessionFindings } from './session-findings.js';
+import { exportAiFindings } from './ai-findings-export.js';
 const START_COMMAND = 'npx --yes --package=github:dcftradingcrypt/pagegate pagegate serve --open';
 const MAX_IMPORT_BYTES = 100 * 1024 * 1024;
 const MAX_REPORT_ITEMS = 1000000;
@@ -114,7 +116,100 @@ Object.assign(dictionary.ja,{resourceStateChecked:'ファイルの通信確認�
 Object.assign(dictionary.en,{storageConflict:'Another PageGate tab has saved different or newer progress for this crawl. Download this unsaved batch and checkpoint, then reload to use the latest committed progress.'});
 Object.assign(dictionary.ja,{storageConflict:'別のPageGateタブで、この巡回の異なる結果または先の結果が保存されました。未保存の今回分と再開データを書き出してから、画面を開き直すと最新の保存済み結果を使えます。'});
 try { const savedLanguage=localStorage.getItem('pagegate-language');if(['ja','en'].includes(savedLanguage))initialLanguage=savedLanguage; } catch {}
-const state = { sessions:[],legacyHistory:[],checkpoint:null,activeConfig:null,autoRun:false,stopRequested:false,persistenceError:false,pauseReason:'',sessionFindings:null,coverageCheckpoint:null,coverageModelCache:null,coverageFilter:'all',crawlModelCache:null,crawlUrl:null,crawlFilter:'all',findingsGeneration:0,reportScope:'batch',lang:initialLanguage, mode:'static', token:null, report:null, label:'', isDemo:false, view:'scan', history:[], historyPersistent:true, forcedBaseline:null, inheritedBasePath:null, hostedController:null, explorer:'issues', filter:'added', category:'all', pageFilter:'all', query:'', tablePage:1, selectedKey:null, jobId:null, exportJobId:null, job:null, running:false, cancelling:false, pollGeneration:0, toastTimer:null };
+Object.assign(dictionary.en, {
+  "improvementTab": "Improvements",
+  "openImprovementCount": "View {n} improvement findings",
+  "viewImprovements": "View improvements",
+  "improvementSavedScope": "Saved improvements",
+  "improvementHeading": "See what to improve, and how.",
+  "improvementExplanation": "Choose a finding to see the problem, the affected page, and the next step. Some settings may be intentional and need no change.",
+  "improvementTotalLabel": "Improvements recorded across this crawl",
+  "improvementAllBatches": "All {n} batches saved when this view was opened. Repeated findings in different batches are counted separately.",
+  "improvementSingleReport": "Findings recorded in the open report.",
+  "improvementSearchScope": "Search covers every saved batch. Results are shown 50 at a time.",
+  "improvementSearch": "Search problems, URLs, or HTML evidence",
+  "improvementSearching": "Searched {done} of {total} saved batches…",
+  "improvementLoading": "Reading saved improvements…",
+  "improvementCancel": "Cancel reading",
+  "improvementReadFailed": "Could not read improvements",
+  "retryImprovements": "Try reading again",
+  "improvementMissing": "Details from {n} batches could not be read (batches {batches}). Available findings are shown; the recorded total has not been fully verified.",
+  "improvementRange": "{from}–{to} of {total} findings",
+  "improvementFilteredRange": "Search results {from}–{to}",
+  "improvementMoreMatches": "More matching findings are available",
+  "improvementPrevious": "Previous 50",
+  "improvementNext": "Next 50",
+  "improvementUnavailable": "Missing details prevent us from confirming whether findings are present",
+  "improvementNoMatch": "No improvements match these filters",
+  "improvementNone": "No improvements were recorded",
+  "improvementChangeFilters": "Change the search text or category to view other findings.",
+  "improvementNoneHint": "This view uses saved results. It does not establish that uninspected pages have no problems.",
+  "improvementWhy": "Why review this",
+  "improvementWhere": "Affected page",
+  "improvementAction": "What to change",
+  "improvementEvidence": "View HTML evidence and detailed check records",
+  "improvementSearchCancelled": "Reading cancelled. Your saved results remain available.",
+  "aiExportTitle": "Give the complete findings to AI",
+  "aiExportHint": "Export findings, including errors, improvements and unverified checks, with their evidence from every saved batch. The file is compressed. If your AI cannot open it, extract it and attach the JSONL file inside.",
+  "aiExportButton": "Save all findings for AI",
+  "aiExportMenuHint": "All saved findings and evidence · compressed file",
+  "aiExportProgress": "Exporting {done} of {total} batches; {findings} findings written…",
+  "aiExportCancel": "Cancel export",
+  "aiExportDone": "Exported {n} findings from all {batches} batches, including {improvements} improvements.",
+  "aiExportIncomplete": "Exported {n} available findings. Some batches or evidence are missing, so this is incomplete. The file’s final summary identifies the missing records.",
+  "aiExportCancelled": "Export cancelled. Your saved results remain available.",
+  "aiExportTooLarge": "The compressed file exceeds 100 MiB, so the export stopped. Your saved results remain available.",
+  "aiExportUnsupported": "This browser cannot create a compressed file. Open the app in a current browser that supports compression."
+});
+Object.assign(dictionary.ja, {
+  "improvementTab": "改善候補",
+  "openImprovementCount": "改善候補 {n}件の内容を見る",
+  "viewImprovements": "改善候補を見る",
+  "improvementSavedScope": "保存した改善候補",
+  "improvementHeading": "どこを、どう良くするか。",
+  "improvementExplanation": "候補を選ぶと、何が問題か・どのページか・どう直すかを確認できます。設定が意図どおりなら、変更する必要がない候補もあります。",
+  "improvementTotalLabel": "これまでの改善候補（延べ件数）",
+  "improvementAllBatches": "この欄を開いた時点の全{n}回分。同じ指摘が別の回にもある場合は、それぞれ数えています。",
+  "improvementSingleReport": "開いているレポートに記録された候補です。",
+  "improvementSearchScope": "保存した全回分が対象です。50件ずつ表示します。",
+  "improvementSearch": "問題の内容・URL・HTMLの根拠を検索",
+  "improvementSearching": "保存した{total}回分のうち、{done}回分を検索済み…",
+  "improvementLoading": "保存した改善候補を読み込んでいます…",
+  "improvementCancel": "読み込みを中止",
+  "improvementReadFailed": "改善候補を読み込めませんでした",
+  "retryImprovements": "もう一度読み込む",
+  "improvementMissing": "{n}回分の詳しい結果を読み込めませんでした（{batches}回目）。読めた候補を表示しています。合計件数に含まれる内容をすべて確認できた状態ではありません。",
+  "improvementRange": "全{total}件のうち {from}〜{to}件目",
+  "improvementFilteredRange": "検索結果の {from}〜{to}件目",
+  "improvementMoreMatches": "続きの候補があります",
+  "improvementPrevious": "前の50件",
+  "improvementNext": "次の50件",
+  "improvementUnavailable": "詳しい記録が不足しているため、候補の有無を確認できません",
+  "improvementNoMatch": "条件に合う改善候補がありません",
+  "improvementNone": "保存された改善候補はありません",
+  "improvementChangeFilters": "検索する言葉や分類を変えると、ほかの候補を確認できます。",
+  "improvementNoneHint": "この表示は保存された検査結果に基づきます。未検査のページに問題がないことを示すものではありません。",
+  "improvementWhy": "なぜ確認するのか",
+  "improvementWhere": "どのページか",
+  "improvementAction": "どう直すか",
+  "improvementEvidence": "根拠のHTML・詳しい検査記録を見る",
+  "improvementSearchCancelled": "読み込みを中止しました。保存済みの結果は残っています。",
+  "aiExportTitle": "結果をまとめてAIへ渡す",
+  "aiExportHint": "不具合・改善候補・未確認の指摘と、その根拠を全保存回分まとめます。圧縮ファイルで保存します。AIが圧縮ファイルを読めない場合は、解凍して中のJSONLファイルを添付してください。",
+  "aiExportButton": "AI用に全結果を保存",
+  "aiExportMenuHint": "全保存回の指摘と根拠・圧縮ファイル",
+  "aiExportProgress": "全{total}回のうち {done}回分、指摘 {findings}件を書き出しています…",
+  "aiExportCancel": "書き出しを中止",
+  "aiExportDone": "全{batches}回分の指摘 {n}件を書き出しました（改善候補 {improvements}件）。",
+  "aiExportIncomplete": "読めた指摘 {n}件を書き出しました。読めない回や不足した根拠があるため、全件ではありません。欠けた記録はファイル末尾の集計に記載しています。",
+  "aiExportCancelled": "書き出しを中止しました。保存済みの結果は残っています。",
+  "aiExportTooLarge": "圧縮後のファイルが100 MiBを超えたため、書き出しを中止しました。保存済みの結果は残っています。",
+  "aiExportUnsupported": "このブラウザーでは圧縮ファイルを作れません。対応する新しいブラウザーで開いてください。"
+});
+
+Object.assign(dictionary.ja,{refreshImprovements:'最新の保存分を読み直す',improvementIndexIncomplete:'保存回の一覧が一部不足しています。読み取れた候補は表示できますが、全件がそろったことを確認できないため、AI用の全結果は書き出せません。'});
+Object.assign(dictionary.en,{refreshImprovements:'Refresh saved results',improvementIndexIncomplete:'The saved-batch index is incomplete. Available findings can be shown, but the complete AI export is unavailable because not all saved batches can be accounted for.'});
+const state = { improvements:null,improvementsGeneration:0,improvementsController:null,improvementsRequest:null,improvementsSearchTimer:null,aiExport:null,sessions:[],legacyHistory:[],checkpoint:null,activeConfig:null,autoRun:false,stopRequested:false,persistenceError:false,pauseReason:'',sessionFindings:null,coverageCheckpoint:null,coverageModelCache:null,coverageFilter:'all',crawlModelCache:null,crawlUrl:null,crawlFilter:'all',findingsGeneration:0,reportScope:'batch',lang:initialLanguage, mode:'static', token:null, report:null, label:'', isDemo:false, view:'scan', history:[], historyPersistent:true, forcedBaseline:null, inheritedBasePath:null, hostedController:null, explorer:'issues', filter:'added', category:'all', pageFilter:'all', query:'', tablePage:1, selectedKey:null, jobId:null, exportJobId:null, job:null, running:false, cancelling:false, pollGeneration:0, toastTimer:null };
 const t = (key, values = {}) => {const name=String(key??''),local=dictionary[state.lang]||dictionary.en,text=Object.hasOwn(local,name)?local[name]:Object.hasOwn(dictionary.en,name)?dictionary.en[name]:name;return String(text).replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? ''));};
 const pluralValues = n => ({n:number(n),plural:Number(n) === 1 ? '' : 's'});
 const scanOf = report => report?.kind === 'comparison' ? report.current : report;
@@ -199,12 +294,12 @@ function appendBatchMetadata(previous,metadata,item){
   const problem=item.errors>0||item.improvements>0;
   return {...metadata,metadataVersion:1,batches:[...base.batches,item].slice(-SESSION_WINDOW_SIZE),savedBatchCount:sessionBatchCount(base)+1,problemBatchCount:base.problemBatchCount+(problem?1:0),problemBatches:problem?[...base.problemBatches,item].slice(0,SESSION_WINDOW_SIZE):base.problemBatches,findingTotals:{errors:base.findingTotals.errors+item.errors,improvements:base.findingTotals.improvements+item.improvements,unknown:base.findingTotals.unknown}};
 }
-async function completeSessionMetadata(session){
+async function completeSessionMetadata(session,options=state.storageOptions){
   if(!session||session.metadataVersion!==1||session.metadataLoaded)return session;
   const db=await openHistoryDb(),batches=await storageTransaction(db,'crawlBatchMetadata','readonly',(tx,{guard})=>{
     const items=[],request=tx.objectStore('crawlBatchMetadata').index('sessionId').openCursor(IDBKeyRange.only(session.id));
     request.onsuccess=guard(()=>{const cursor=request.result;if(!cursor)return;const {sessionId,...item}=cursor.value;items.push(item);cursor.continue();});return items;
-  },state.storageOptions);
+  },options);
   return {...session,batches,metadataLoaded:true};
 }
 async function loadHistory(){
@@ -369,7 +464,7 @@ function renderBatchPicker(items,id,{first=false,problems=false,total=items.leng
 function renderSavedFindings(session,{compact=false,expectedBatch=0}={}){
   if(!session)return `<div class="saved-findings unknown"><p>${escapeHtml(t('savedFindingUnavailable'))}</p></div>`;
   const stats=savedSessionFindings(session,expectedBatch),context=compact?'history':'report',selectId=`problem-${context}-${session.id}`;
-  return `<div class="saved-findings ${compact?'compact':''} ${stats.errors||stats.improvements||stats.missing||stats.unknown?'attention':''}">${!compact?`<h3>${escapeHtml(t('savedFindingsTitle'))}</h3>`:''}<strong>${escapeHtml(t('savedFindingTotals',{errors:number(stats.errors),improvements:number(stats.improvements)}))}</strong><p>${escapeHtml(t('savedFindingScope',{saved:number(stats.saved),total:number(stats.total)}))}${stats.missing?` ${escapeHtml(t('savedFindingMissing',{missing:number(stats.missing)}))}`:''}${stats.unknown?` ${escapeHtml(t('savedFindingUnknown'))}`:''}</p>${stats.problemBatches.length?`<div class="problem-batch-actions"><label class="sr-only" for="${escapeHtml(selectId)}">${escapeHtml(t('problemBatchLabel'))}</label>${renderBatchPicker(stats.problemBatches,selectId,{first:true,problems:true,total:stats.problemBatchCount,max:session.latestBatch})}<button class="button secondary small" type="button" data-problem-session="${escapeHtml(session.id)}" data-problem-select="${escapeHtml(selectId)}">${escapeHtml(t('openProblemBatch'))}</button></div>`:''}</div>`;
+  return `<div class="saved-findings ${compact?'compact':''} ${stats.errors||stats.improvements||stats.missing||stats.unknown?'attention':''}">${!compact?`<h3>${escapeHtml(t('savedFindingsTitle'))}</h3>`:''}<strong>${escapeHtml(t('savedFindingTotals',{errors:number(stats.errors),improvements:number(stats.improvements)}))}</strong><p>${escapeHtml(t('savedFindingScope',{saved:number(stats.saved),total:number(stats.total)}))}${stats.missing?` ${escapeHtml(t('savedFindingMissing',{missing:number(stats.missing)}))}`:''}${stats.unknown?` ${escapeHtml(t('savedFindingUnknown'))}`:''}</p><button type="button" class="button secondary small" data-open-improvements="${escapeHtml(session.id)}">${escapeHtml(t('viewImprovements'))} (${number(stats.improvements)})</button>${stats.problemBatches.length?`<div class="problem-batch-actions"><label class="sr-only" for="${escapeHtml(selectId)}">${escapeHtml(t('problemBatchLabel'))}</label>${renderBatchPicker(stats.problemBatches,selectId,{first:true,problems:true,total:stats.problemBatchCount,max:session.latestBatch})}<button class="button secondary small" type="button" data-problem-session="${escapeHtml(session.id)}" data-problem-select="${escapeHtml(selectId)}">${escapeHtml(t('openProblemBatch'))}</button></div>`:''}</div>`;
 }
 function renderHistory(){
   const panel=$('#history-panel');panel.hidden=state.mode==='static'&&!state.sessions.length&&!state.legacyHistory.length;
@@ -517,10 +612,14 @@ function parseReport(text){
   if(!validateReport(report))throw new Error(t('invalidReport'));
   return report;
 }
-function setReport(report,{label='',isDemo=false,jobId=null,scope='batch',summary=null,render=true}={}){
+function setReport(report,{label='',isDemo=false,jobId=null,scope='batch',summary=null,render=true,preserveImprovements=false}={}){
+  const keepImprovements=preserveImprovements||(state.running&&state.explorer==='improvements'&&state.improvements?.sessionId===progressOf(scanOf(report))?.sessionId);
+  const previousQuery=state.query,previousSelection=state.selectedKey;
+  if(!keepImprovements)cancelImprovements({clear:true});
   state.findingsGeneration++;state.reportScope=scope;state.coverageModelCache=null;state.coverageFilter='all';state.crawlModelCache=null;state.crawlUrl=null;state.crawlFilter='all';state.sessionFindings=summary;
   state.pendingCheckpoint=null;state.report=report;state.label=label;state.isDemo=isDemo||report.example?.source==='fixture';state.exportJobId=jobId;state.explorer='issues';state.filter=report.kind==='comparison'?'current':'all';state.category='all';state.pageFilter='all';state.query='';state.tablePage=1;state.selectedKey=null;
-  state.reportNeedsRender=!render;if(render)renderReport();if(!state.running)updateBaselineControl();$$('[data-recheck-current],[data-recheck-whole]').forEach(button=>{button.hidden=state.mode==='static'||state.isDemo;});
+  if(keepImprovements){state.explorer='improvements';state.query=previousQuery;state.selectedKey=previousSelection;}
+  state.reportNeedsRender=!render&&!keepImprovements;if(render)renderReport();if(!state.running)updateBaselineControl();$$('[data-recheck-current],[data-recheck-whole]').forEach(button=>{button.hidden=state.mode==='static'||state.isDemo;});
 }
 function updateBaselineControl(){
   const checkbox=$('#use-loaded-baseline');checkbox.disabled=!state.report;
@@ -921,6 +1020,7 @@ function renderSitemapDiscovery(scan){
 }
 
 function renderReport(){
+  if(state.explorer==='improvements'&&state.improvements){renderImprovementsFrame();return;}
   state.reportNeedsRender=false;
   if(!state.report){renderEmptyReport();return;}
   const scan=currentScan(),base=baselineOf(state.report),v=verdict(),cov=scan.coverage;
@@ -943,14 +1043,219 @@ function renderReport(){
     ${sessionView()?'':renderCoverage(scan,base)}`;
   renderWorkbench();
 }
-function metric(value,label,iconName){return `<div class="metric">${icon(iconName)}<div class="metric-number">${number(value)}</div><div class="metric-label">${escapeHtml(t(label))}</div></div>`;}
+function metric(value,label,iconName){if(['sessionAllMetric','batchImprovements','improvements'].includes(label))return improvementMetric(value,label,progressOf(currentScan())?.sessionId||'');return `<div class="metric">${icon(iconName)}<div class="metric-number">${number(value)}</div><div class="metric-label">${escapeHtml(t(label))}</div></div>`;}
 function renderEmptyReport(message=''){
   $('#report-label').hidden=true;
   $('#report-content').innerHTML=`<div class="report-workbench"><div class="empty-state full"><div class="empty-icon">${icon('file')}</div><h3>${escapeHtml(t('noReport'))}</h3><p>${escapeHtml(message||t('noReportHint'))}</p><div class="start-actions"><button type="button" class="button primary" data-import>${escapeHtml(t('openReport'))}</button><button type="button" class="button secondary" data-reload-example>${escapeHtml(t('loadExample'))}</button></div></div></div>`;
 }
+// The improvement list queries saved reports independently from the ten-batch
+// evidence window and never rebuilds the crawl's URL checkpoint.
+const IMPROVEMENT_PAGE_SIZE = 50;
+const improvementGuidance = {
+  'seo-title-missing':['ページのタイトルが設定されていません。','検索結果やブラウザーのタブで、何のページか伝わりにくくなります。'],
+  'seo-title-multiple':['1つのページに複数のタイトルが設定されています。','テーマとSEO設定などが重なって出力していないか確認が必要です。'],
+  'seo-title-duplicate':['複数のページに同じタイトルが付いています。','内容が違うページを、検索結果やタブから見分けにくくなります。'],
+  'seo-description-missing':['ページの説明文が設定されていません。','検索結果に伝えたい要約を指定する余地があります。説明文がなくても検索エンジンが本文から要約する場合があります。'],
+  'seo-description-multiple':['1つのページに複数の説明文が設定されています。','どの説明文を使う意図なのか、出力元の重複を確認してください。'],
+  'seo-description-duplicate':['複数のページで同じ説明文が使われています。','内容が違うページには、それぞれの特徴が伝わる説明文を用意する余地があります。'],
+  'seo-canonical-missing':['検索エンジンへ伝える代表URLの指定がありません。','似た内容のURLが複数ある場合に、どれを代表にするか確認するための候補です。指定がないだけで不具合とは限りません。'],
+  'seo-canonical-invalid':['代表URLの指定を正しいURLとして読めませんでした。','意図した代表ページを検索エンジンへ伝えられない可能性があります。'],
+  'seo-canonical-conflict':['代表URLの指定が複数あり、行き先が食い違っています。','テーマ・SEO設定・HTTPヘッダーのうち、どこから異なる指定が出ているか確認が必要です。'],
+  'seo-canonical-outside-head':['代表URLの指定が、HTMLの所定の場所にありません。','ページの基本情報を置くhead内に出力されているか確認してください。'],
+  'seo-canonical-relative':['代表URLが、ドメインを省略した書き方になっています。','意図した行き先を明確にするため、完全なURLにそろえる候補です。相対URLだけで不正とは限りません。'],
+  'seo-canonical-fragment':['代表URLに、ページ内の位置を示す「#」が含まれています。','代表にしたいページそのもののURLになっているか確認してください。'],
+  'seo-canonical-attributes':['代表URLの指定に、別言語版などの指定が混ざっています。','代表ページの指定と、別バージョンの案内を分ける必要があるか確認してください。'],
+  'seo-noindex':['検索結果に出さない設定になっています。','公開して検索から見つけてほしいページなら見直しが必要です。検索に出さない意図なら、そのままで構いません。'],
+  'seo-h1-missing':['ページの主見出しをHTMLから確認できませんでした。','訪問者や読み上げ機能に、ページの主題が伝わる見出しになっているか確認してください。'],
+  'seo-image-alt-missing':['画像の内容を伝える説明が不足しています。','画像を見られない人に情報が伝わるよう、意味のある画像に説明を付ける候補です。装飾画像には空のaltを使えます。'],
+  'seo-lang-missing':['ページの言語が指定されていません。','読み上げ機能が適切な言語・発音を選べるようにするための確認です。'],
+  'seo-viewport-missing':['スマートフォン向けの画面幅の設定がありません。','スマートフォンで読みやすい幅に表示されるか確認してください。実際の画面崩れを測定した結果ではありません。'],
+  'seo-viewport-zoom':['画面を拡大しにくくする設定があります。','文字を大きくして読みたい人が、拡大できるようにする候補です。'],
+  'seo-structured-data-invalid':['検索エンジン向けの補足データに、書式の誤りがあります。','JSON-LDとして読み取れないため、内容を確認する前に書式の修正が必要です。'],
+};
+function describeImprovement(entry){
+  const f=entry.finding,guide=state.lang==='ja'?improvementGuidance[f.rule]:null;
+  return {problem:guide?.[0]||findingTitle(f),why:guide?.[1]||findingDetail(entry),action:findingFix(f)};
+}
+function cancelImprovements({clear=false}={}){
+  state.improvementsGeneration=(state.improvementsGeneration||0)+1;
+  state.improvementsController?.abort();state.improvementsController=null;
+  clearTimeout(state.improvementsSearchTimer);
+  if(clear)state.improvements=null;
+}
+function improvementTotal(scan=currentScan()){
+  const session=sessionFor(scan);
+  return session?savedSessionFindings(session).improvements:asArray(scan?.findings).filter(isImprovement).length;
+}
+function improvementMetric(value,label,sessionId=''){
+  return `<button type="button" class="metric metric-action" data-open-improvements="${escapeHtml(sessionId)}" aria-label="${escapeHtml(t('openImprovementCount',{n:number(value)}))}">${icon('search')}<span><span class="metric-number">${number(value)}</span><span class="metric-label">${escapeHtml(t(label))}</span><span class="metric-action-label">${escapeHtml(t('viewImprovements'))}</span></span></button>`;
+}
+function improvementTabs(){
+  const count=state.improvements?.metadata?savedSessionFindings(state.improvements.metadata).improvements:improvementTotal();
+  const tabs=[['improvements',t('improvementTab'),count],['issues',t('issues'),null],['crawlDetails',t('crawlDetails'),null]];
+  return `<div class="section-tabs" role="tablist" aria-label="${escapeHtml(t('reportNav'))}">${tabs.map(([name,label,count])=>`<button type="button" role="tab" aria-selected="${name==='improvements'}" class="section-tab ${name==='improvements'?'active':''}" data-explorer="${name}"><span>${escapeHtml(label)}</span>${count==null?'':`<span class="count">${number(count)}</span>`}</button>`).join('')}</div>`;
+}
+function renderImprovementsFrame(){
+  const view=state.improvements;if(!view)return;
+  const total=view.metadata?savedSessionFindings(view.metadata).improvements:improvementTotal();
+  const batches=asArray(view.metadata?.batches).length;
+  $('#report-label').hidden=false;
+  $('#report-label').innerHTML=`${icon('file')}<span>${escapeHtml(t('improvementSavedScope'))}${view.metadata?.startUrl?` · ${escapeHtml(displaySite(view.metadata.startUrl))}`:''}</span>`;
+  $('#report-content').innerHTML=`<section class="improvement-intro"><div><div class="eyebrow">${escapeHtml(t('improvementTab'))}</div><h2>${escapeHtml(t('improvementHeading'))}</h2><p>${escapeHtml(t('improvementExplanation'))}</p></div><div class="improvement-total"><strong>${number(total)}</strong><span>${escapeHtml(t('improvementTotalLabel'))}</span><small>${escapeHtml(view.sessionId&&!view.metadata?.singleReport?t('improvementAllBatches',{n:number(batches)}):t('improvementSingleReport'))}</small>${view.sessionId&&!view.metadata?.singleReport?`<button type="button" class="text-button" data-open-improvements="${escapeHtml(view.sessionId)}">${escapeHtml(t('refreshImprovements'))}</button>`:''}</div></section><section class="improvement-export"><div><h3>${escapeHtml(t('aiExportTitle'))}</h3><p>${escapeHtml(t('aiExportHint'))}</p></div><button type="button" class="button primary" data-export-ai>${icon('download')}${escapeHtml(t('aiExportButton'))}</button><div id="ai-export-status" role="status" aria-live="polite"></div></section><section class="report-workbench" id="report-workbench" aria-label="${escapeHtml(t('improvementTab'))}"></section>`;
+  renderImprovementsWorkbench();renderAiExportStatus();
+}
+function renderImprovementsWorkbench(){
+  const view=state.improvements;if(!view)return;
+  const categories=['all','seo','accessibility','usability'];
+  $('#report-workbench').innerHTML=`<div class="workbench-header">${improvementTabs()}</div><div class="workbench-tools"><p class="improvement-search-hint">${escapeHtml(t('improvementSearchScope'))}</p><label class="search-field">${icon('search')}<input id="report-search" type="search" value="${escapeHtml(state.query)}" placeholder="${escapeHtml(t('improvementSearch'))}" aria-label="${escapeHtml(t('improvementSearch'))}"></label></div><div class="category-filters" role="group" aria-label="${escapeHtml(t('categoryLabel'))}">${categories.map(category=>`<button type="button" class="category-filter ${view.category===category?'active':''}" data-improvement-category="${category}" aria-pressed="${view.category===category}">${escapeHtml(t(categoryKey(category)))}</button>`).join('')}</div><div id="improvement-search-status" role="status" aria-live="polite"></div><div id="workbench-results"></div>`;
+  renderImprovementResults();
+}
+async function completeImprovementMetadata(session,signal){
+  const options={...state.storageOptions,signal};
+  const metadata=await completeSessionMetadata(session,options);
+  if(!metadata)return null;
+  const batches=asArray(metadata.batches).filter(item=>Number.isSafeInteger(item.batch)&&item.batch>0&&item.batch<=metadata.latestBatch);
+  const expected=sessionBatchCount(metadata),total=metadata.findingTotals?.improvements;
+  const known=batches.every(item=>Number.isSafeInteger(item.improvements)&&item.improvements>=0);
+  const mismatch=known&&Number.isSafeInteger(total)&&batches.reduce((n,item)=>n+item.improvements,0)!==total;
+  if(batches.length===expected&&!mismatch)return {...metadata,batches};
+  // Repair a missing small index entry from report keys, without loading reports
+  // or the crawl checkpoint. The persisted data is not rewritten by this view.
+  const db=await openHistoryDb(),keys=await storageTransaction(db,'crawlBatches','readonly',(tx,{guard})=>{
+    const items=[],request=tx.objectStore('crawlBatches').openKeyCursor(IDBKeyRange.bound([metadata.id,0],[metadata.id,Number.MAX_SAFE_INTEGER]));
+    request.onsuccess=guard(()=>{const cursor=request.result;if(!cursor)return;const key=cursor.primaryKey;if(Array.isArray(key)&&Number.isSafeInteger(key[1])&&key[1]>0&&key[1]<=metadata.latestBatch)items.push(key[1]);cursor.continue();});return items;
+  },options);
+  const byBatch=new Map(batches.map(item=>[item.batch,item]));
+  for(const batch of keys)if(!byBatch.has(batch))byBatch.set(batch,{batch});
+  const recovered=[...byBatch.values()].sort((a,b)=>a.batch-b.batch).map(item=>{
+    if(!mismatch)return item;
+    const copy={...item};delete copy.improvements;delete copy.findings;return copy;
+  });
+  return {...metadata,batches:recovered,indexIncomplete:recovered.length!==expected};
+}
+function singleImprovementMetadata(scan){
+  const progress=progressOf(scan);
+  return {id:progress?.sessionId||null,startUrl:scan.startUrl,latestBatch:progress?.batch||1,batches:[{batch:progress?.batch||1,improvements:asArray(scan.findings).filter(isImprovement).length,findings:asArray(scan.findings).length}],singleReport:scan};
+}
+async function openImprovements(sessionId=null){
+  const id=sessionId||progressOf(currentScan())?.sessionId||null;
+  cancelImprovements({clear:true});
+  const generation=state.improvementsGeneration,controller=new AbortController();state.improvementsController=controller;
+  state.query='';state.selectedKey=null;state.explorer='improvements';state.reportNeedsRender=false;
+  state.improvements={sessionId:id,metadata:null,entries:[],offset:0,query:'',category:'all',ignoreMetadataCounts:false,loading:true,error:null,result:null};
+  setView('report');renderImprovementsFrame();
+  const task=(async()=>{
+    try{
+      let metadata;
+      if(id){
+        const db=await openHistoryDb();
+        const saved=await readCrawlRecord(db,'crawlSessions',id,{...state.storageOptions,signal:controller.signal});
+        metadata=await completeImprovementMetadata(saved||state.sessions.find(item=>item.id===id),controller.signal);
+        if(!metadata){const scan=currentScan();if(progressOf(scan)?.sessionId!==id)throw new Error(t('resumeUnavailable'));metadata=singleImprovementMetadata(scan);}
+        if(progressOf(currentScan())?.sessionId!==id){
+          let representative=null;
+          for(const item of [...asArray(metadata.batches)].sort((a,b)=>b.batch-a.batch)){
+            const savedBatch=await readCrawlRecord(db,'crawlBatches',[id,item.batch],{...state.storageOptions,signal:controller.signal});
+            if(generation!==state.improvementsGeneration||controller.signal.aborted)return;
+            if(savedBatch?.report&&validateReport(savedBatch.report)){representative=savedBatch.report;break;}
+          }
+          if(representative)setReport(representative,{label:t('improvementSavedScope'),render:false,preserveImprovements:true});
+          else {state.report=null;state.exportJobId=null;state.isDemo=false;}
+        }
+      }else{
+        const scan=currentScan();if(!scan)throw new Error(t('noReport'));
+        metadata=singleImprovementMetadata(scan);
+      }
+      if(generation!==state.improvementsGeneration||controller.signal.aborted)return;
+      state.improvements.metadata={...metadata,batches:asArray(metadata.batches).filter(item=>item.batch<=metadata.latestBatch).map(item=>({...item}))};
+      state.reportNeedsRender=false;renderImprovementsFrame();
+      return await renderImprovements();
+    }catch(error){
+      if(generation!==state.improvementsGeneration||controller.signal.aborted)return;
+      state.improvements.loading=false;state.improvements.error=error.message||t('loadFailed');renderImprovementResults();
+    }
+  })();
+  state.improvementsRequest=task;return task;
+}
+function improvementReader(view,signal){
+  return async batch=>{
+    if(signal.aborted)throw Object.assign(new Error('Cancelled'),{name:'AbortError'});
+    if(view.metadata.singleReport)return {sessionId:view.sessionId||'report',batch,report:view.metadata.singleReport};
+    const db=await openHistoryDb();
+    return readCrawlRecord(db,'crawlBatches',[view.sessionId,batch],{...state.storageOptions,signal});
+  };
+}
+async function renderImprovements(){
+  const view=state.improvements;if(!view?.metadata)return;
+  cancelImprovements();
+  const generation=state.improvementsGeneration,controller=new AbortController();state.improvementsController=controller;
+  view.query=state.query;view.loading=true;view.error=null;view.entries=[];state.selectedKey=null;renderImprovementResults();
+  const query=state.query.trim().toLowerCase();
+  const task=(async()=>{
+    try{
+      const result=await querySessionFindings({batches:view.metadata.batches,readBatch:improvementReader(view,controller.signal),offset:view.offset,limit:IMPROVEMENT_PAGE_SIZE,query,category:view.category,ignoreMetadataCounts:!!view.ignoreMetadataCounts,signal:controller.signal,
+        matches:(finding,scan)=>{
+          if(!query)return true;const entry={finding,scan},copy=describeImprovement(entry);
+          return [findingTitle(finding),findingDetail(entry),findingFix(finding),copy.problem,copy.why,copy.action,finding.rule,finding.targetUrl,finding.sourceUrl,...asArray(finding.relatedPages),...evidenceFor(entry).map(ref=>`${ref.sourceUrl} ${ref.text} ${ref.snippet}`)].join(' ').toLowerCase().includes(query);
+        },onProgress:progress=>{
+          if(generation!==state.improvementsGeneration||state.explorer!=='improvements')return;
+          $('#improvement-search-status').textContent=t('improvementSearching',{done:number(progress.scannedBatches??0),total:number(view.metadata.batches.length)});
+        }});
+      if(generation!==state.improvementsGeneration||controller.signal.aborted||state.explorer!=='improvements')return;
+      view.ignoreMetadataCounts ||= result.metadataCountsReliable===false;view.result=result;view.entries=result.entries.map(entry=>({...entry,group:'all',key:`improvement:${view.sessionId||'report'}:${entry.batch}:${entry.index}`}));
+      state.selectedKey=view.entries[0]?.key||null;view.loading=false;renderImprovementResults();
+    }catch(error){
+      if(generation!==state.improvementsGeneration||controller.signal.aborted)return;
+      view.loading=false;view.error=error.message||t('loadFailed');renderImprovementResults();
+    }
+  })();state.improvementsRequest=task;return task;
+}
+function renderImprovementResults(){
+  const view=state.improvements;if(!view)return;
+  const target=$('#workbench-results');
+  if(view.loading){target.innerHTML=`<div class="improvement-loading" role="status"><span class="spinner"></span><p>${escapeHtml(t('improvementLoading'))}</p><button type="button" class="button secondary small" data-improvement-cancel>${escapeHtml(t('improvementCancel'))}</button></div>`;return;}
+  $('#improvement-search-status').textContent='';
+  if(view.error){target.innerHTML=`<div class="empty-state full" role="alert"><h3>${escapeHtml(t('improvementReadFailed'))}</h3><p>${escapeHtml(view.error)}</p><button type="button" class="button primary" data-improvement-retry>${escapeHtml(t('retryImprovements'))}</button></div>`;return;}
+  const result=view.result;if(!result)return;
+  const missing=asArray(result.missingBatches),warning=missing.length?`<p class="improvement-warning" role="status">${escapeHtml(t('improvementMissing',{n:number(missing.length),batches:missing.slice(0,10).join(', ')}))}</p>`:'';
+  const selected=view.entries.find(entry=>entry.key===state.selectedKey)||view.entries[0];
+  const from=view.entries.length?view.offset+1:0,to=view.offset+view.entries.length;
+  const range=result.totalExact?t('improvementRange',{from:number(from),to:number(to),total:number(result.total)}):t('improvementFilteredRange',{from:number(from),to:number(to)});
+  const pages=`<div class="improvement-pagination"><p>${escapeHtml(range)}${!result.totalExact&&result.hasMore?` · ${escapeHtml(t('improvementMoreMatches'))}`:''}</p><div><button type="button" class="button secondary small" data-improvement-previous ${view.offset===0?'disabled':''}>${escapeHtml(t('improvementPrevious'))}</button><button type="button" class="button secondary small" data-improvement-next ${!result.hasMore?'disabled':''}>${escapeHtml(t('improvementNext'))}</button></div></div>`;
+  target.innerHTML=(view.metadata?.indexIncomplete?`<p class="improvement-warning" role="alert">${escapeHtml(t('improvementIndexIncomplete'))}</p>`:'')+warning+pages+(view.entries.length?`<div class="workbench-body improvement-body"><div class="issue-list" aria-label="${escapeHtml(t('improvementTab'))}">${view.entries.map(entry=>{
+    const f=entry.finding,copy=describeImprovement(entry);
+    return `<button type="button" class="issue-row improvement-row ${entry.key===state.selectedKey?'selected':''}" data-issue-key="${escapeHtml(entry.key)}" aria-pressed="${entry.key===state.selectedKey}"><span class="issue-status ${escapeHtml(f.severity)}">${icon('search')}</span><span class="issue-row-main"><h3>${escapeHtml(copy.problem)}</h3>${copy.problem!==findingTitle(f)?`<span class="improvement-rule">${escapeHtml(findingTitle(f))}</span>`:''}<span class="target-path">${escapeHtml(displayPath(f.targetUrl))}</span><span class="issue-row-meta"><span class="priority-label ${findingPriority(f)}">${escapeHtml(priorityLabel(f))}</span><span>${escapeHtml(t(categoryKey(findingCategory(f))))}</span><span>${escapeHtml(t('batchLabel',{n:number(entry.batch)}))}</span></span></span></button>`;
+  }).join('')}</div><article class="issue-detail improvement-detail" id="issue-detail">${renderImprovementDetail(selected)}</article></div>`:`<div class="empty-state full"><h3>${escapeHtml(t(missing.length?'improvementUnavailable':view.query||view.category!=='all'?'improvementNoMatch':'improvementNone'))}</h3><p>${escapeHtml(t(view.query||view.category!=='all'?'improvementChangeFilters':'improvementNoneHint'))}</p></div>`)+pages;
+}
+function renderImprovementDetail(entry){
+  if(!entry)return '';
+  const copy=describeImprovement(entry),f=entry.finding;
+  return `<div class="improvement-readable"><span class="pill neutral">${escapeHtml(priorityLabel(f))}</span><h2>${escapeHtml(copy.problem)}</h2><dl><div><dt>${escapeHtml(t('improvementWhy'))}</dt><dd>${escapeHtml(copy.why)}</dd></div><div><dt>${escapeHtml(t('improvementWhere'))}</dt><dd>${urlLink(f.targetUrl,f.targetUrl)}${f.sourceUrl&&f.sourceUrl!==f.targetUrl?`<p>${urlLink(f.sourceUrl,f.sourceUrl)}</p>`:''}<small>${escapeHtml(t('sessionEvidenceBatch',{n:number(entry.batch)}))}</small></dd></div><div><dt>${escapeHtml(t('improvementAction'))}</dt><dd>${escapeHtml(copy.action)}</dd></div></dl><button type="button" class="button primary" data-copy-brief="${escapeHtml(entry.key)}">${icon('copy')}${escapeHtml(t('copyFix'))}</button></div><details class="improvement-evidence"><summary>${escapeHtml(t('improvementEvidence'))}</summary>${renderIssueDetail(entry).replace('data-crawl-details=',`data-improvement-crawl="${escapeHtml(entry.key)}" data-crawl-details=`)}</details>`;
+}
+function aiExportMessage(summary){return t(summary.complete?'aiExportDone':'aiExportIncomplete',{n:number(summary.findings),batches:number(summary.scannedBatches),improvements:number(summary.byType?.improvement||0)});}
+function renderAiExportStatus(){
+  const task=state.aiExport,target=$('#ai-export-status');if(!target||!task)return;
+  target.innerHTML=task.running?`<p>${escapeHtml(t('aiExportProgress',{done:number(task.progress?.scannedBatches||0),total:number(task.totalBatches||0),findings:number(task.progress?.findings??task.progress?.findingCount??0)}))}</p><button type="button" class="button secondary small" data-cancel-ai>${escapeHtml(t('aiExportCancel'))}</button>`:task.error?`<p role="alert">${escapeHtml(task.error)}</p>`:task.summary?`<p>${escapeHtml(aiExportMessage(task.summary))}</p>`:'';
+}
+async function exportAiResults(){
+  $('#export-menu').open=false;
+  if(state.aiExport?.running)return;
+  if(!state.improvements?.metadata)await openImprovements();
+  const view=state.improvements;if(!view?.metadata)return;
+  if(view.metadata.indexIncomplete){state.aiExport={running:false,error:t('improvementIndexIncomplete')};renderAiExportStatus();return;}
+  const controller=new AbortController();const task={running:true,controller,totalBatches:view.metadata.batches.length,progress:null,error:null,summary:null};state.aiExport=task;renderAiExportStatus();
+  try{
+    const result=await exportAiFindings({sessionId:view.sessionId||'report',startUrl:view.metadata.startUrl,batches:view.metadata.batches,readBatch:improvementReader(view,controller.signal),signal:controller.signal,kind:'all',expectedTotals:{improvements:view.metadata.findingTotals?.improvements},describeFinding:(finding,{scan,batch,index})=>describeImprovement({finding,scan,batch,index}),onProgress:progress=>{task.progress=progress;renderAiExportStatus();}});
+    if(controller.signal.aborted)return;
+    saveBlob(result.blob,result.filename);task.summary=result.summary;notify(aiExportMessage(result.summary),!result.summary.complete);
+  }catch(error){task.error=error.name==='AbortError'?t('aiExportCancelled'):error.code==='PAGEGATE_EXPORT_TOO_LARGE'?t('aiExportTooLarge'):error.code==='PAGEGATE_EXPORT_COMPRESSION_UNAVAILABLE'?t('aiExportUnsupported'):error.message||t('downloadError');}
+  finally{task.running=false;renderAiExportStatus();}
+}
+
 function renderWorkbench(){
+  if(state.explorer==='improvements'){renderImprovementsWorkbench();return;}
   if(!state.report)return;
-  const scan=currentScan(),labels=[['issues','alert',sessionView()?sessionFindingStats().findings:scan.findings.length],['coverage','info',coverageModel().rows.length],['crawlDetails','layers',null],...(sessionView()?[]:[['seoPages','search',asArray(scan.seoAudit?.pagesEvaluated).length],['pages','file',discoveryOf(scan)?discoveryRows(scan).length:scan.pages.length],['links','link',scan.checks.length]])];
+  const scan=currentScan(),labels=[['improvements','search',improvementTotal()],['issues','alert',sessionView()?sessionFindingStats().findings:scan.findings.length],['coverage','info',coverageModel().rows.length],['crawlDetails','layers',null],...(sessionView()?[]:[['seoPages','search',asArray(scan.seoAudit?.pagesEvaluated).length],['pages','file',discoveryOf(scan)?discoveryRows(scan).length:scan.pages.length],['links','link',scan.checks.length]])];
   const searchKey=state.explorer==='crawlDetails'?'crawlSearch':state.explorer==='coverage'?'coverageSearch':state.explorer==='issues'?'searchIssues':state.explorer==='seoPages'?'searchSeo':state.explorer==='pages'?'searchPages':'searchLinks';
   const entries=entriesForFilter(),categoryCounts=new Map();for(const {finding} of entries){const key=findingCategory(finding);categoryCounts.set(key,(categoryCounts.get(key)||0)+1);}
   const categories=['all','seo','accessibility','usability','links','unknown'].filter(category=>category==='all'||categoryCounts.has(category)||state.category===category);
@@ -959,6 +1264,7 @@ function renderWorkbench(){
 }
 
 function renderResults(){
+  if(state.explorer==='improvements'){renderImprovementResults();return;}
   if(state.explorer==='crawlDetails'){renderCrawlDetails();return;}
   if(state.explorer==='coverage'){renderCoverageDiagnostics();return;}
   if(state.explorer==='remaining'){renderGlobalPending();return;}
@@ -1474,6 +1780,15 @@ document.addEventListener('click',async event=>{
   const button=event.target.closest('button,[data-view]');
   if(!button)return;
   if(state.running&&['data-session-all','data-session-window','data-session-jump','data-problem-session','data-session-open','data-session-view-batch','data-history-open','data-load-example','data-reload-example','data-import'].some(name=>button.hasAttribute(name))){notify(t('sessionOpenDuringScan'));return;}
+  if(button.hasAttribute('data-open-improvements')){await openImprovements(button.dataset.openImprovements||null);return;}
+  if(button.hasAttribute('data-export-ai')){await exportAiResults();return;}
+  if(button.hasAttribute('data-cancel-ai')){state.aiExport?.controller.abort();return;}
+  if(button.hasAttribute('data-improvement-cancel')){cancelImprovements();if(state.improvements){state.improvements.loading=false;state.improvements.error=t('improvementSearchCancelled');renderImprovementResults();}return;}
+  if(button.hasAttribute('data-improvement-retry')){if(state.improvements?.metadata)await renderImprovements();else await openImprovements(state.improvements?.sessionId);return;}
+  if(button.hasAttribute('data-improvement-next')){const v=state.improvements;if(v?.result?.hasMore){v.offset=v.result.nextOffset;await renderImprovements();}return;}
+  if(button.hasAttribute('data-improvement-previous')){const v=state.improvements;if(v){v.offset=Math.max(0,v.offset-IMPROVEMENT_PAGE_SIZE);await renderImprovements();}return;}
+  if(button.hasAttribute('data-improvement-category')){const v=state.improvements;if(v&&['all','seo','accessibility','usability'].includes(button.dataset.improvementCategory)){v.category=button.dataset.improvementCategory;v.offset=0;renderImprovementsWorkbench();await renderImprovements();}return;}
+  if(button.hasAttribute('data-improvement-crawl')){if(state.running){notify(t('sessionOpenDuringScan'));return;}const entry=state.improvements?.entries.find(e=>e.key===button.dataset.improvementCrawl),id=state.improvements?.sessionId;if(entry&&id){await openSavedBatch(id,entry.batch);await openCrawlDetails(entry.finding.targetUrl);}return;}
   if(button.hasAttribute('data-retry-connection')){await detectLocalMode();return;}
   if(button.hasAttribute('data-retry-save')){await retryCurrentSave();return;}
   if(button.hasAttribute('data-export-current')){await exportCurrentBatch();return;}
@@ -1503,10 +1818,10 @@ document.addEventListener('click',async event=>{
   if(button.hasAttribute('data-filter')){state.filter=button.dataset.filter;state.selectedKey=null;state.tablePage=1;renderWorkbench();return;}
   if(button.hasAttribute('data-category')){state.category=button.dataset.category;state.selectedKey=null;state.tablePage=1;renderWorkbench();return;}
   if(button.hasAttribute('data-seo-issues')){state.explorer='issues';state.filter=state.report.kind==='comparison'?'current':'all';state.category='all';state.query=button.dataset.seoIssues;state.selectedKey=null;state.tablePage=1;renderWorkbench();$('#report-workbench').scrollIntoView({behavior:'smooth',block:'start'});return;}
-  if(button.hasAttribute('data-explorer')){if(button.dataset.explorer==='crawlDetails'){await openCrawlDetails();return;}if(button.dataset.explorer==='coverage'){await openCoverage();return;}state.explorer=button.dataset.explorer;state.query='';state.tablePage=1;renderWorkbench();return;}
+  if(button.hasAttribute('data-explorer')){if(button.dataset.explorer==='improvements'){await openImprovements();return;}if(state.explorer==='improvements'){cancelImprovements();state.explorer=button.dataset.explorer;state.reportNeedsRender=false;renderReport();}if(button.dataset.explorer==='crawlDetails'){await openCrawlDetails();return;}if(button.dataset.explorer==='coverage'){await openCoverage();return;}state.explorer=button.dataset.explorer;state.query='';state.tablePage=1;renderWorkbench();return;}
   if(button.hasAttribute('data-issue-key')){state.selectedKey=button.dataset.issueKey;renderResults();return;}
   if(button.hasAttribute('data-copy-url')){await copyText(button.dataset.copyUrl);return;}
-  if(button.hasAttribute('data-copy-brief')){const entry=entriesForFilter().find(e=>e.key===button.dataset.copyBrief);if(entry)await copyText(fixBrief(entry));return;}
+  if(button.hasAttribute('data-copy-brief')){const entry=(state.explorer==='improvements'?state.improvements?.entries||[]:entriesForFilter()).find(e=>e.key===button.dataset.copyBrief);if(entry)await copyText(fixBrief(entry));return;}
   if(button.hasAttribute('data-crawl-details')){await openCrawlDetails(button.dataset.crawlDetails);return;}
   if(button.hasAttribute('data-crawl-filter')){if(['all','audited','unvisited','unavailable','outside','unknown'].includes(button.dataset.crawlFilter)){state.crawlFilter=button.dataset.crawlFilter;state.tablePage=1;renderResults();}return;}
   if(button.hasAttribute('data-crawl-url')){state.crawlUrl=button.dataset.crawlUrl;renderResults();$('#crawl-url-detail')?.scrollIntoView({behavior:'smooth',block:'start'});return;}
@@ -1520,7 +1835,7 @@ document.addEventListener('click',async event=>{
   if(button.hasAttribute('data-cancel')){await cancelScan();return;}
 });
 document.addEventListener('input',event=>{
-  if(event.target.id==='report-search'){state.query=event.target.value;state.tablePage=1;clearTimeout(state.searchTimer);state.searchTimer=setTimeout(renderResults,150);}
+  if(event.target.id==='report-search'){state.query=event.target.value;state.tablePage=1;if(state.explorer==='improvements'){cancelImprovements();state.improvements.offset=0;state.improvements.loading=true;renderImprovementResults();state.improvementsSearchTimer=setTimeout(()=>renderImprovements(),150);}else{clearTimeout(state.searchTimer);state.searchTimer=setTimeout(renderResults,150);}}
   if(event.target.id==='current-url'){state.forcedBaseline=null;if(state.inheritedBasePath&&$('#base-path').value===state.inheritedBasePath)$('#base-path').value='';state.inheritedBasePath=null;updatePreviousBaseline();updateScanBudget();}
   if(['max-pages','max-checks','base-path'].includes(event.target.id)){state.inheritedBasePath=null;selectScanPreset('custom');}
   if(event.target.id==='baseline-url'){if(event.target.value.trim())$('#auto-continue').checked=false;updatePreviousBaseline();updateScanBudget();}
@@ -1565,7 +1880,7 @@ async function detectLocalMode(){
         if(response.ok&&response.headers.get('content-type')?.includes('application/json')){
           const result=await response.json();
           if(result.mode==='hosted'||result.mode==='local'&&typeof result.token==='string'){
-            state.mode=result.mode;state.token=result.token||null;$('#version-label').textContent=result.version||'0.6.5';
+            state.mode=result.mode;state.token=result.token||null;$('#version-label').textContent=result.version||'0.6.6';
             for(const [key,id] of [['maxPages','max-pages'],['maxChecks','max-checks']]){const limit=result.limits?.[key];if(Number.isInteger(limit)&&limit>0){$(`#${id}`).max=String(limit);$(`#${id}`).value=String(Math.min(Number($(`#${id}`).value),limit));}}
             connected=true;break;
           }

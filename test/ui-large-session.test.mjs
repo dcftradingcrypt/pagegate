@@ -132,7 +132,7 @@ test('opening 2567 saved batches loads one small window and preserves earlier 19
   assert.equal(totals.improvements, 21, 'totals include the two later findings outside the current window');
   assert.equal(totals.saved, BATCHES);
   assert.equal(totals.missing, 0, 'unloaded saved batches are not missing evidence');
-  assert.match(ui.node('#report-content').innerHTML, /metric-number">21<\/div>/);
+  assert.match(ui.node('#report-content').innerHTML, /metric-number">21<\/span>/);
 });
 
 test('paging to the final saved batches replaces the window while keeping totals and exact evidence', async () => {
