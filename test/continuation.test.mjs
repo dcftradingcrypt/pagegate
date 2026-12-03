@@ -23,6 +23,31 @@ function html(res, title, body = '') {
   res.end(`<!doctype html><html lang="en"><head><title>${title}</title><meta name="description" content="${title}"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><h1>${title}</h1>${body}</body></html>`);
 }
 
+test('checkpoint normalization preserves unique query pages and rejects unsafe changes on reuse', () => {
+  const checkpoint = {
+    version: 1, sessionId: 'normalized-queue', batch: 2567,
+    startUrl: 'https://example.test/blog/', origin: 'https://example.test', basePath: '/blog/',
+    audited: ['https://EXAMPLE.test:443/blog/post/#heading', 'https://example.test/blog/post/'],
+    processedOther: [{ url: 'https://example.test/blog/missing/#fragment', state: 'unavailable', reason: 'http-404' }],
+    pending: ['https://example.test/blog/post/#other-heading', 'https://example.test/blog/missing/', 'https://example.test/blog/?page=1', 'https://example.test/blog/?page=2'],
+    reviewedSitemaps: ['https://example.test/sitemap.xml#fragment'],
+    pendingSitemaps: ['https://example.test/sitemap.xml', 'https://example.test/sitemap-2.xml'],
+    discoveryComplete: false, discoveryIssues: [], canContinue: true,
+  };
+  const normalized = validateContinuation(checkpoint);
+  assert.deepEqual(normalized.audited, ['https://example.test/blog/post/']);
+  assert.deepEqual(normalized.pending, ['https://example.test/blog/?page=1', 'https://example.test/blog/?page=2']);
+  assert.deepEqual(normalized.pendingSitemaps, ['https://example.test/sitemap-2.xml']);
+  assert.deepEqual(normalized.counts, { audited: 1, processedOther: 1, pending: 2, known: 4 });
+  normalized.pending.push('https://outside.example/blog/');
+  assert.throws(() => validateContinuation(normalized), /outside the continued crawl scope/u);
+  for (const url of ['file:///blog/private', 'https://name:secret@example.test/blog/private']) {
+    assert.throws(() => validateContinuation({ ...checkpoint, pending: [url] }), /HTTP and HTTPS|credentials/u);
+    assert.throws(() => validateContinuation({ ...checkpoint, processedOther: [{ url, state: 'unavailable', reason: 'test' }] }), /HTTP and HTTPS|credentials/u);
+  }
+  assert.throws(() => validateContinuation({ ...checkpoint, processedOther: [{ url: `https://example.test/blog/${'a'.repeat(32768)}`, state: 'unavailable', reason: 'test' }] }), /Invalid processed URL/u);
+});
+
 test('a 50050-URL frontier pauses after a few GETs and continues beyond the sitemap cap without repeating pages', async t => {
   let origin;
   const count = 50050;

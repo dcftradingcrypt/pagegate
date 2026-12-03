@@ -1,8 +1,11 @@
 import { diagnoseCoverage, summarizeCoverage } from './coverage-diagnosis.js';
 import { crawlSettings, inspectCrawlUrl, crawlDetailRows, compactCrawlDetails, validCrawlDiagnostics } from './crawl-details.js';
+import { openCrawlDatabase, storageTransaction, readCrawlRecord } from './session-store.js';
+import { CHECKPOINT_JOURNAL_STORES, prepareCheckpointWrite, readJournalCheckpoint, readCheckpointHead } from './checkpoint-journal.js';
 const START_COMMAND = 'npx --yes --package=github:dcftradingcrypt/pagegate pagegate serve --open';
 const MAX_IMPORT_BYTES = 100 * 1024 * 1024;
 const MAX_REPORT_ITEMS = 1000000;
+const SESSION_WINDOW_SIZE = 10;
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -103,7 +106,13 @@ Object.assign(dictionary.en,{
 Object.assign(dictionary.ja,{
   crawlDetails:'巡回条件・SEO',crawlDetailsTitle:'このURLを調べる条件を、記録から確認',crawlDetailsIntro:'実際に使った設定、URLの見つけ方、robots.txtのルール、HTTP応答、検索向けの指定を確認できます。この画面を開くだけではサイトへ再アクセスしません。',crawlSearch:'記録されたURL・ページ名を検索…',crawlSettingsTitle:'この記録で使った巡回条件',crawlSettingsAll:'巡回設定と上限をすべて見る',crawlSettingsHistorical:'保存した検査時点の設定と観測結果です。現在のサイトを改めて検査した結果ではありません。',crawlSelect:'巡回条件を見る',crawlSelected:'このURLの巡回条件',crawlFilter:'記録された状態で絞る',crawlAll:'記録された全URL',crawlUrls:'判明しているURL',crawlUrlCount:'{n}件のURL',crawlNoUrl:'検索条件に合う記録がありません',crawlSourceBatch:'{n}回目の検査で記録',crawlQueueCurrent:'検査待ち・処理済みの状況は、最新の保存記録を使っています。',crawlObserved:'実際の検査記録',crawlDerived:'保存した設定から判定',crawlUnknown:'記録なし・未確認',crawlInformation:'条件の説明',crawlPass:'この条件を通過',crawlBlocked:'この条件では通過不可',crawlWarning:'確認が必要',crawlEvidence:'根拠と元の値',crawlRobotsDocuments:'判断に使ったrobots.txt',crawlRawRobots:'保存したrobots.txtの内容',crawlRawTrace:'実際のアクセス時の判定記録',crawlRawTraceHint:'PageGateがアクセスする際の判定です。Googlebotのルール比較は同じ保存ファイルを使った確認で、Googlebotとして通信した結果ではありません。',crawlRawOmitted:'保存量の上限により、一部の本文や判定記録は省略されています。',crawlSourceExcerpt:'記録されたリンク元{total}件のうち、保存された例を{shown}件表示しています。',crawlSources:'このURLを見つけた場所',crawlConditionsCopy:'巡回条件をコピー',crawlExportLimit:'この閲覧用ファイルには、記録された全{total}件のうち{shown}件の詳しい巡回条件を載せています。保存された全観測結果と最新の待ち一覧はJSONで引き継げます。',crawlMissing:'古い結果には、巡回ルールの詳しい根拠が残っていない場合があります。記録されていないルールや応答は未確認として表示します。',crawlGoSettings:'使った設定を確認',crawlScopeSession:'保存した全回から、URLごとの最後の記録を表示',crawlScopeBatch:'選んだ回の記録だけを表示',crawlPolicyMissing:'この古い結果にはrobots.txtの本文が保存されていません。',crawlNoResponse:'HTTP応答の記録なし',crawlEvidenceDate:'検査した時刻',crawlOutside:'HTML検査の対象外',crawlRecordState:'保存された状態',crawlInspectHint:'URLを選ぶと、条件ごとの判定と根拠を確認できます。検索は読み込んだURL全件が対象です。',crawlLatestState:'最新の保存記録では「{state}」です。下の詳しい応答は、表示した回の検査記録です。',crawlStopReasons:'この回で止まった条件',crawlCurrentUrl:'選択中のURL',crawlExportAll:'JSONには保存された全記録を含めます。閲覧用の書き出しでは詳細の掲載数に上限があります。'
 });
+Object.assign(dictionary.en,{sessionWindow:'Showing saved batches {from}–{to} of {total}',sessionWindowHint:'Totals include every saved batch. Findings, search and detailed evidence below cover the displayed batches. Choose another range to inspect earlier or later records.',sessionWindowPrevious:'Previous 10 batches',sessionWindowNext:'Next 10 batches',sessionWindowGo:'Show this range',sessionBatchNumber:'Batch number',savedBatchMetric:'Saved batches',sessionWindowExport:'This reading copy contains details from batches {from}–{to}. The summary totals cover the whole saved crawl.',sessionLoading:'Opening saved results…',sessionOpenDuringScan:'Stop the check to open saved details. Your saved progress remains available.',storageTimeout:'Saving did not finish within 30 seconds. Automatic checking has stopped. Retry saving, or download this batch and its resume data.',storageRetry:'Retry saving this batch',storageRetryDone:'This batch is saved. You can resume the remaining URLs.',savingHint:'Saving this batch and the remaining queue. If storage does not respond within 30 seconds, checking will pause.',stoppingSaveHint:'Stopping after this batch is saved. No further scan will start.',saveCurrentBatch:'Download this batch and resume data',exportTooLarge:'The saved crawl is larger than the 100 MiB JSON limit. Download individual batches and the latest resume data instead. All saved batches remain in this browser.',sessionRangeUnavailable:'That batch is not in the saved history.'});
+Object.assign(dictionary.ja,{sessionWindow:'保存した全{total}回のうち、{from}〜{to}回目を表示',sessionWindowHint:'合計件数は保存した全回分です。下の指摘・検索・詳しい根拠は、表示中の回が対象です。前後の回も切り替えて確認できます。',sessionWindowPrevious:'前の10回分',sessionWindowNext:'次の10回分',sessionWindowGo:'この回から表示',sessionBatchNumber:'回数を指定',savedBatchMetric:'保存した回数',sessionWindowExport:'この閲覧用ファイルの詳細は、{from}〜{to}回目の記録です。合計件数は保存した全回分です。',sessionLoading:'保存した結果を開いています…',sessionOpenDuringScan:'保存した詳細を見るには、検査を中断してください。保存済みの進み具合は残ります。',storageTimeout:'30秒以内に保存が完了しなかったため、自動検査を止めました。保存をやり直すか、今回の結果と再開データをダウンロードしてください。',storageRetry:'今回の保存をやり直す',storageRetryDone:'今回の結果を保存しました。「続きから再開」で残りを調べられます。',savingHint:'今回の結果と、残りのURLを保存しています。保存先から30秒以内に応答がなければ、自動検査を止めます。',stoppingSaveHint:'今回の保存が終わったところで中断します。次の検査には進みません。',saveCurrentBatch:'今回の結果・再開データを保存',exportTooLarge:'全件のJSONが100 MiBの上限を超えます。各回の結果と最新の再開データを分けて保存してください。ブラウザー内の保存済み結果は残っています。',sessionRangeUnavailable:'指定した回は、保存済みの履歴にありません。'});
 let initialLanguage = navigator.language?.startsWith('ja') ? 'ja' : 'en';
+Object.assign(dictionary.en,{resourceStateChecked:'Resource HTTP check recorded',resourceStatePending:'Resource HTTP check pending',cumulativeResourceCount:'{n} resource HTTP checks recorded'});
+Object.assign(dictionary.ja,{resourceStateChecked:'ファイルの通信確認済み',resourceStatePending:'ファイルの通信確認待ち',cumulativeResourceCount:'ファイルの通信確認済み {n}'});
+Object.assign(dictionary.en,{storageConflict:'Another PageGate tab has saved different or newer progress for this crawl. Download this unsaved batch and checkpoint, then reload to use the latest committed progress.'});
+Object.assign(dictionary.ja,{storageConflict:'別のPageGateタブで、この巡回の異なる結果または先の結果が保存されました。未保存の今回分と再開データを書き出してから、画面を開き直すと最新の保存済み結果を使えます。'});
 try { const savedLanguage=localStorage.getItem('pagegate-language');if(['ja','en'].includes(savedLanguage))initialLanguage=savedLanguage; } catch {}
 const state = { sessions:[],legacyHistory:[],checkpoint:null,activeConfig:null,autoRun:false,stopRequested:false,persistenceError:false,pauseReason:'',sessionFindings:null,coverageCheckpoint:null,coverageModelCache:null,coverageFilter:'all',crawlModelCache:null,crawlUrl:null,crawlFilter:'all',findingsGeneration:0,reportScope:'batch',lang:initialLanguage, mode:'static', token:null, report:null, label:'', isDemo:false, view:'scan', history:[], historyPersistent:true, forcedBaseline:null, inheritedBasePath:null, hostedController:null, explorer:'issues', filter:'added', category:'all', pageFilter:'all', query:'', tablePage:1, selectedKey:null, jobId:null, exportJobId:null, job:null, running:false, cancelling:false, pollGeneration:0, toastTimer:null };
 const t = (key, values = {}) => {const name=String(key??''),local=dictionary[state.lang]||dictionary.en,text=Object.hasOwn(local,name)?local[name]:Object.hasOwn(dictionary.en,name)?dictionary.en[name]:name;return String(text).replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? ''));};
@@ -155,74 +164,108 @@ function findingDetail(entry){
 }
 function originalDetail(entry){return state.lang==='ja'&&entry.finding.detail&&ruleMap[entry.finding.rule]?`<details class="raw-detail"><summary>${escapeHtml(t('originalDetail'))}</summary><p>${escapeHtml(entry.finding.detail)}</p></details>`:'';}
 
-let historyDbPromise;
+let historyDbPromise,hostedRunnerPromise;
+const batchCommitIds=new WeakMap();
+function batchCommitId(report){if(!batchCommitIds.has(report))batchCommitIds.set(report,globalThis.crypto?.randomUUID?.()||`${Date.now()}-${Math.random().toString(36).slice(2)}`);return batchCommitIds.get(report);}
+function storageFailureMessage(error){return error.code==='PAGEGATE_CRAWL_CONFLICT'?t('storageConflict'):error.code==='PAGEGATE_STORAGE_TIMEOUT'?t('storageTimeout'):`${t('storageStop')}${error.code==='PAGEGATE_STORAGE_BLOCKED'?' '+t('storageBlocked'):''}`;}
 function openHistoryDb(){
   if(historyDbPromise)return historyDbPromise;
-  historyDbPromise=new Promise((resolve,reject)=>{
-    if(!globalThis.indexedDB){reject(new Error('History storage unavailable'));return;}
-    const request=indexedDB.open('pagegate-history',2);
-    request.onupgradeneeded=()=>{
-      const db=request.result;
-      if(!db.objectStoreNames.contains('checks'))db.createObjectStore('checks',{keyPath:'id'});
-      if(!db.objectStoreNames.contains('crawlSessions')){const store=db.createObjectStore('crawlSessions',{keyPath:'id'});store.createIndex('updatedAt','updatedAt');}
-      if(!db.objectStoreNames.contains('crawlCheckpoints'))db.createObjectStore('crawlCheckpoints',{keyPath:'id'});
-      if(!db.objectStoreNames.contains('crawlBatches'))db.createObjectStore('crawlBatches',{keyPath:['sessionId','batch']});
-    };
-    request.onsuccess=()=>{request.result.onversionchange=()=>{request.result.close();historyDbPromise=null;};resolve(request.result);};
-    request.onerror=()=>{historyDbPromise=null;reject(request.error||new Error('History storage unavailable'));};
-    request.onblocked=()=>{historyDbPromise=null;reject(new Error(t('storageBlocked')));};
-  });
-  return historyDbPromise;
+  const pending=openCrawlDatabase(globalThis.indexedDB,{...state.storageOptions,blockedMessage:t('storageBlocked'),onVersionChange:()=>{historyDbPromise=null;}});
+  historyDbPromise=pending;
+  pending.catch(()=>{if(historyDbPromise===pending)historyDbPromise=null;});
+  return pending;
 }
 async function databaseGet(store,key){
-  const db=await openHistoryDb();return new Promise((resolve,reject)=>{const request=db.transaction(store,'readonly').objectStore(store).get(key);request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
+  const db=await openHistoryDb();return readCrawlRecord(db,store,key,state.storageOptions);
 }
 function progressOf(scan){const value=scan?.continuation||scan?.crawlProgress;return value?.version===1&&typeof value.sessionId==='string'&&Number.isInteger(value.batch)?value:null;}
-function progressSummary(checkpoint){return {version:1,sessionId:checkpoint.sessionId,batch:checkpoint.batch,startUrl:checkpoint.startUrl,origin:checkpoint.origin,basePath:checkpoint.basePath,counts:{...checkpoint.counts},canContinue:checkpoint.canContinue,discoveryComplete:checkpoint.discoveryComplete,discoveryIssues:[...(checkpoint.discoveryIssues||[])],pendingSitemapCount:checkpoint.pendingSitemaps?.length||0,unavailable:checkpoint.processedOther.filter(item=>item.state==='unavailable').length,nonHtml:checkpoint.processedOther.filter(item=>item.state==='not-html').length};}
+function progressSummary(checkpoint){return {version:1,sessionId:checkpoint.sessionId,batch:checkpoint.batch,startUrl:checkpoint.startUrl,origin:checkpoint.origin,basePath:checkpoint.basePath,counts:{...checkpoint.counts},canContinue:checkpoint.canContinue,discoveryComplete:checkpoint.discoveryComplete,discoveryIssues:[...(checkpoint.discoveryIssues||[])],pendingSitemapCount:checkpoint.pendingSitemapCount??checkpoint.pendingSitemaps?.length??0,unavailable:checkpoint.unavailable??checkpoint.processedOther?.filter(item=>item.state==='unavailable').length??0,nonHtml:checkpoint.nonHtml??checkpoint.processedOther?.filter(item=>item.state==='not-html').length??0};}
 function validCheckpoint(value){return !!value&&value.version===1&&typeof value.sessionId==='string'&&Number.isInteger(value.batch)&&typeof value.startUrl==='string'&&typeof value.basePath==='string'&&['audited','processedOther','pending','pendingSitemaps','reviewedSitemaps'].every(key=>Array.isArray(value[key]))&&typeof value.canContinue==='boolean';}
+function hasBatchCheckpoint(scan){const delta=scan?.continuationDelta,progress=progressOf(scan);return validCheckpoint(scan?.continuation)||!!(progress&&delta?.kind==='crawl-checkpoint-delta'&&delta.sessionId===progress.sessionId&&delta.batch===progress.batch);}
 function hasRemaining(value){
   if(!value)return false;
   if(Array.isArray(value.pending)||Array.isArray(value.pendingSitemaps))return !!(value.pending?.length||value.pendingSitemaps?.length);
   return !!(value.canContinue||value.counts?.pending>0||value.pendingSitemapCount>0||value.canContinue===false&&value.discoveryComplete===false&&value.pendingSitemapCount==null);
 }
+function sessionBatchCount(session){return session?.savedBatchCount??asArray(session?.batches).length;}
+function compactSessionMetadata(session,items=session.batches||[]){
+  const valid=value=>Number.isInteger(value)&&value>=0;
+  const problems=items.filter(item=>item.errors>0||item.improvements>0);
+  const result={...session,metadataVersion:1,batches:items.slice(-SESSION_WINDOW_SIZE),savedBatchCount:items.length,problemBatchCount:problems.length,problemBatches:problems.slice(0,SESSION_WINDOW_SIZE),findingTotals:{errors:items.reduce((sum,item)=>sum+(valid(item.errors)?item.errors:0),0),improvements:items.reduce((sum,item)=>sum+(valid(item.improvements)?item.improvements:0),0),unknown:items.some(item=>!valid(item.errors)||!valid(item.improvements))}};
+  delete result.metadataLoaded;return result;
+}
+function appendBatchMetadata(previous,metadata,item){
+  const base=previous?.metadataVersion===1?previous:compactSessionMetadata(previous||{batches:[]});
+  const problem=item.errors>0||item.improvements>0;
+  return {...metadata,metadataVersion:1,batches:[...base.batches,item].slice(-SESSION_WINDOW_SIZE),savedBatchCount:sessionBatchCount(base)+1,problemBatchCount:base.problemBatchCount+(problem?1:0),problemBatches:problem?[...base.problemBatches,item].slice(0,SESSION_WINDOW_SIZE):base.problemBatches,findingTotals:{errors:base.findingTotals.errors+item.errors,improvements:base.findingTotals.improvements+item.improvements,unknown:base.findingTotals.unknown}};
+}
+async function completeSessionMetadata(session){
+  if(!session||session.metadataVersion!==1||session.metadataLoaded)return session;
+  const db=await openHistoryDb(),batches=await storageTransaction(db,'crawlBatchMetadata','readonly',(tx,{guard})=>{
+    const items=[],request=tx.objectStore('crawlBatchMetadata').index('sessionId').openCursor(IDBKeyRange.only(session.id));
+    request.onsuccess=guard(()=>{const cursor=request.result;if(!cursor)return;const {sessionId,...item}=cursor.value;items.push(item);cursor.continue();});return items;
+  },state.storageOptions);
+  return {...session,batches,metadataLoaded:true};
+}
 async function loadHistory(){
   try{
     const db=await openHistoryDb();
-    const sessions=await new Promise((resolve,reject)=>{const items=[],request=db.transaction('crawlSessions','readonly').objectStore('crawlSessions').index('updatedAt').openCursor(null,'prev');request.onsuccess=()=>{const cursor=request.result;if(!cursor||items.length>=10){resolve(items);return;}items.push(cursor.value);cursor.continue();};request.onerror=()=>reject(request.error);});
+    const sessions=await storageTransaction(db,'crawlSessions','readonly',(tx,{setResult,guard})=>{const items=[],request=tx.objectStore('crawlSessions').index('updatedAt').openCursor(null,'prev');request.onsuccess=guard(()=>{const cursor=request.result;if(!cursor||items.length>=10){setResult(items);return;}items.push(cursor.value);cursor.continue();});},state.storageOptions);
     state.sessions=sessions;
     // Read legacy records one at a time; only metadata stays in memory.
-    const legacy=await new Promise((resolve,reject)=>{const items=[],request=db.transaction('checks','readonly').objectStore('checks').openCursor();request.onsuccess=()=>{const cursor=request.result;if(!cursor){resolve(items.sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).slice(0,10));return;}const entry=cursor.value,scan=scanOf(entry?.report);if(scan?.startUrl)items.push({id:entry.id,createdAt:entry.createdAt,startUrl:scan.startUrl,pages:scan.coverage?.pagesFetched||0});cursor.continue();};request.onerror=()=>reject(request.error);});
+    const legacy=await storageTransaction(db,'checks','readonly',(tx,{setResult,guard})=>{const items=[],request=tx.objectStore('checks').openCursor();request.onsuccess=guard(()=>{const cursor=request.result;if(!cursor){setResult(items.sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).slice(0,10));return;}const entry=cursor.value,scan=scanOf(entry?.report);if(scan?.startUrl)items.push({id:entry.id,createdAt:entry.createdAt,startUrl:scan.startUrl,pages:scan.coverage?.pagesFetched||0});cursor.continue();});},state.storageOptions);
     state.legacyHistory=legacy;state.historyPersistent=true;
   }catch{state.historyPersistent=false;}
   renderHistory();updatePreviousBaseline();
 }
-async function saveCrawlBatch(report,config,autoContinue){
-  const scan=scanOf(report),checkpoint=scan.continuation;if(!validCheckpoint(checkpoint))throw new Error('No resume checkpoint was returned.');
-  const progress=progressSummary(checkpoint),batchReport={...scan,crawlProgress:progress};delete batchReport.continuation;
+async function saveCrawlBatch(report,config,autoContinue,{baseCheckpoint=state.runtimeBaseCheckpoint}={}){
+  const scan=scanOf(report),checkpoint=progressOf(scan);if(!hasBatchCheckpoint(scan))throw new Error('No resume checkpoint was returned.');
+  const commitId=batchCommitId(report);
+  const progress=progressSummary(checkpoint),batchReport={...scan,crawlProgress:progress};delete batchReport.continuation;delete batchReport.continuationDelta;
   let baseline=report.baseline;if(baseline?.continuation){baseline={...baseline,crawlProgress:progressSummary(baseline.continuation)};delete baseline.continuation;}
   const storedReport=report.kind==='comparison'?{...report,baseline,current:batchReport}:batchReport;
   const db=await openHistoryDb(),updatedAt=scan.finishedAt||new Date().toISOString();
-  const metadata=await new Promise((resolve,reject)=>{
-    const tx=db.transaction(['crawlSessions','crawlCheckpoints','crawlBatches'],'readwrite'),sessions=tx.objectStore('crawlSessions'),checkpoints=tx.objectStore('crawlCheckpoints'),batches=tx.objectStore('crawlBatches');let result;
+  const transitionBase=scan.scopeTransition?(await readJournalCheckpoint(db,checkpoint.sessionId,state.storageOptions))||baseCheckpoint:null;
+  const metadata=await storageTransaction(db,['crawlSessions','crawlBatches','crawlBatchMetadata',...CHECKPOINT_JOURNAL_STORES],'readwrite',(tx,controls)=>{
+    const {setResult,guard}=controls,sessions=tx.objectStore('crawlSessions'),batches=tx.objectStore('crawlBatches'),batchMetadata=tx.objectStore('crawlBatchMetadata');
     const request=sessions.get(checkpoint.sessionId);
-    request.onsuccess=()=>{
-      const previous=request.result,already=previous?.batches?.some(item=>item.batch===checkpoint.batch);
-      if(already){result=previous;return;}
-      if(previous&&previous.latestBatch>=checkpoint.batch){tx.abort();return;}
-      const batchMeta={batch:checkpoint.batch,finishedAt:updatedAt,pages:scan.coverage.pagesFetched,audited:scan.seoAudit?.pagesEvaluated?.length||0,errors:scan.findings.filter(f=>f.severity==='error').length,improvements:scan.findings.filter(isImprovement).length};
-      result={id:checkpoint.sessionId,startUrl:checkpoint.startUrl,createdAt:previous?.createdAt||scan.startedAt||updatedAt,updatedAt,latestBatch:checkpoint.batch,batches:[...(previous?.batches||[]),batchMeta],counts:{...checkpoint.counts},unavailable:progress.unavailable,nonHtml:progress.nonHtml,pendingSitemapCount:progress.pendingSitemapCount,canContinue:checkpoint.canContinue,discoveryComplete:checkpoint.discoveryComplete,config:{...config,startUrl:checkpoint.startUrl,basePath:checkpoint.basePath},autoContinue:!!autoContinue};
+    request.onsuccess=guard(()=>{
+      const previous=request.result;
+      if(previous&&previous.latestBatch>=checkpoint.batch){
+        // A retry of this exact committed result is idempotent. Another tab
+        // can reach the same batch number with a different frontier; accepting
+        // that result would let later deltas corrupt the committed journal.
+        if(previous.latestBatch===checkpoint.batch&&previous.lastCommitId===commitId){setResult(previous);return;}
+        throw Object.assign(new Error(t('storageConflict')),{code:'PAGEGATE_CRAWL_CONFLICT'});
+      }
+      const batchMeta={batch:checkpoint.batch,commitId,finishedAt:updatedAt,pages:scan.coverage.pagesFetched,audited:scan.seoAudit?.pagesEvaluated?.length||0,errors:scan.findings.filter(f=>f.severity==='error').length,improvements:scan.findings.filter(isImprovement).length,findings:scan.findings.length,unverified:scan.coverage.unverified,checks:scan.coverage.checksPerformed};
+      const result=appendBatchMetadata(previous,{id:checkpoint.sessionId,startUrl:checkpoint.startUrl,createdAt:previous?.createdAt||scan.startedAt||updatedAt,updatedAt,latestBatch:checkpoint.batch,lastCommitId:commitId,counts:{...checkpoint.counts},unavailable:progress.unavailable,nonHtml:progress.nonHtml,pendingSitemapCount:progress.pendingSitemapCount,canContinue:checkpoint.canContinue,discoveryComplete:checkpoint.discoveryComplete,config:{...config,startUrl:checkpoint.startUrl,basePath:checkpoint.basePath},autoContinue:!!autoContinue},batchMeta);
+      // Migrate the small legacy batch index once. Subsequent commits append
+      // one index entry and replace only constant-size session totals.
+      if(previous&&previous.metadataVersion!==1)for(const item of asArray(previous.batches))batchMetadata.put({sessionId:checkpoint.sessionId,...item});
+      batchMetadata.add({sessionId:checkpoint.sessionId,...batchMeta});
       batches.add({sessionId:checkpoint.sessionId,batch:checkpoint.batch,createdAt:updatedAt,report:storedReport});
-      checkpoints.put({id:checkpoint.sessionId,checkpoint});sessions.put(result);
-    };
-    tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(tx.error||new Error('Storage failed'));tx.onabort=()=>reject(tx.error||new Error('Storage transaction aborted'));
-  });
-  state.sessions=[metadata,...state.sessions.filter(item=>item.id!==metadata.id)].sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)).slice(0,10);state.historyPersistent=true;state.checkpoint=checkpoint;renderHistory();if(state.report===report&&report.kind==='scan'){const summary=await collectSessionFindings(metadata,{latest:report});if(state.report===report){state.sessionFindings=summary;state.reportScope='session';rememberOpenedSession(checkpoint.sessionId);}}if(state.view==='report'&&progressOf(currentScan())?.sessionId===checkpoint.sessionId)renderReport();return metadata;
+      prepareCheckpointWrite(tx,controls,{checkpoint:scan.continuation,delta:scan.continuationDelta,baseCheckpoint,scopeTransition:scan.scopeTransition,transitionBase});
+      sessions.put(result);setResult(result);
+    });
+  },state.storageOptions);
+  // A successful save ends at the atomic commit. Rendering or loading earlier
+  // reports must never turn a committed batch into a reported storage failure.
+  state.sessions=[metadata,...state.sessions.filter(item=>item.id!==metadata.id)].sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)).slice(0,10);state.historyPersistent=true;state.checkpoint=checkpoint;state.lastSavedCheckpoint=checkpoint;
+  if(state.runtimeProgress?.sessionId===checkpoint.sessionId||state.runtimeBaseCheckpoint?.sessionId===checkpoint.sessionId)state.runtimeBaseCheckpoint=null;
+  if(state.pendingSave?.report===report)state.pendingSave=null;
+  rememberOpenedSession(checkpoint.sessionId);return metadata;
+}
+async function persistPendingSave(){
+  const pending=state.pendingSave;if(!pending)return;
+  await saveCrawlBatch(pending.report,pending.config,pending.automatic,{baseCheckpoint:pending.baseCheckpoint});
+  state.persistenceError=false;
 }
 async function rememberScan(report){
   // Legacy/comparison snapshots without continuation are retained without bulk-loading earlier reports.
   const entry={id:globalThis.crypto?.randomUUID?.()||`${Date.now()}-${Math.random().toString(36).slice(2)}`,createdAt:scanOf(report).finishedAt||new Date().toISOString(),report};
-  const db=await openHistoryDb();await new Promise((resolve,reject)=>{const tx=db.transaction('checks','readwrite');tx.objectStore('checks').put(entry);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});
-  const scan=scanOf(report);state.legacyHistory=[{id:entry.id,createdAt:entry.createdAt,startUrl:scan.startUrl,pages:scan.coverage.pagesFetched},...state.legacyHistory].slice(0,10);renderHistory();
+  const db=await openHistoryDb();await storageTransaction(db,'checks','readwrite',tx=>{tx.objectStore('checks').put(entry);},state.storageOptions);
+  const scan=scanOf(report);state.legacyHistory=[{id:entry.id,createdAt:entry.createdAt,startUrl:scan.startUrl,pages:scan.coverage.pagesFetched},...state.legacyHistory].slice(0,10);
 }
 // Keep finding evidence, not every page and every checked URL, in the session view.
 // Each context remains separate: reference IDs are local to a batch.
@@ -237,34 +280,52 @@ function findingSnapshot(scan){
 }
 function sessionFindingStats(summary=state.sessionFindings){
   if(!summary)return null;
-  const scans=[...summary.batches.values()],findings=scans.flatMap(scan=>scan.findings);
-  return {errors:findings.filter(f=>f.severity==='error').length,improvements:findings.filter(isImprovement).length,findings:findings.length,saved:scans.length,total:summary.latestBatch,missing:Math.max(0,summary.latestBatch-scans.length),unverified:scans.reduce((sum,scan)=>sum+scan.coverage.unverified,0)};
+  const scans=[...summary.batches.values()],findings=scans.flatMap(scan=>scan.findings),saved=summary.windowed?summary.metadata.batches.length:scans.length;
+  const totals=summary.windowed?savedSessionFindings(summary.metadata):null;
+  return {errors:totals?.errors??findings.filter(f=>f.severity==='error').length,improvements:totals?.improvements??findings.filter(isImprovement).length,findings:findings.length,saved,total:summary.latestBatch,missing:Math.max(0,summary.latestBatch-saved)+(summary.windowed?summary.missingBatches?.length||0:0),loaded:scans.length,unverified:scans.reduce((sum,scan)=>sum+scan.coverage.unverified,0)};
 }
 function sessionView(){return state.reportScope==='session'&&state.sessionFindings?.id===progressOf(currentScan())?.sessionId;}
 function rememberOpenedSession(id){try{localStorage.setItem('pagegate-last-session',id);}catch{}}
-async function collectSessionFindings(session,{latest=null}={}){
-  const old=state.sessionFindings?.id===session.id?state.sessionFindings:null,batches=new Map(old?.batches||[]);
-  for(const batch of session.batches){
-    if(batches.has(batch.batch))continue;
+async function collectSessionFindings(session,{latest=null,offset=0,all=false,generation=null}={}){
+  const items=[...session.batches].sort((a,b)=>a.batch-b.batch),windowed=!all&&items.length>SESSION_WINDOW_SIZE;
+  offset=windowed?Math.max(0,Math.min(Math.trunc(Number(offset)||0),Math.floor((items.length-1)/SESSION_WINDOW_SIZE)*SESSION_WINDOW_SIZE)):0;
+  const selected=windowed?items.slice(offset,offset+SESSION_WINDOW_SIZE):items,batches=new Map(),missingBatches=[];
+  const old=state.sessionFindings?.id===session.id?state.sessionFindings:null;
+  for(const batch of selected){
+    if(generation!=null&&generation!==state.findingsGeneration)return null;
+    if(old?.batches.has(batch.batch)){batches.set(batch.batch,old.batches.get(batch.batch));continue;}
     const candidate=progressOf(scanOf(latest))?.batch===batch.batch?latest:(await databaseGet('crawlBatches',[session.id,batch.batch]))?.report;
     const scan=scanOf(candidate);
     if(scan&&validateScan(scan)&&progressOf(scan)?.sessionId===session.id&&progressOf(scan)?.batch===batch.batch)batches.set(batch.batch,findingSnapshot(scan));
+    else missingBatches.push(batch.batch);
+    // Storage reads yield too, but an explicit yield also covers cached/imported
+    // reports and keeps range navigation responsive while preparing evidence.
+    await new Promise(resolve=>setTimeout(resolve,0));
   }
-  return {id:session.id,latestBatch:session.latestBatch,batches};
+  return {id:session.id,latestBatch:session.latestBatch,batches,metadata:session,windowed,offset,windowSize:SESSION_WINDOW_SIZE,batchCount:items.length,from:selected[0]?.batch||0,to:selected.at(-1)?.batch||0,missingBatches};
 }
-async function openSession(sessionId,{latest=null,show=true}={}){
-  const generation=++state.findingsGeneration,session=state.sessions.find(item=>item.id===sessionId)||await databaseGet('crawlSessions',sessionId);
+async function openSession(sessionId,{latest=null,show=true,offset=0}={}){
+  const generation=++state.findingsGeneration,session=await completeSessionMetadata(state.sessions.find(item=>item.id===sessionId)||await databaseGet('crawlSessions',sessionId));
   if(!session)throw new Error(t('resumeUnavailable'));
   let report=latest||(await databaseGet('crawlBatches',[sessionId,session.latestBatch]))?.report;
   if(!report){for(const batch of [...session.batches].sort((a,b)=>b.batch-a.batch)){const candidate=(await databaseGet('crawlBatches',[sessionId,batch.batch]))?.report;if(candidate&&validateReport(candidate)){report=candidate;break;}}}
   if(!report)throw new Error(t('resumeUnavailable'));
-  const summary=await collectSessionFindings(session,{latest:report});
+  const summary=await collectSessionFindings(session,{latest:report,offset,generation});
+  if(!summary||generation!==state.findingsGeneration)return;
   let checkpoint;try{checkpoint=await latestCheckpoint(sessionId,scanOf(report)?.continuation);}catch{}
   if(generation!==state.findingsGeneration)return;
   state.coverageCheckpoint=checkpoint||null;
-  if(!state.sessions.some(item=>item.id===sessionId))state.sessions=[session,...state.sessions].slice(0,10);
+  state.sessions=[session,...state.sessions.filter(item=>item.id!==sessionId)].slice(0,10);
   setReport(report,{label:t('sessionAllResults'),scope:report.kind==='comparison'?'batch':'session',summary});
   rememberOpenedSession(sessionId);if(show)setView('report');
+}
+function sessionWindowNote(summary=state.sessionFindings){
+  return summary?.windowed?t('sessionWindowExport',{from:number(summary.from),to:number(summary.to)}):'';
+}
+function renderSessionWindow(){
+  const summary=state.sessionFindings;if(!sessionView()||!summary?.windowed)return '';
+  const values={from:number(summary.from),to:number(summary.to),total:number(summary.batchCount)};
+  return `<section class="session-window" aria-label="${escapeHtml(t('sessionAllResults'))}"><h3>${escapeHtml(t('sessionWindow',values))}</h3><p>${escapeHtml(t('sessionWindowHint'))}</p><div class="session-actions"><button type="button" class="button secondary small" data-session-window="${escapeHtml(summary.id)}" data-offset="${Math.max(0,summary.offset-SESSION_WINDOW_SIZE)}" ${summary.offset===0?'disabled':''}>${escapeHtml(t('sessionWindowPrevious'))}</button><button type="button" class="button secondary small" data-session-window="${escapeHtml(summary.id)}" data-offset="${summary.offset+SESSION_WINDOW_SIZE}" ${summary.offset+SESSION_WINDOW_SIZE>=summary.batchCount?'disabled':''}>${escapeHtml(t('sessionWindowNext'))}</button><label for="session-window-batch">${escapeHtml(t('sessionBatchNumber'))}</label><input id="session-window-batch" class="text-input batch-number" type="number" min="1" max="${summary.latestBatch}" value="${summary.from}" inputmode="numeric"><button type="button" class="button secondary small" data-session-jump="${escapeHtml(summary.id)}">${escapeHtml(t('sessionWindowGo'))}</button></div></section>`;
 }
 async function restoreSession(){
   if(state.report||!state.sessions.length)return false;
@@ -273,6 +334,7 @@ async function restoreSession(){
   try{await openSession(session.id);return true;}catch{return false;}
 }
 async function openSavedBatch(sessionId,batch){
+  if(!Number.isInteger(Number(batch))||Number(batch)<1)throw new Error(t('sessionRangeUnavailable'));
   const generation=++state.findingsGeneration,saved=await databaseGet('crawlBatches',[sessionId,Number(batch)]);if(!saved?.report)throw new Error(t('resumeUnavailable'));
   if(generation!==state.findingsGeneration)return;
   setReport(saved.report,{label:t('sessionSnapshot',{n:number(batch)})});rememberOpenedSession(sessionId);setView('report');
@@ -292,20 +354,26 @@ function updatePreviousBaseline(){
   $('#previous-baseline-hint').textContent=previous?t('previousChecked',{date:dateLabel(previous.finishedAt||previous.startedAt)}):'';
 }
 function savedSessionFindings(session,expectedBatch=session?.latestBatch||0){
+  if(session?.metadataVersion===1&&session.findingTotals){const total=Math.max(expectedBatch,session.latestBatch),saved=sessionBatchCount(session);return {batches:session.batches,total,saved,missing:Math.max(0,total-saved),...session.findingTotals,problemBatches:session.problemBatches,problemBatchCount:session.problemBatchCount};}
   const byBatch=new Map();for(const item of asArray(session?.batches))if(Number.isInteger(item?.batch)&&item.batch>0)byBatch.set(item.batch,item);
   const batches=[...byBatch.values()].sort((a,b)=>a.batch-b.batch),valid=value=>Number.isInteger(value)&&value>=0,total=batches.reduce((highest,item)=>Math.max(highest,item.batch),Math.max(Number(expectedBatch)||0,Number(session?.latestBatch)||0));
   const errors=batches.reduce((sum,item)=>sum+(valid(item.errors)?item.errors:0),0),improvements=batches.reduce((sum,item)=>sum+(valid(item.improvements)?item.improvements:0),0),unknown=batches.some(item=>!valid(item.errors)||!valid(item.improvements));
-  return {batches,total,saved:batches.length,missing:Math.max(0,total-batches.length),errors,improvements,unknown,problemBatches:batches.filter(item=>item.errors>0||item.improvements>0)};
+  const problemBatches=batches.filter(item=>item.errors>0||item.improvements>0);return {batches,total,saved:batches.length,missing:Math.max(0,total-batches.length),errors,improvements,unknown,problemBatches,problemBatchCount:problemBatches.length};
 }
 function sessionFor(scan){const id=progressOf(scan)?.sessionId;return state.sessions.find(session=>session.id===id)||null;}
+function renderBatchPicker(items,id,{first=false,problems=false,total=items.length,max=null}={}){
+  const ordered=[...items].sort((a,b)=>first?a.batch-b.batch:b.batch-a.batch),value=ordered[0]?.batch||1;
+  if(total>SESSION_WINDOW_SIZE)return `<label class="batch-number-label" for="${escapeHtml(id)}">${escapeHtml(t('sessionBatchNumber'))}<input class="text-input batch-number" id="${escapeHtml(id)}" type="number" min="1" max="${max??items.reduce((max,item)=>Math.max(max,item.batch),1)}" value="${value}" inputmode="numeric"></label>`;
+  return `<select class="text-input batch-select" id="${escapeHtml(id)}">${ordered.map(batch=>`<option value="${batch.batch}">${escapeHtml(problems?t('problemBatchOption',{batch:number(batch.batch),errors:number(batch.errors),improvements:number(batch.improvements)}):t('batchLabel',{n:number(batch.batch)}))}</option>`).join('')}</select>`;
+}
 function renderSavedFindings(session,{compact=false,expectedBatch=0}={}){
   if(!session)return `<div class="saved-findings unknown"><p>${escapeHtml(t('savedFindingUnavailable'))}</p></div>`;
   const stats=savedSessionFindings(session,expectedBatch),context=compact?'history':'report',selectId=`problem-${context}-${session.id}`;
-  return `<div class="saved-findings ${compact?'compact':''} ${stats.errors||stats.improvements||stats.missing||stats.unknown?'attention':''}">${!compact?`<h3>${escapeHtml(t('savedFindingsTitle'))}</h3>`:''}<strong>${escapeHtml(t('savedFindingTotals',{errors:number(stats.errors),improvements:number(stats.improvements)}))}</strong><p>${escapeHtml(t('savedFindingScope',{saved:number(stats.saved),total:number(stats.total)}))}${stats.missing?` ${escapeHtml(t('savedFindingMissing',{missing:number(stats.missing)}))}`:''}${stats.unknown?` ${escapeHtml(t('savedFindingUnknown'))}`:''}</p>${stats.problemBatches.length?`<div class="problem-batch-actions"><label class="sr-only" for="${escapeHtml(selectId)}">${escapeHtml(t('problemBatchLabel'))}</label><select class="text-input batch-select" id="${escapeHtml(selectId)}">${stats.problemBatches.map(batch=>`<option value="${batch.batch}">${escapeHtml(t('problemBatchOption',{batch:number(batch.batch),errors:number(batch.errors),improvements:number(batch.improvements)}))}</option>`).join('')}</select><button class="button secondary small" type="button" data-problem-session="${escapeHtml(session.id)}" data-problem-select="${escapeHtml(selectId)}">${escapeHtml(t('openProblemBatch'))}</button></div>`:''}</div>`;
+  return `<div class="saved-findings ${compact?'compact':''} ${stats.errors||stats.improvements||stats.missing||stats.unknown?'attention':''}">${!compact?`<h3>${escapeHtml(t('savedFindingsTitle'))}</h3>`:''}<strong>${escapeHtml(t('savedFindingTotals',{errors:number(stats.errors),improvements:number(stats.improvements)}))}</strong><p>${escapeHtml(t('savedFindingScope',{saved:number(stats.saved),total:number(stats.total)}))}${stats.missing?` ${escapeHtml(t('savedFindingMissing',{missing:number(stats.missing)}))}`:''}${stats.unknown?` ${escapeHtml(t('savedFindingUnknown'))}`:''}</p>${stats.problemBatches.length?`<div class="problem-batch-actions"><label class="sr-only" for="${escapeHtml(selectId)}">${escapeHtml(t('problemBatchLabel'))}</label>${renderBatchPicker(stats.problemBatches,selectId,{first:true,problems:true,total:stats.problemBatchCount,max:session.latestBatch})}<button class="button secondary small" type="button" data-problem-session="${escapeHtml(session.id)}" data-problem-select="${escapeHtml(selectId)}">${escapeHtml(t('openProblemBatch'))}</button></div>`:''}</div>`;
 }
 function renderHistory(){
   const panel=$('#history-panel');panel.hidden=state.mode==='static'&&!state.sessions.length&&!state.legacyHistory.length;
-  panel.innerHTML=`<div class="history-heading"><div><h2 id="history-title">${icon('clock')}${escapeHtml(t('sessionHistory'))}</h2><p>${escapeHtml(t(state.historyPersistent?'sessionHistoryHint':'historyTemporary'))}</p></div></div>${state.sessions.length?`<div class="history-list">${state.sessions.map(session=>`<article class="history-row"><div class="history-site"><strong>${escapeHtml(displaySite(session.startUrl))}</strong><span>${escapeHtml(dateLabel(session.updatedAt))} · ${escapeHtml(t('sessionBatchCount',{n:number(session.batches.length)}))}</span><span>${escapeHtml(t('cumulativeAudited'))}: ${number(session.counts?.audited||0)} · ${escapeHtml(t('cumulativePending'))}: ${number(session.counts?.pending||0)}</span>${renderSavedFindings(session,{compact:true})}</div><div class="history-actions"><button class="button primary small" type="button" data-session-all="${escapeHtml(session.id)}">${escapeHtml(t('sessionAllResults'))}</button>${hasRemaining(session)?`<button class="button secondary small" type="button" data-session-resume="${escapeHtml(session.id)}" ${state.running?'disabled':''}>${escapeHtml(t('resumeSession'))}</button>`:''}<details><summary>${escapeHtml(t('sessionChooseBatch'))}</summary><label class="sr-only" for="session-batch-${escapeHtml(session.id)}">${escapeHtml(t('openBatch'))}</label><select class="text-input batch-select" id="session-batch-${escapeHtml(session.id)}">${[...session.batches].reverse().map(batch=>`<option value="${batch.batch}">${escapeHtml(t('batchLabel',{n:number(batch.batch)}))} · ${number(batch.pages)} ${escapeHtml(t('pages'))}</option>`).join('')}</select><button class="button secondary small" type="button" data-session-open="${escapeHtml(session.id)}">${escapeHtml(t('openBatch'))}</button></details></div></article>`).join('')}</div>`:`<p class="history-empty">${escapeHtml(t('historyEmpty'))}</p>`}${state.legacyHistory.length?`<details class="legacy-history"><summary>${escapeHtml(t('olderReports'))}</summary>${state.legacyHistory.map(entry=>`<article class="history-row"><div class="history-site"><strong>${escapeHtml(displaySite(entry.startUrl))}</strong><span>${escapeHtml(dateLabel(entry.createdAt))} · ${number(entry.pages)} ${escapeHtml(t('pages'))}</span></div><div class="history-actions"><button class="button secondary small" type="button" data-history-open="${escapeHtml(entry.id)}">${escapeHtml(t('historyOpen'))}</button>${state.mode!=='static'?`<button class="button secondary small" type="button" data-history-whole="${escapeHtml(entry.id)}">${escapeHtml(t('recheckWhole'))}</button><button class="button subtle small" type="button" data-history-recheck="${escapeHtml(entry.id)}">${escapeHtml(t('historyRecheck'))}</button>`:''}</div></article>`).join('')}</details>`:''}`;
+  panel.innerHTML=`<div class="history-heading"><div><h2 id="history-title">${icon('clock')}${escapeHtml(t('sessionHistory'))}</h2><p>${escapeHtml(t(state.historyPersistent?'sessionHistoryHint':'historyTemporary'))}</p></div></div>${state.sessions.length?`<div class="history-list">${state.sessions.map(session=>`<article class="history-row"><div class="history-site"><strong>${escapeHtml(displaySite(session.startUrl))}</strong><span>${escapeHtml(dateLabel(session.updatedAt))} · ${escapeHtml(t('sessionBatchCount',{n:number(sessionBatchCount(session))}))}</span><span>${escapeHtml(t('cumulativeAudited'))}: ${number(session.counts?.audited||0)} · ${escapeHtml(t('cumulativePending'))}: ${number(session.counts?.pending||0)}</span>${renderSavedFindings(session,{compact:true})}</div><div class="history-actions"><button class="button primary small" type="button" data-session-all="${escapeHtml(session.id)}" ${state.running?'disabled':''}>${escapeHtml(t('sessionAllResults'))}</button>${hasRemaining(session)?`<button class="button secondary small" type="button" data-session-resume="${escapeHtml(session.id)}" ${state.running?'disabled':''}>${escapeHtml(t('resumeSession'))}</button>`:''}<details><summary>${escapeHtml(t('sessionChooseBatch'))}</summary><label class="sr-only" for="session-batch-${escapeHtml(session.id)}">${escapeHtml(t('openBatch'))}</label>${renderBatchPicker(session.batches,`session-batch-${session.id}`,{total:sessionBatchCount(session),max:session.latestBatch})}<button class="button secondary small" type="button" data-session-open="${escapeHtml(session.id)}">${escapeHtml(t('openBatch'))}</button></details></div></article>`).join('')}</div>`:`<p class="history-empty">${escapeHtml(t('historyEmpty'))}</p>`}${state.legacyHistory.length?`<details class="legacy-history"><summary>${escapeHtml(t('olderReports'))}</summary>${state.legacyHistory.map(entry=>`<article class="history-row"><div class="history-site"><strong>${escapeHtml(displaySite(entry.startUrl))}</strong><span>${escapeHtml(dateLabel(entry.createdAt))} · ${number(entry.pages)} ${escapeHtml(t('pages'))}</span></div><div class="history-actions"><button class="button secondary small" type="button" data-history-open="${escapeHtml(entry.id)}">${escapeHtml(t('historyOpen'))}</button>${state.mode!=='static'?`<button class="button secondary small" type="button" data-history-whole="${escapeHtml(entry.id)}">${escapeHtml(t('recheckWhole'))}</button><button class="button subtle small" type="button" data-history-recheck="${escapeHtml(entry.id)}">${escapeHtml(t('historyRecheck'))}</button>`:''}</div></article>`).join('')}</details>`:''}`;
 }
 
 function presetBudget(name){
@@ -357,6 +425,7 @@ function translateStatic(){
 
 function setView(view){
   state.view=view==='scan'?'scan':'report';
+  if(state.view==='report'&&state.reportNeedsRender&&state.report)renderReport();
   $('#report-view').hidden=state.view!=='report';
   $('#scan-view').hidden=state.view!=='scan';
   $$('.main-nav [data-view]').forEach(button=>{const active=button.dataset.view===state.view;button.classList.toggle('active',active);button.setAttribute('aria-current',active?'page':'false');});
@@ -415,6 +484,7 @@ function validateScan(scan){
   if(!Array.isArray(scan.coverage.notes)||!scan.coverage.notes.every(note=>typeof note==='string'))return false;
   for(const key of ['pages','checks','references','findings'])if(!Array.isArray(scan[key]))return false;
   if(['pages','checks','references','findings'].some(key=>scan[key].length>MAX_REPORT_ITEMS))return false;
+  if(scan.discovery?.resources!==undefined&&(!Array.isArray(scan.discovery.resources)||scan.discovery.resources.length>MAX_REPORT_ITEMS||scan.discovery.resources.some(row=>!row||typeof row.url!=='string'||row.role!=='resource'||!['checked-resource','unvisited','unavailable'].includes(row.state))))return false;
   if(!scan.pages.every(p=>p && typeof p.url==='string' && nullableString(p.finalUrl) && nullableNumber(p.status) && typeof p.title==='string' && Array.isArray(p.ids) && p.ids.every(id=>typeof id==='string') && Array.isArray(p.referenceIds) && p.referenceIds.every(id=>typeof id==='string') && ['complete','truncated','unavailable','not-html'].includes(p.parseState)))return false;
   if(!scan.references.every(r=>r && typeof r.id==='string' && typeof r.sourceUrl==='string' && typeof r.targetUrl==='string' && typeof r.snippet==='string' && typeof r.text==='string' && typeof r.tag==='string' && typeof r.attribute==='string' && position(r.line) && position(r.column)))return false;
   if(!scan.checks.every(c=>c && typeof c.requestedUrl==='string' && nullableString(c.finalUrl) && nullableNumber(c.status) && nullableString(c.contentType) && nullableString(c.reason) && ['ok','broken','unverified','skipped'].includes(c.outcome) && Array.isArray(c.redirectChain) && c.redirectChain.every(hop=>hop && typeof hop.url==='string' && nullableNumber(hop.status) && nullableString(hop.location))))return false;
@@ -447,10 +517,10 @@ function parseReport(text){
   if(!validateReport(report))throw new Error(t('invalidReport'));
   return report;
 }
-function setReport(report,{label='',isDemo=false,jobId=null,scope='batch',summary=null}={}){
-  state.findingsGeneration++;state.reportScope=scope;state.coverageModelCache=null;state.coverageFilter='all';state.crawlModelCache=null;state.crawlUrl=null;state.crawlFilter='all';if(summary)state.sessionFindings=summary;
+function setReport(report,{label='',isDemo=false,jobId=null,scope='batch',summary=null,render=true}={}){
+  state.findingsGeneration++;state.reportScope=scope;state.coverageModelCache=null;state.coverageFilter='all';state.crawlModelCache=null;state.crawlUrl=null;state.crawlFilter='all';state.sessionFindings=summary;
   state.pendingCheckpoint=null;state.report=report;state.label=label;state.isDemo=isDemo||report.example?.source==='fixture';state.exportJobId=jobId;state.explorer='issues';state.filter=report.kind==='comparison'?'current':'all';state.category='all';state.pageFilter='all';state.query='';state.tablePage=1;state.selectedKey=null;
-  renderReport();updateBaselineControl();$$('[data-recheck-current],[data-recheck-whole]').forEach(button=>{button.hidden=state.mode==='static'||state.isDemo;});
+  state.reportNeedsRender=!render;if(render)renderReport();if(!state.running)updateBaselineControl();$$('[data-recheck-current],[data-recheck-whole]').forEach(button=>{button.hidden=state.mode==='static'||state.isDemo;});
 }
 function updateBaselineControl(){
   const checkbox=$('#use-loaded-baseline');checkbox.disabled=!state.report;
@@ -462,6 +532,7 @@ function updateBaselineControl(){
 }
 
 async function loadExample({showError=true}={}){
+  if(state.running){notify(t('sessionOpenDuringScan'));return false;}
   try{
     const response=await fetch('./examples/demo.json',{cache:'no-cache'});
     if(!response.ok)throw new Error(t('loadFailed'));
@@ -527,13 +598,13 @@ function affectedPages(findings,scan){const refs=new Map(scan.references.map(ref
 function renderSessionScope(scan,session){
   const progress=progressOf(scan);if(!progress)return '';
   const totals=sessionView()?sessionFindingStats():null;
-  return `<div class="saved-findings ${totals?.missing?'attention':''}"><h3>${escapeHtml(t(sessionView()?'sessionStoredFindings':'sessionStoredBatch'))}</h3><p>${escapeHtml(t(sessionView()?'sessionAllHint':'sessionBatchView',{n:number(progress.batch)}))}</p>${totals?`<strong>${escapeHtml(t('savedFindingTotals',{errors:number(totals.errors),improvements:number(totals.improvements)}))}</strong><p>${escapeHtml(t('sessionAllLoaded',{saved:number(totals.saved),total:number(totals.total)}))}</p>${totals.missing?`<p role="status">${escapeHtml(t('sessionMissingEvidence',{missing:number(totals.missing)}))}</p>`:''}`:''}${!sessionView()&&session?`<button class="button primary small" type="button" data-session-all="${escapeHtml(session.id)}">${escapeHtml(t('sessionAllResults'))}</button>`:''}${sessionView()&&session?`<details><summary>${escapeHtml(t('sessionChooseBatch'))}</summary><label class="sr-only" for="report-batch-choice">${escapeHtml(t('openBatch'))}</label><select class="text-input batch-select" id="report-batch-choice">${[...session.batches].reverse().map(batch=>`<option value="${batch.batch}">${escapeHtml(t('batchLabel',{n:number(batch.batch)}))} · ${number(batch.improvements)} ${escapeHtml(t('improvements'))}</option>`).join('')}</select><button class="button secondary small" type="button" data-session-view-batch="${escapeHtml(session.id)}">${escapeHtml(t('openBatch'))}</button></details>`:''}${scan.evidenceOnly&&!sessionView()?`<p>${escapeHtml(t('sessionEvidenceOnly'))}</p>`:''}</div>`;
+  return `<div class="saved-findings ${totals?.missing?'attention':''}"><h3>${escapeHtml(t(sessionView()?'sessionStoredFindings':'sessionStoredBatch'))}</h3><p>${escapeHtml(t(sessionView()?'sessionAllHint':'sessionBatchView',{n:number(progress.batch)}))}</p>${totals?`<strong>${escapeHtml(t('savedFindingTotals',{errors:number(totals.errors),improvements:number(totals.improvements)}))}</strong><p>${escapeHtml(t('sessionAllLoaded',{saved:number(totals.saved),total:number(totals.total)}))}</p>${totals.missing?`<p role="status">${escapeHtml(t('sessionMissingEvidence',{missing:number(totals.missing)}))}</p>`:''}`:''}${!sessionView()&&session?`<button class="button primary small" type="button" data-session-all="${escapeHtml(session.id)}" ${state.running?'disabled':''}>${escapeHtml(t('sessionAllResults'))}</button>`:''}${sessionView()&&session?`<details><summary>${escapeHtml(t('sessionChooseBatch'))}</summary><label class="sr-only" for="report-batch-choice">${escapeHtml(t('openBatch'))}</label>${renderBatchPicker(session.batches,'report-batch-choice',{total:sessionBatchCount(session),max:session.latestBatch})}<button class="button secondary small" type="button" data-session-view-batch="${escapeHtml(session.id)}">${escapeHtml(t('openBatch'))}</button></details>`:''}${scan.evidenceOnly&&!sessionView()?`<p>${escapeHtml(t('sessionEvidenceOnly'))}</p>`:''}</div>`;
 }
 function renderContinuation(scan){
   const viewed=progressOf(scan);if(!viewed)return '';
   const session=sessionFor(scan),useLatest=session&&session.latestBatch>=viewed.batch,progress=useLatest?{...viewed,batch:session.latestBatch,counts:session.counts,unavailable:session.unavailable,nonHtml:session.nonHtml,pendingSitemapCount:session.pendingSitemapCount,canContinue:session.canContinue,discoveryComplete:session.discoveryComplete}:viewed;
   const counts=progress.counts||{},unavailable=progress.unavailable??progress.processedOther?.filter(item=>item.state==='unavailable').length??0,nonHtml=progress.nonHtml??progress.processedOther?.filter(item=>item.state==='not-html').length??0;
-  return `<section class="continuation-summary"><div class="site-coverage-heading"><div><h2>${escapeHtml(t('cumulativeTitle'))}</h2><p>${escapeHtml(t(sessionView()?'sessionAllLoaded':progress.batch===viewed.batch?'sessionThroughBatch':'latestProgressSnapshot',{n:number(progress.batch),latest:number(progress.batch),viewed:number(viewed.batch),saved:number(sessionFindingStats()?.saved||0),total:number(progress.batch)}))}</p></div><span class="pill ${progress.canContinue||!progress.discoveryComplete?'warning':'neutral'}">${escapeHtml(t('batchLabel',{n:number(progress.batch)}))}</span></div><div class="site-coverage-counts"><div><strong>${number(counts.audited||0)}</strong><h3>${escapeHtml(t('cumulativeAudited'))}</h3></div><div><strong>${number(counts.known||0)}</strong><h3>${escapeHtml(t('cumulativeKnown'))}</h3></div><div><strong>${number(counts.pending||0)}</strong><h3>${escapeHtml(t('cumulativePending'))}</h3></div></div><p class="site-coverage-note">${escapeHtml(t('cumulativeOtherDetail',{unavailable:number(unavailable),nonHtml:number(nonHtml)}))} · ${escapeHtml(t(progress.discoveryComplete?'discoveryFinished':'discoveryPending'))}</p>${sessionView()?'':renderSavedFindings(session,{expectedBatch:progress.batch})}${renderSessionScope(scan,session)}${useLatest&&!hasRemaining(progress)&&hasRemaining(viewed)?`<p class="site-coverage-note">${escapeHtml(t('latestQueueFinished'))}</p>`:''}${state.pauseReason&&state.pauseSessionId===progress.sessionId?`<p class="session-stop-note" role="status">${escapeHtml(state.pauseReason)}</p>`:''}<div class="session-actions">${state.persistenceError&&state.pauseSessionId===progress.sessionId?`<button class="button primary" type="button" data-export="json">${escapeHtml(t('saveCurrentJson'))}</button>`:''}${hasRemaining(progress)?`<button class="button primary" type="button" data-session-resume="${escapeHtml(progress.sessionId)}" ${state.running?'disabled':''}>${escapeHtml(t('resumeSession'))}</button>`:''}<button class="button secondary" type="button" data-session-pending="${escapeHtml(progress.sessionId)}">${escapeHtml(t('showLatestPending'))}</button><button class="button secondary" type="button" data-checkpoint-export="${escapeHtml(progress.sessionId)}">${escapeHtml(t('checkpointExport'))}</button></div><p class="site-coverage-note">${escapeHtml(t('batchCurrentOnly'))}</p></section>`;
+  return `<section class="continuation-summary"><div class="site-coverage-heading"><div><h2>${escapeHtml(t('cumulativeTitle'))}</h2><p>${escapeHtml(t(sessionView()?'sessionAllLoaded':progress.batch===viewed.batch?'sessionThroughBatch':'latestProgressSnapshot',{n:number(progress.batch),latest:number(progress.batch),viewed:number(viewed.batch),saved:number(sessionFindingStats()?.saved||0),total:number(progress.batch)}))}</p></div><span class="pill ${progress.canContinue||!progress.discoveryComplete?'warning':'neutral'}">${escapeHtml(t('batchLabel',{n:number(progress.batch)}))}</span></div><div class="site-coverage-counts"><div><strong>${number(counts.audited||0)}</strong><h3>${escapeHtml(t('cumulativeAudited'))}</h3></div><div><strong>${number(counts.known||0)}</strong><h3>${escapeHtml(t('cumulativeKnown'))}</h3></div><div><strong>${number(counts.pending||0)}</strong><h3>${escapeHtml(t('cumulativePending'))}</h3></div></div><p class="site-coverage-note">${escapeHtml(t('cumulativeOtherDetail',{unavailable:number(unavailable),nonHtml:number(nonHtml)}))}${counts.checkedResources?` · ${escapeHtml(t('cumulativeResourceCount',{n:number(counts.checkedResources)}))}`:''} · ${escapeHtml(t(progress.discoveryComplete?'discoveryFinished':'discoveryPending'))}</p>${sessionView()?'':renderSavedFindings(session,{expectedBatch:progress.batch})}${renderSessionScope(scan,session)}${useLatest&&!hasRemaining(progress)&&hasRemaining(viewed)?`<p class="site-coverage-note">${escapeHtml(t('latestQueueFinished'))}</p>`:''}${state.pauseReason&&state.pauseSessionId===progress.sessionId?`<p class="session-stop-note" role="status">${escapeHtml(state.pauseReason)}</p>`:''}<div class="session-actions">${state.persistenceError&&state.pauseSessionId===progress.sessionId?`<button class="button primary" type="button" data-retry-save ${state.running?'disabled':''}>${escapeHtml(t('storageRetry'))}</button><button class="button secondary" type="button" data-export-current>${escapeHtml(t('saveCurrentBatch'))}</button>`:''}${hasRemaining(progress)?`<button class="button primary" type="button" data-session-resume="${escapeHtml(progress.sessionId)}" ${state.running?'disabled':''}>${escapeHtml(t('resumeSession'))}</button>`:''}<button class="button secondary" type="button" data-session-pending="${escapeHtml(progress.sessionId)}">${escapeHtml(t('showLatestPending'))}</button><button class="button secondary" type="button" data-checkpoint-export="${escapeHtml(progress.sessionId)}">${escapeHtml(t('checkpointExport'))}</button><button class="button secondary" type="button" data-export-current>${escapeHtml(t('saveCurrentBatch'))}</button></div><p class="site-coverage-note">${escapeHtml(t('batchCurrentOnly'))}</p></section>`;
 }
 function renderGlobalPending(){
   const checkpoint=state.pendingCheckpoint;if(!checkpoint)return;
@@ -578,6 +649,7 @@ function renderPagination(page,total=page.matched,{exportHint='tableExportAll'}=
   return `<div class="table-pagination"><div><strong>${escapeHtml(t('tableRange',{start:number(page.start),end:number(page.end),matched:number(page.matched)}))}</strong>${total!==page.matched?`<span>${escapeHtml(t('tableFiltered',{total:number(total)}))}</span>`:''}<small>${escapeHtml(t(exportHint))}</small></div>${page.pages>1?`<nav aria-label="${escapeHtml(t('tablePage',{page:number(page.page),pages:number(page.pages)}))}"><button class="button secondary small" type="button" data-table-page="${page.page-1}" ${page.page===1?'disabled':''}>${escapeHtml(t('tablePrevious'))}</button><span>${escapeHtml(t('tablePage',{page:number(page.page),pages:number(page.pages)}))}</span><button class="button secondary small" type="button" data-table-page="${page.page+1}" ${page.page===page.pages?'disabled':''}>${escapeHtml(t('tableNext'))}</button></nav>`:''}</div>`;
 }
 function discoveryRows(scan){return asArray(discoveryOf(scan)?.pages).filter(row=>row&&typeof row.url==='string'&&['audited','unavailable','not-html','unvisited'].includes(row.state));}
+function resourceRows(scan){return asArray(discoveryOf(scan)?.resources).filter(row=>row&&typeof row.url==='string'&&row.role==='resource'&&['checked-resource','unvisited','unavailable'].includes(row.state));}
 function discoveryExclusions(scan){return asArray(discoveryOf(scan)?.excluded).filter(item=>item&&typeof item.url==='string');}
 function discoveryCounts(scan){
   const rows=discoveryRows(scan),count=state=>rows.filter(row=>row.state===state).length;
@@ -586,7 +658,7 @@ function discoveryCounts(scan){
 function crawlScopeLabel(scan){
   try{return `${new URL(scan.effectiveOrigin||scan.startUrl).origin}${scan.config?.basePath||'/'}`;}catch{return String(scan.startUrl||'');}
 }
-function discoveryStateLabel(state){return t({audited:'pageStateAudited',unavailable:'pageStateUnavailable','not-html':'pageStateNotHtml',unvisited:'pageStateUnvisited'}[state]||'unverified');}
+function discoveryStateLabel(state){return t({audited:'pageStateAudited',unavailable:'pageStateUnavailable','not-html':'pageStateNotHtml',unvisited:'pageStateUnvisited','checked-resource':'resourceStateChecked'}[state]||'unverified');}
 function discoverySourceLabel(source){return t({entry:'sourceEntry',link:'sourceLink',sitemap:'sourceSitemap',baseline:'sourceBaseline',contract:'sourceContract'}[source]||source);}
 function crawlSnapshotValid(value){return value==null||validCrawlDiagnostics(value);}
 
@@ -595,7 +667,7 @@ function mergeCrawlDiagnostics(existing,incoming){
   if(!existing||!crawlSnapshotValid(existing))return incoming;
   const merge=(old,added)=>{
     const value={...old};
-    for(const key of ['finalUrl','status','parseState','reason','contentType','outcome','seo','sourceUrls','sources','robots','redirectChain','xRobotsTag','linkHeader','robotsOmitted','readMode','requestCount','cacheHits','sourceCount','source','parentUrl','googlebot','rawText','rawTextTruncated','fetchedAt','selectedAgents','rules','rulesOmitted','crawlDelay','crawlDelayOmitted','mode','selection','groupCount','ruleCount']){
+    for(const key of ['role','finalUrl','status','parseState','reason','contentType','outcome','seo','sourceUrls','sources','robots','redirectChain','xRobotsTag','linkHeader','robotsOmitted','readMode','requestCount','cacheHits','sourceCount','source','parentUrl','googlebot','rawText','rawTextTruncated','fetchedAt','selectedAgents','rules','rulesOmitted','crawlDelay','crawlDelayOmitted','mode','selection','groupCount','ruleCount']){
       if(value[key]==null||value[key]===''||Array.isArray(value[key])&&!value[key].length){if(added[key]!=null)value[key]=added[key];}
     }
     for(const key of ['robotsOmitted','rulesOmitted','crawlDelayOmitted','sourceCount'])if(Number.isFinite(value[key])&&Number.isFinite(added[key]))value[key]=Math.max(value[key],added[key]);
@@ -604,7 +676,7 @@ function mergeCrawlDiagnostics(existing,incoming){
   const union=(saved,added,key)=>{const rows=new Map(asArray(saved).map(row=>[row[key],row]));for(const row of asArray(added))rows.set(row[key],rows.has(row[key])?merge(rows.get(row[key]),row):row);return [...rows.values()].slice(0,MAX_REPORT_ITEMS);};
   const oldTrace=existing.crawlTrace,newTrace=incoming.crawlTrace;
   const trace=oldTrace&&newTrace?{...newTrace,...oldTrace,robots:union(oldTrace.robots,newTrace.robots,'url'),robotsOmitted:Math.max(oldTrace.robotsOmitted||0,newTrace.robotsOmitted||0),decisionsOmitted:Math.max(oldTrace.decisionsOmitted||0,newTrace.decisionsOmitted||0)}:oldTrace||newTrace;
-  return {version:1,pages:union(existing.pages,incoming.pages,'url'),checks:union(existing.checks,incoming.checks,'requestedUrl'),discovery:{pages:union(existing.discovery?.pages,incoming.discovery?.pages,'url'),sitemaps:union(existing.discovery?.sitemaps,incoming.discovery?.sitemaps,'url'),excluded:union(existing.discovery?.excluded,incoming.discovery?.excluded,'url')},...(trace?{crawlTrace:trace}:{})};
+  return {version:1,pages:union(existing.pages,incoming.pages,'url'),checks:union(existing.checks,incoming.checks,'requestedUrl'),discovery:{pages:union(existing.discovery?.pages,incoming.discovery?.pages,'url'),resources:union(existing.discovery?.resources,incoming.discovery?.resources,'url'),sitemaps:union(existing.discovery?.sitemaps,incoming.discovery?.sitemaps,'url'),excluded:union(existing.discovery?.excluded,incoming.discovery?.excluded,'url')},...(trace?{crawlTrace:trace}:{})};
 }
 function crawlViewModel(){
   const scan=currentScan(),session=sessionView(),summary=session?state.sessionFindings:null,checkpoint=session?currentCoverageCheckpoint(scan):scan?.continuation;
@@ -615,7 +687,9 @@ function crawlViewModel(){
   if(checkpoint){
     for(const url of asArray(checkpoint.audited)){const old=indexed.get(url);indexed.set(url,{...old,url,state:'audited',reason:null,scan:old?.scan||scan,batch:old?.batch||0});}
     for(const item of asArray(checkpoint.processedOther)){const old=indexed.get(item.url);indexed.set(item.url,{...old,...item,scan:old?.scan||scan,batch:old?.batch||0});}
-    for(const url of asArray(checkpoint.pending)){const old=indexed.get(url);indexed.set(url,{...old,url,state:'unvisited',reason:old?.state==='unvisited'?old.reason:null,scan:old?.scan||scan,batch:old?.batch||0});}
+    for(const url of asArray(checkpoint.checkedResources)){const old=indexed.get(url);indexed.set(url,{...old,url,state:'checked-resource',role:'resource',reason:null,scan:old?.scan||scan,batch:old?.batch||0});}
+    const resources=new Set(checkpoint.pendingResources||[]);
+    for(const url of asArray(checkpoint.pending)){const old=indexed.get(url);indexed.set(url,{...old,url,state:'unvisited',role:resources.has(url)?'resource':'page',reason:old?.state==='unvisited'?old.reason:null,scan:old?.scan||scan,batch:old?.batch||0});}
   }
   if(!indexed.has(scan.startUrl))indexed.set(scan.startUrl,{url:scan.startUrl,state:'unknown',scan,batch:progressOf(scan)?.batch||0});
   const model={rows:[...indexed.values()],indexed,session,checkpoint,contexts:new Map()};state.crawlModelCache={scan,summary,checkpoint,session,model};return model;
@@ -627,7 +701,7 @@ function crawlContext(row){
   // checkpoint adds current queue state without copying historical frontiers.
   let context=model.contexts.get(scan);if(!context){context={...scan,continuation:model.checkpoint};model.contexts.set(scan,context);}return context;
 }
-function crawlRowState(row){return row.state==='audited'?t('pageStateAudited'):row.state==='not-html'||row.state==='redirect-alias'?t('crawlOutside'):row.state==='unvisited'?t('pageStateUnvisited'):row.state==='unavailable'?t('pageStateUnavailable'):t('crawlUnknown');}
+function crawlRowState(row){return row.state==='audited'?t('pageStateAudited'):row.state==='checked-resource'?t('resourceStateChecked'):row.state==='not-html'||row.state==='redirect-alias'?t('crawlOutside'):row.state==='unvisited'?t(row.role==='resource'?'resourceStatePending':'pageStateUnvisited'):row.state==='unavailable'?t('pageStateUnavailable'):t('crawlUnknown');}
 function crawlSettingsHtml(scan,{expanded=false}={}){
   const settings=crawlSettings(scan,{lang:state.lang});
   const cards=asArray(settings.settings).filter(item=>['origin','basePath','respectRobots','maxPages','maxChecks','timeoutMs'].includes(item.key)),table=asArray(settings.settings).map(item=>`<div class="crawl-setting"><dt>${escapeHtml(item.label)}</dt><dd><strong>${escapeHtml(item.value)}</strong>${item.detail?`<p>${escapeHtml(item.detail)}</p>`:''}${item.evidence?`<small>${escapeHtml(item.evidence)}</small>`:''}</dd></div>`).join('');
@@ -655,12 +729,12 @@ function crawlUrlMarkdown(row){
   if(asArray(detail.sources).length)text+=`\n${t('crawlSources')}:\n${detail.sources.map(source=>`- ${markdownSafe(source.label||'')} ${markdownSafe(source.url||'')} ${markdownSafe(crawlSourceEvidence(source))}`).join('\n')}\n`;
   return text;
 }
-function crawlStateGroup(row){return ['audited','unvisited','unavailable'].includes(row.state)?row.state:['not-html','redirect-alias','excluded'].includes(row.state)?'outside':'unknown';}
+function crawlStateGroup(row){return ['audited','unvisited','unavailable'].includes(row.state)?row.state:['not-html','redirect-alias','excluded','checked-resource'].includes(row.state)?'outside':'unknown';}
 function renderCrawlDetails(){
   const model=crawlViewModel(),query=state.query.trim().toLowerCase(),rows=model.rows.filter(row=>(state.crawlFilter==='all'||crawlStateGroup(row)===state.crawlFilter)&&(!query||[row.url,row.title,row.state,row.reason].join(' ').toLowerCase().includes(query))),page=paginated(rows);
   const filters=[['all','crawlAll'],['audited','pageStateAudited'],['unvisited','pageStateUnvisited'],['unavailable','pageStateUnavailable'],['outside','crawlOutside'],['unknown','crawlUnknown']],counts=new Map();for(const row of model.rows){const group=crawlStateGroup(row);counts.set(group,(counts.get(group)||0)+1);}const filterHtml=`<div class="category-filters crawl-state-filters" role="group" aria-label="${escapeHtml(t('crawlFilter'))}">${filters.filter(([name])=>name==='all'||counts.has(name)).map(([name,label])=>`<button type="button" class="category-filter ${state.crawlFilter===name?'active':''}" data-crawl-filter="${name}" aria-pressed="${state.crawlFilter===name}">${escapeHtml(t(label))}<span>${number(name==='all'?model.rows.length:counts.get(name)||0)}</span></button>`).join('')}</div>`;
   let selected=model.indexed.get(state.crawlUrl);if(!selected||!rows.some(row=>row.url===selected.url))selected=rows[0]||null;state.crawlUrl=selected?.url||null;
-  $('#workbench-results').innerHTML=`<div class="crawl-details-intro"><h3>${escapeHtml(t('crawlDetailsTitle'))}</h3><p>${escapeHtml(t('crawlDetailsIntro'))}</p><p>${escapeHtml(t(model.session?'crawlScopeSession':'crawlScopeBatch'))}</p></div>${crawlSettingsHtml(selected?crawlContext(selected):currentScan())}${filterHtml}<p class="page-inventory-hint">${escapeHtml(t('crawlInspectHint'))}</p><div class="crawl-inspection-layout"><section class="crawl-url-list" aria-label="${escapeHtml(t('crawlUrls'))}">${page.rows.length?page.rows.map(row=>`<button type="button" class="crawl-url-choice ${selected?.url===row.url?'selected':''}" data-crawl-url="${escapeHtml(row.url)}" aria-pressed="${selected?.url===row.url}"><span>${escapeHtml(row.title||displayPath(row.url))}</span><small>${escapeHtml(row.url)}</small><em>${escapeHtml(crawlRowState(row))}${row.batch?` · ${escapeHtml(t('batchLabel',{n:number(row.batch)}))}`:''}</em></button>`).join(''):`<p class="empty-state">${escapeHtml(t('crawlNoUrl'))}</p>`}</section>${selected?crawlUrlHtml(selected):''}</div>${renderPagination(page,model.rows.length,{exportHint:'crawlExportAll'})}`;
+  $('#workbench-results').innerHTML=`<div class="crawl-details-intro"><h3>${escapeHtml(t('crawlDetailsTitle'))}</h3><p>${escapeHtml(t('crawlDetailsIntro'))}</p><p>${escapeHtml(model.session&&state.sessionFindings?.windowed?t('sessionWindowHint'):t(model.session?'crawlScopeSession':'crawlScopeBatch'))}</p></div>${crawlSettingsHtml(selected?crawlContext(selected):currentScan())}${filterHtml}<p class="page-inventory-hint">${escapeHtml(t('crawlInspectHint'))}</p><div class="crawl-inspection-layout"><section class="crawl-url-list" aria-label="${escapeHtml(t('crawlUrls'))}">${page.rows.length?page.rows.map(row=>`<button type="button" class="crawl-url-choice ${selected?.url===row.url?'selected':''}" data-crawl-url="${escapeHtml(row.url)}" aria-pressed="${selected?.url===row.url}"><span>${escapeHtml(row.title||displayPath(row.url))}</span><small>${escapeHtml(row.url)}</small><em>${escapeHtml(crawlRowState(row))}${row.batch?` · ${escapeHtml(t('batchLabel',{n:number(row.batch)}))}`:''}</em></button>`).join(''):`<p class="empty-state">${escapeHtml(t('crawlNoUrl'))}</p>`}</section>${selected?crawlUrlHtml(selected):''}</div>${renderPagination(page,model.rows.length,{exportHint:'crawlExportAll'})}`;
 }
 async function openCrawlDetails(url){
   const scan=currentScan(),id=progressOf(scan)?.sessionId;if(sessionView()&&id&&!currentCoverageCheckpoint(scan)){try{state.coverageCheckpoint=await latestCheckpoint(id,scan.continuation);state.crawlModelCache=null;}catch{}}
@@ -682,19 +756,19 @@ function compactCoverageDiagnostics(scan){
   if(scan?.coverageDiagnostics?.version===1)return scan.coverageDiagnostics;
   const checks=new Map(asArray(scan?.checks).map(check=>[check.requestedUrl,check]));
   const pages=new Map(asArray(scan?.pages).map(page=>[page.url,page]));
-  const compact=(row,kind='page')=>{const check=checks.get(row.url),page=pages.get(row.url);return {url:row.url,state:row.state,reason:String(row.reason||check?.reason||page?.reason||''),kind,status:row.status??check?.status??page?.status??null,contentType:row.contentType??check?.contentType??null,finalUrl:row.finalUrl??check?.finalUrl??page?.finalUrl??null,...(row.sourceUrl?{sourceUrl:row.sourceUrl}:{}),...(row.source?{source:row.source}:{}),...(row.parentUrl?{parentUrl:row.parentUrl}:{})};};
-  const rows=discoveryRows(scan).filter(row=>row.state!=='audited'&&row.state!=='unvisited').map(row=>compact(row));
+  const compact=(row,kind='page')=>{const check=checks.get(row.url),page=pages.get(row.url);return {url:row.url,state:row.state,...(row.role?{role:row.role}:{}),reason:String(row.reason||check?.reason||page?.reason||''),kind,status:row.status??check?.status??page?.status??null,contentType:row.contentType??check?.contentType??null,finalUrl:row.finalUrl??check?.finalUrl??page?.finalUrl??null,...(row.sourceUrl?{sourceUrl:row.sourceUrl}:{}),...(row.source?{source:row.source}:{}),...(row.parentUrl?{parentUrl:row.parentUrl}:{})};};
+  const rows=[...discoveryRows(scan),...resourceRows(scan)].filter(row=>row.state!=='audited'&&row.state!=='unvisited').map(row=>compact(row));
   if(!discoveryOf(scan))for(const page of asArray(scan?.pages)){if(page.parseState==='complete')continue;rows.push(compact({url:page.url,state:page.parseState==='not-html'?'not-html':'unavailable',reason:page.reason||checks.get(page.url)?.reason||'html-unavailable'}));}
   const auxiliary=[...asArray(discoveryOf(scan)?.sitemaps).filter(item=>typeof item?.url==='string').map(item=>compact(item,'sitemap')),...discoveryExclusions(scan).map(item=>compact({...item,state:'excluded'},'excluded'))];
   return {version:1,rows,auxiliary,exclusionsOmitted:Math.max(0,(discoveryOf(scan)?.excludedCount||0)-discoveryExclusions(scan).length)};
 }
-function diagnosticRecordValid(row){return !!row&&typeof row==='object'&&typeof row.url==='string'&&typeof row.state==='string'&&typeof row.reason==='string'&&['page','sitemap','excluded'].includes(row.kind)&&[row.contentType,row.finalUrl,row.sourceUrl,row.source,row.parentUrl].every(value=>value==null||typeof value==='string')&&(row.status==null||Number.isFinite(row.status));}
+function diagnosticRecordValid(row){return !!row&&typeof row==='object'&&typeof row.url==='string'&&typeof row.state==='string'&&typeof row.reason==='string'&&(row.role==null||['page','resource'].includes(row.role))&&['page','sitemap','excluded'].includes(row.kind)&&[row.contentType,row.finalUrl,row.sourceUrl,row.source,row.parentUrl].every(value=>value==null||typeof value==='string')&&(row.status==null||Number.isFinite(row.status));}
 function diagnosticSnapshotValid(value){return !value||value.version===1&&Array.isArray(value.rows)&&Array.isArray(value.auxiliary)&&value.rows.length<=MAX_REPORT_ITEMS&&value.auxiliary.length<=MAX_REPORT_ITEMS&&value.rows.every(diagnosticRecordValid)&&value.auxiliary.every(diagnosticRecordValid)&&(value.exclusionsOmitted==null||Number.isInteger(value.exclusionsOmitted)&&value.exclusionsOmitted>=0);}
 function currentCoverageCheckpoint(scan=currentScan()){
   const id=progressOf(scan)?.sessionId;
   return [scan?.continuation,state.coverageCheckpoint,state.checkpoint,state.importedCheckpoint?.checkpoint].filter(value=>validCheckpoint(value)&&value.sessionId===id).sort((a,b)=>b.batch-a.batch)[0]||null;
 }
-function diagnosticSignature(row){return [row.kind||'page',row.state,row.reason||'',row.status??'',row.contentType||'',row.source||''].join('\u0000');}
+function diagnosticSignature(row){return [row.kind||'page',row.role||'page',row.state,row.reason||'',row.status??'',row.contentType||'',row.source||''].join('\u0000');}
 function coverageModel(scan=currentScan()){
   const session=sessionView()&&scan===currentScan(),checkpoint=session?currentCoverageCheckpoint(scan):null,summary=session?state.sessionFindings:null;
   const cached=state.coverageModelCache;
@@ -707,17 +781,19 @@ function coverageModel(scan=currentScan()){
   }
   let rows=[],incomplete=false;
   if(session&&checkpoint){
-    const latestRows=progressOf(scan)?.batch===checkpoint.batch?new Map(discoveryRows(scan).map(row=>[row.url,row])):new Map();
-    rows=checkpoint.pending.map(url=>({url,state:'unvisited',reason:latestRows.get(url)?.state==='unvisited'?String(latestRows.get(url).reason||'not-visited'):'not-visited',kind:'page'}));
+    const latestRows=progressOf(scan)?.batch===checkpoint.batch?new Map([...discoveryRows(scan),...resourceRows(scan)].map(row=>[row.url,row])):new Map();
+    const resources=new Set(checkpoint.pendingResources||[]);
+    rows=checkpoint.pending.map(url=>({url,state:'unvisited',role:resources.has(url)?'resource':'page',reason:latestRows.get(url)?.state==='unvisited'?String(latestRows.get(url).reason||'not-visited'):'not-visited',kind:'page'}));
     for(const item of checkpoint.processedOther)rows.push({...observations.get(item.url),url:item.url,state:item.state,reason:String(item.reason||observations.get(item.url)?.reason||''),kind:'page'});
+    for(const url of asArray(checkpoint.checkedResources))rows.push({...observations.get(url),url,state:'checked-resource',role:'resource',reason:'',kind:'page'});
     for(const url of checkpoint.pendingSitemaps){const key=`sitemap:${url}`,old=auxiliaryIndex.get(key);auxiliaryIndex.set(key,{...old,url,state:'unvisited',reason:old?.state!=='read'?old?.reason||'not-visited':'not-visited',kind:'sitemap'});}
   }else if(session){
     rows=[...observations.values()];
-    for(const row of discoveryRows(scan).filter(row=>row.state==='unvisited'))rows.push({...row,kind:'page'});
+    for(const row of [...discoveryRows(scan),...resourceRows(scan)].filter(row=>row.state==='unvisited'))rows.push({...row,kind:'page'});
     incomplete=true;
   }else if(discoveryOf(scan)){
     const checks=new Map(scan.checks.map(check=>[check.requestedUrl,check]));
-    rows=discoveryRows(scan).filter(row=>row.state!=='audited').map(row=>({...observations.get(row.url),...row,kind:'page',reason:String(row.reason||checks.get(row.url)?.reason||''),status:row.status??checks.get(row.url)?.status??null,contentType:row.contentType??checks.get(row.url)?.contentType??null,finalUrl:row.finalUrl??checks.get(row.url)?.finalUrl??null}));
+    rows=[...discoveryRows(scan),...resourceRows(scan)].filter(row=>row.state!=='audited').map(row=>({...observations.get(row.url),...row,kind:'page',reason:String(row.reason||checks.get(row.url)?.reason||''),status:row.status??checks.get(row.url)?.status??null,contentType:row.contentType??checks.get(row.url)?.contentType??null,finalUrl:row.finalUrl??checks.get(row.url)?.finalUrl??null}));
   }else{rows=[...observations.values()];incomplete=true;}
   const diagnosticCache=new Map(),groups=new Map(),counts={pending:0,review:0,outside:0,unknown:0,audited:0},buckets={review:[],unknown:[],pending:[],outside:[],audited:[]};
   for(const row of rows){
@@ -845,18 +921,20 @@ function renderSitemapDiscovery(scan){
 }
 
 function renderReport(){
+  state.reportNeedsRender=false;
   if(!state.report){renderEmptyReport();return;}
   const scan=currentScan(),base=baselineOf(state.report),v=verdict(),cov=scan.coverage;
   const label=$('#report-label');label.hidden=false;
   label.innerHTML=state.isDemo?`<span class="demo-tag">${escapeHtml(t('demoTag'))}</span>${icon('info')}<span><strong>${escapeHtml(t('demoLabel'))}</strong> ${escapeHtml(t('demoExtra'))}</span><button type="button" data-reload-example>${escapeHtml(t('reloadExample'))}</button>`:`${icon('file')}<span>${escapeHtml(state.exportJobId||state.job?.report===state.report?t('localReport'):t('loadedFile'))}${state.label?`: <strong>${escapeHtml(state.label)}</strong>`:''} · ${escapeHtml(t('reportReadOnly'))}</span>`;
   $('#report-content').innerHTML=`
     ${renderContinuation(scan)}
+    ${renderSessionWindow()}
     ${renderLegacyNotice(scan)}
     ${sessionView()?'':renderSiteCoverage(scan)}
     ${renderCoverageOverview()}
     <section class="report-summary" aria-label="${escapeHtml(t('reportTitle'))}">
       <div class="verdict-main ${v.tone}"><div class="verdict-icon">${icon(v.icon)}</div><div><div class="verdict-eyebrow">${escapeHtml(v.eyebrow)}</div><h2>${escapeHtml(v.title)}</h2><p>${escapeHtml(v.description)}</p></div></div>
-      <div class="summary-metrics">${sessionView()?metric((sessionFor(scan)?.counts||progressOf(scan)?.counts)?.audited||0,'cumulativeAudited','file')+metric(sessionFindingStats().errors,'sessionAllErrors','alert')+metric(sessionFindingStats().improvements,'sessionAllMetric','search')+metric(sessionFindingStats().unverified,'sessionAllUnverified','clock'):metric(cov.pagesFetched,progressOf(scan)?'batchPages':'pagesChecked','file')+metric(scan.findings.filter(f=>f.severity==='error').length,progressOf(scan)?'batchErrors':'confirmedErrors','alert')+metric(scan.findings.filter(isImprovement).length,progressOf(scan)?'batchImprovements':'improvements','search')+metric(cov.unverified,progressOf(scan)?'batchUnverified':'unverifiedResponses','clock')}</div>
+      <div class="summary-metrics">${sessionView()?metric((sessionFor(scan)?.counts||progressOf(scan)?.counts)?.audited||0,'cumulativeAudited','file')+metric(sessionFindingStats().errors,'sessionAllErrors','alert')+metric(sessionFindingStats().improvements,'sessionAllMetric','search')+(state.sessionFindings.windowed?metric(sessionFindingStats().saved,'savedBatchMetric','clock'):metric(sessionFindingStats().unverified,'sessionAllUnverified','clock')):metric(cov.pagesFetched,progressOf(scan)?'batchPages':'pagesChecked','file')+metric(scan.findings.filter(f=>f.severity==='error').length,progressOf(scan)?'batchErrors':'confirmedErrors','alert')+metric(scan.findings.filter(isImprovement).length,progressOf(scan)?'batchImprovements':'improvements','search')+metric(cov.unverified,progressOf(scan)?'batchUnverified':'unverifiedResponses','clock')}</div>
       <div class="report-context">${base?`<div class="context-site"><span class="context-label">${escapeHtml(t('baseline'))}</span>${urlLink(base.startUrl,displaySite(base.startUrl),'context-url')}</div>${icon('arrow').replace('class="icon"','class="icon context-arrow"')}`:''}<div class="context-site"><span class="context-label">${escapeHtml(t('current'))}</span>${urlLink(scan.startUrl,displaySite(scan.startUrl),'context-url')}</div><span class="context-time">${icon('clock')}${escapeHtml(t('checked'))} ${escapeHtml(dateLabel(scan.finishedAt||scan.startedAt))}</span></div>
     </section>
     ${hasIncompleteCoverage()?`<div class="coverage-banner">${icon('info')}<span><strong>${escapeHtml(t('coverageIncomplete'))}</strong> ${escapeHtml(t('coverageIncompleteText'))}</span><button type="button" data-open-coverage>${escapeHtml(t('coverageReview'))}</button></div>`:''}
@@ -1012,31 +1090,39 @@ function mergeCoverageDiagnostics(existing,incoming){
   return changed||exclusionsOmitted!==(existing.exclusionsOmitted||0)?{version:1,rows,auxiliary,exclusionsOmitted}:existing;
 }
 async function importReport(report,{label=''}={}){
+  if(state.running)throw new Error(t('sessionOpenDuringScan'));
+  await persistPendingSave();
   if(!validateReport(report))throw new Error(t('invalidReport'));
   const scan=scanOf(report),bundle=report.savedCrawl;
   if(!bundle){
-    if(validCheckpoint(scan?.continuation)&&report.kind==='scan'){await saveCrawlBatch(report,scan.config||{},true);await openSession(scan.continuation.sessionId,{latest:report});}
+    if(validCheckpoint(scan?.continuation)&&report.kind==='scan'){
+      // An explicit file import restores evidence through the import merge
+      // path. It is not an acknowledgement of a live runner's pending commit.
+      return importReport({...report,savedCrawl:{version:1,sessionId:scan.continuation.sessionId,latestBatch:scan.continuation.batch,checkpoint:scan.continuation,config:scan.config,autoContinue:true,batches:[]}},{label});
+    }
     else setReport(report,{label});
     return;
   }
   const candidates=new Map(bundle.batches.map(item=>[item.batch,item.report])),selected=progressOf(scan);
-  if(selected&&!scan.evidenceOnly){const clean={...scan};delete clean.savedCrawl;delete clean.continuation;candidates.set(selected.batch,clean);}
-  const db=await openHistoryDb();
-  await new Promise((resolve,reject)=>{
-    const tx=db.transaction(['crawlSessions','crawlCheckpoints','crawlBatches'],'readwrite'),sessions=tx.objectStore('crawlSessions'),checkpoints=tx.objectStore('crawlCheckpoints'),batches=tx.objectStore('crawlBatches'),request=sessions.get(bundle.sessionId);
-    request.onsuccess=()=>{
-      const previous=request.result,metadata=new Map(asArray(previous?.batches).map(item=>[item.batch,item]));let waiting=candidates.size+1,savedCheckpoint;
+  if(selected&&!scan.evidenceOnly){const clean={...scan};if(scan.continuation)clean.crawlProgress=progressSummary(scan.continuation);delete clean.savedCrawl;delete clean.continuation;delete clean.continuationDelta;candidates.set(selected.batch,clean);}
+  const db=await openHistoryDb(),savedCheckpoint=await readJournalCheckpoint(db,bundle.sessionId,state.storageOptions),savedSession=await completeSessionMetadata(await databaseGet('crawlSessions',bundle.sessionId));
+  await storageTransaction(db,['crawlSessions','crawlBatches','crawlBatchMetadata',...CHECKPOINT_JOURNAL_STORES],'readwrite',(tx,controls)=>{
+    const {guard}=controls,sessions=tx.objectStore('crawlSessions'),batches=tx.objectStore('crawlBatches'),batchMetadata=tx.objectStore('crawlBatchMetadata'),request=sessions.get(bundle.sessionId);
+    request.onsuccess=guard(()=>{
+      const previous=request.result;
+      if(previous?.updatedAt!==savedSession?.updatedAt||previous?.latestBatch!==savedSession?.latestBatch)throw new Error('The saved crawl changed while importing. Open the file again.');
+      const metadata=new Map(asArray(savedSession?.batches||previous?.batches).map(item=>[item.batch,item]));let waiting=candidates.size+1;
       const finish=()=>{
         if(--waiting)return;
-        const checkpoint=validCheckpoint(bundle.checkpoint)&&(!savedCheckpoint||bundle.checkpoint.batch>=savedCheckpoint.batch)?bundle.checkpoint:savedCheckpoint;
+        const checkpoint=validCheckpoint(bundle.checkpoint)&&(!savedCheckpoint||bundle.checkpoint.batch>savedCheckpoint.batch)?bundle.checkpoint:savedCheckpoint;
         const latestBatch=Math.max(bundle.latestBatch,previous?.latestBatch||0),latest=candidates.get(latestBatch),progress=checkpoint||progressOf(latest)||progressOf(scan),updatedAt=new Date().toISOString();
         const result={...previous,id:bundle.sessionId,startUrl:progress.startUrl||scan.startUrl,createdAt:previous?.createdAt||scan.startedAt||updatedAt,updatedAt,latestBatch,batches:[...metadata.values()].sort((a,b)=>a.batch-b.batch),counts:{...(progress.counts||previous?.counts||{})},unavailable:progress.unavailable??progress.processedOther?.filter(item=>item.state==='unavailable').length??0,nonHtml:progress.nonHtml??progress.processedOther?.filter(item=>item.state==='not-html').length??0,pendingSitemapCount:progress.pendingSitemaps?.length??progress.pendingSitemapCount??0,canContinue:hasRemaining(progress),discoveryComplete:progress.discoveryComplete,config:previous?.config||bundle.config||scan.config,autoContinue:bundle.autoContinue!==false};
-        sessions.put(result);if(checkpoint)checkpoints.put({id:bundle.sessionId,checkpoint});
+        for(const item of metadata.values())batchMetadata.put({sessionId:bundle.sessionId,...item});
+        sessions.put(compactSessionMetadata(result));if(checkpoint)prepareCheckpointWrite(tx,controls,{checkpoint});
       };
-      const cpRequest=checkpoints.get(bundle.sessionId);cpRequest.onsuccess=()=>{savedCheckpoint=cpRequest.result?.checkpoint;finish();};
       for(const [batch,candidate] of candidates){
         const get=batches.get([bundle.sessionId,batch]);
-        get.onsuccess=()=>{
+        get.onsuccess=guard(()=>{
           const record=get.result,existing=scanOf(record?.report);let kept=existing||candidate,write=!existing;
           if(existing?.evidenceOnly&&!candidate.evidenceOnly){kept=candidate;write=true;}
           else if(existing?.evidenceOnly&&candidate.evidenceOnly){
@@ -1044,30 +1130,57 @@ async function importReport(report,{label=''}={}){
             const crawlDiagnostics=mergeCrawlDiagnostics(existing.crawlDiagnostics,candidate.crawlDiagnostics);
             if(diagnostics!==existing.coverageDiagnostics||crawlDiagnostics!==existing.crawlDiagnostics){kept={...existing,coverageDiagnostics:diagnostics,...(crawlDiagnostics?{crawlDiagnostics}:{})};write=true;}
           }
-          if(write)batches.put({...record,sessionId:bundle.sessionId,batch,createdAt:record?.createdAt||kept.finishedAt||new Date().toISOString(),report:kept});
+          if(write){const saved={...kept};if(kept.continuation)saved.crawlProgress=progressSummary(kept.continuation);delete saved.continuation;delete saved.continuationDelta;delete saved.savedCrawl;batches.put({...record,sessionId:bundle.sessionId,batch,createdAt:record?.createdAt||kept.finishedAt||new Date().toISOString(),report:saved});}
           metadata.set(batch,{batch,finishedAt:kept.finishedAt,pages:kept.coverage.pagesFetched,audited:kept.seoAudit?.pagesEvaluated?.length||0,errors:kept.findings.filter(f=>f.severity==='error').length,improvements:kept.findings.filter(isImprovement).length});finish();
-        };
+        });
       }
-    };
-    tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error||new Error(t('storageStop')));tx.onabort=()=>reject(tx.error||new Error(t('storageStop')));
-  });
+      finish();
+    });
+  },state.storageOptions);
   state.sessionFindings=null;await loadHistory();await openSession(bundle.sessionId);
 }
-async function portableReport(){
-  const selected=currentScan(),progress=progressOf(selected);if(!progress||state.report.kind!=='scan')return state.report;
+async function portableJsonBlob({currentOnly=false,report=state.report}={}){
+  const original=report,selected=scanOf(original),progress=progressOf(selected),parts=[];let bytes=0;
+  const append=value=>{const part=value instanceof Blob?value:new Blob([value]);if(bytes+part.size>MAX_IMPORT_BYTES)throw new Error(t('exportTooLarge'));parts.push(part);bytes+=part.size;};
+  if(!progress||original.kind!=='scan'){append(JSON.stringify(original));return new Blob(parts,{type:'application/json'});}
+  // A recovery download needs only this in-memory report and its checkpoint.
+  // It must still work when the history database itself cannot be opened.
   let session=sessionFor(selected),checkpoint;
+  if(!currentOnly)session=await completeSessionMetadata(session);
   try{checkpoint=await latestCheckpoint(progress.sessionId,selected.continuation);}catch{}
   if(!session){session={id:progress.sessionId,latestBatch:checkpoint?.batch||progress.batch,batches:[{batch:progress.batch}],config:selected.config,autoContinue:true};}
-  const summary=await collectSessionFindings(session,{latest:state.report});
-  const clean={...state.report,crawlProgress:selected.continuation?progressSummary(selected.continuation):selected.crawlProgress};delete clean.continuation;delete clean.savedCrawl;
-  clean.savedCrawl={version:1,sessionId:session.id,latestBatch:Math.max(session.latestBatch,checkpoint?.batch||0),batches:[...summary.batches].sort((a,b)=>a[0]-b[0]).map(([batch,report])=>({batch,report})),checkpoint:checkpoint||null,config:session.config||selected.config,autoContinue:session.autoContinue!==false};
-  return clean;
+  const clean={...original,crawlProgress:selected.continuation?progressSummary(selected.continuation):selected.crawlProgress};delete clean.continuation;delete clean.continuationDelta;delete clean.savedCrawl;
+  // Build bounded Blob parts, not a giant object graph followed by a giant
+  // JSON string. Detect the import limit before reading the next batch.
+  append(JSON.stringify(clean).slice(0,-1));append(',"savedCrawl":');
+  const bundle={version:1,sessionId:session.id,latestBatch:Math.max(session.latestBatch,checkpoint?.batch||0),checkpoint:checkpoint||null,config:session.config||selected.config,autoContinue:session.autoContinue!==false};
+  append(JSON.stringify(bundle).slice(0,-1));append(',"batches":[');
+  const batches=currentOnly?[progress.batch]:[...new Set([...session.batches.map(item=>item.batch),progress.batch])].sort((a,b)=>a-b);
+  let written=0;
+  for(const batch of batches){
+    const candidate=batch===progress.batch?original:(await databaseGet('crawlBatches',[session.id,batch]))?.report,scan=scanOf(candidate);
+    if(scan&&validateScan(scan)&&progressOf(scan)?.sessionId===session.id&&progressOf(scan)?.batch===batch){
+      const snapshot=findingSnapshot(scan);if(written++)append(',');append(JSON.stringify({batch,report:snapshot}));
+    }
+    await new Promise(resolve=>setTimeout(resolve,0));
+  }
+  append(']}}');return new Blob(parts,{type:'application/json'});
+}
+async function portableReport(){
+  return JSON.parse(await (await portableJsonBlob()).text());
+}
+async function exportCurrentBatch(){
+  const report=state.pendingSave?.report||state.report;if(!report)return;
+  try{const blob=await portableJsonBlob({currentOnly:true,report});saveBlob(blob,`pagegate-batch-${progressOf(scanOf(report))?.batch||1}.json`);notify(t('downloaded'));}
+  catch(error){notify(error.message||t('downloadError'),true);}
 }
 async function importFile(file){
+  if(state.running){notify(t('sessionOpenDuringScan'));return;}
   if(!file)return;
-  try{if(file.size>MAX_IMPORT_BYTES)throw new Error(t('tooLarge'));const text=await file.text();if(tryImportCheckpoint(text))return;const report=parseReport(text);await importReport(report,{label:file.name});closeImport();setView('report');notify(t('reportLoaded'));}catch(error){showInlineError('#import-error',error.message||t('loadFailed'));}
+  try{if(file.size>MAX_IMPORT_BYTES)throw new Error(t('tooLarge'));await persistPendingSave();const text=await file.text();if(tryImportCheckpoint(text))return;const report=parseReport(text);await importReport(report,{label:file.name});closeImport();setView('report');notify(t('reportLoaded'));}catch(error){showInlineError('#import-error',error.message||t('loadFailed'));}
 }
 async function importPasted(){
+  if(state.running){notify(t('sessionOpenDuringScan'));return;}
   try{const text=$('#report-paste').value.trim();if(!text)throw new Error(t('pasteEmpty'));if(new Blob([text]).size>MAX_IMPORT_BYTES)throw new Error(t('tooLarge'));if(tryImportCheckpoint(text))return;await importReport(parseReport(text));closeImport();setView('report');notify(t('reportLoaded'));}catch(error){showInlineError('#import-error',error.message||t('loadFailed'));}
 }
 
@@ -1100,9 +1213,12 @@ async function apiRequest(path,options={}){
   return body;
 }
 function checkpointSignature(checkpoint){
-  if(!validCheckpoint(checkpoint))return '';
-  return JSON.stringify({audited:checkpoint.audited.length,other:checkpoint.processedOther.map(item=>`${item.url}|${item.state}|${item.reason||''}`).sort(),pending:[...checkpoint.pending].sort(),maps:[...checkpoint.pendingSitemaps].sort(),reviewed:[...checkpoint.reviewedSitemaps].sort(),complete:checkpoint.discoveryComplete});
+  if(!checkpoint?.counts)return '';
+  // Completed identities and reviewed sitemaps only grow within a crawl. The
+  // sizes detect progress without copying/sorting half a million URL strings.
+  return JSON.stringify([checkpoint.counts.audited,checkpoint.counts.processedOther,checkpoint.counts.pending,checkpoint.counts.checkedResources||0,Array.isArray(checkpoint.pendingSitemaps)?[...checkpoint.pendingSitemaps].sort():checkpoint.pendingSitemapCount,checkpoint.reviewedSitemaps?.length??checkpoint.reviewedSitemapCount,checkpoint.discoveryComplete]);
 }
+function deltaAdvanced(delta){return !!delta&&Object.entries(delta).some(([key,value])=>/(?:Added|Removed)$/.test(key)&&Array.isArray(value)&&value.length>0);}
 function setScanControls(running){
   $('#start-button').disabled=running;
   $$('#scan-form input,#scan-form textarea,#scan-form select').forEach(input=>{input.disabled=running;});
@@ -1121,11 +1237,20 @@ async function executeBatch(payload){
   state.jobId=null;state.job={state:'running',phase:'starting',progress:{}};renderProgress();
   if(state.mode==='hosted'){
     const controller=new AbortController();state.hostedController=controller;if(state.stopRequested)controller.abort();
-    const {runHostedCheck}=await import('./runner.js');
-    const report=await runHostedCheck(payload,{signal:controller.signal,onProgress:progress=>{state.job={state:'running',phase:progress.phase,progress};renderProgress();}});
-    state.hostedController=null;return {report,cancelled:controller.signal.aborted,jobId:null};
+    const runner=await(hostedRunnerPromise??=import('./runner.js'));
+    if(!payload.baseline&&!state.crawlRuntime){
+      state.crawlRuntime=runner.createHostedCrawlSession(payload.current,payload.continuation);
+      const session=state.crawlRuntime;state.runtimeExport=()=>runner.exportHostedCrawlCheckpoint(session);
+    }
+    try{
+      // A resumed/imported checkpoint is normalized once into a new snapshot.
+      // Later automatic batches use deltas against that exact saved baseline.
+      const checkpointMode=state.crawlRuntime?!state.runtimeProgress&&payload.continuation?'full':'delta':undefined;
+      const report=await runner.runHostedCheck(state.crawlRuntime?{...payload,continuation:null}:payload,{signal:controller.signal,session:state.crawlRuntime||undefined,checkpointMode,onProgress:progress=>{state.job={state:'running',phase:progress.phase,progress};renderProgress();}});
+      state.runtimeProgress=progressOf(scanOf(report));return {report,cancelled:controller.signal.aborted,jobId:null};
+    }finally{state.hostedController=null;}
   }
-  const job=await apiRequest('jobs',{method:'POST',headers:{'Content-Type':'application/json','X-PageGate-Token':state.token},body:JSON.stringify(payload)});
+  const job=await apiRequest('jobs',{method:'POST',headers:{'Content-Type':'application/json','X-PageGate-Token':state.token},body:JSON.stringify(payload.baseline?payload:{...payload,checkpointMode:'delta'})});
   if(!job.id)throw new Error(t('requestFailed',{status:'invalid job'}));state.jobId=job.id;
   if(state.stopRequested)await apiRequest(`jobs/${encodeURIComponent(job.id)}/cancel`,{method:'POST',headers:{'Content-Type':'application/json','X-PageGate-Token':state.token},body:'{}'});
   let failures=0;
@@ -1134,7 +1259,8 @@ async function executeBatch(payload){
       const result=await apiRequest(`jobs/${encodeURIComponent(job.id)}`);failures=0;state.job=result;renderProgress();
       if(['done','cancelled','error'].includes(result.state)){
         if(!result.report)throw new Error(result.error||t('runFailed'));
-        return {report:result.report,cancelled:result.state==='cancelled',jobId:job.id,error:result.error};
+        if(result.crawlSession){state.runtimeProgress=progressOf(scanOf(result.report));state.runtimeExport=async()=>scanOf(await apiRequest(`jobs/${encodeURIComponent(job.id)}/export?format=json`))?.continuation;}
+        return {report:result.report,cancelled:result.state==='cancelled',jobId:job.id,error:result.error,crawlSession:result.crawlSession};
       }
     }catch(error){if(++failures>=3)throw error;}
     await new Promise(resolve=>setTimeout(resolve,800));
@@ -1143,36 +1269,73 @@ async function executeBatch(payload){
 }
 async function beginScan(initialPayload,automatic){
   if(state.running){notify(t('scanInProgress'),true);return;}
-  state.running=true;state.cancelling=false;state.stopRequested=false;state.autoRun=!!automatic;state.persistenceError=false;state.pauseReason='';state.pauseSessionId=initialPayload.continuation?.sessionId||null;state.activeConfig={...initialPayload.current};state.checkpoint=initialPayload.continuation||null;
+  if(state.pendingSave)await persistPendingSave();
+  if(state.running){notify(t('scanInProgress'),true);return;}
+  state.running=true;state.cancelling=false;state.stopRequested=false;state.autoRun=!!automatic;state.persistenceError=false;state.pauseReason='';state.pauseSessionId=initialPayload.continuation?.sessionId||null;state.activeConfig={...initialPayload.current};state.checkpoint=initialPayload.continuation||null;state.lastSavedCheckpoint=initialPayload.continuation||null;
+  state.crawlRuntime=null;state.runtimeExport=null;state.runtimeProgress=null;state.runtimeBaseCheckpoint=initialPayload.continuation||null;
+  state.findingsGeneration++;state.sessionFindings=null;state.coverageCheckpoint=null;state.coverageModelCache=null;state.crawlModelCache=null;state.pendingCheckpoint=null;
   $('#current-url').value=initialPayload.current.startUrl;$('#checkpoint-import-panel').hidden=true;setScanControls(true);renderHistory();setView('scan');
   let payload=initialPayload,lastSignature=checkpointSignature(payload.continuation),finished=false;
   try{
     while(true){
       const result=await executeBatch(payload),report=result.report,scan=scanOf(report);
       if(!validateReport(report))throw new Error(t('invalidReport'));
-      state.pauseSessionId=scan.continuation?.sessionId||null;state.job={...state.job,state:'saving',report};state.checkpoint=scan.continuation||state.checkpoint;setReport(report,{jobId:result.jobId});renderProgress();
+      state.pauseSessionId=progressOf(scan)?.sessionId||null;state.job={...state.job,state:'saving',report};state.checkpoint=progressOf(scan)||state.checkpoint;setReport(report,{jobId:result.jobId,render:false});renderProgress();
+      await new Promise(resolve=>setTimeout(resolve,0));
       try{
-        if(validCheckpoint(scan.continuation))await saveCrawlBatch(report,payload.current,automatic);
+        if(hasBatchCheckpoint(scan)){
+          state.pendingSave={report,config:payload.current,automatic,baseCheckpoint:state.runtimeBaseCheckpoint};
+          await persistPendingSave();
+        }
         else await rememberScan(report);
-      }catch(error){state.persistenceError=true;state.pauseReason=`${t('storageStop')}${error.message===t('storageBlocked')?' '+error.message:''}`;break;}
-      const checkpoint=scan.continuation,signature=checkpointSignature(checkpoint);
+      }catch(error){state.persistenceError=true;state.pauseReason=storageFailureMessage(error);break;}
+      renderHistory();
+      const checkpoint=progressOf(scan),signature=checkpointSignature(checkpoint);
       if(result.cancelled||state.stopRequested){state.pauseReason=t('sessionPause');break;}
       if(result.error){state.pauseReason=result.error;break;}
-      if(!automatic||!validCheckpoint(checkpoint)||!checkpoint.canContinue){finished=true;break;}
-      if(signature===lastSignature){state.pauseReason=t('sessionNoProgress');break;}
-      lastSignature=signature;payload={current:{...payload.current,startUrl:checkpoint.startUrl,basePath:checkpoint.basePath},baseline:null,continuation:checkpoint};
+      if(!automatic||!hasBatchCheckpoint(scan)||!checkpoint.canContinue){finished=true;break;}
+      if(signature===lastSignature&&!deltaAdvanced(scan.continuationDelta)){state.pauseReason=t('sessionNoProgress');break;}
+      lastSignature=signature;payload={current:{...payload.current,startUrl:checkpoint.startUrl,basePath:checkpoint.basePath},baseline:null,...(scan.continuationDelta||result.crawlSession?{checkpointMode:'delta',crawlSession:result.crawlSession}:{continuation:scan.continuation})};
       state.jobId=null;state.job={state:'running',phase:'starting',progress:{}};renderProgress();
       // Yield after committing the batch so Stop can be handled before the next request.
       await new Promise(resolve=>setTimeout(resolve,0));if(state.stopRequested){state.pauseReason=t('sessionPause');break;}
     }
     state.job={...state.job,state:state.stopRequested?'cancelled':finished?'done':'paused'};
-    if(state.report){const id=progressOf(currentScan())?.sessionId;if(id&&!state.persistenceError)await openSession(id,{latest:state.report});else{renderReport();setView('report');}}
+    if(state.report){
+      const id=progressOf(currentScan())?.sessionId;
+      try{if(id&&!state.persistenceError)await openSession(id,{latest:state.report});else{renderReport();setView('report');}}
+      catch(error){showInlineError('#scan-error',error.message||t('loadFailed'));}
+    }
     notify(state.persistenceError?t('storageStop'):state.pauseReason||t('scanDone'),state.persistenceError);
-  }catch(error){state.pauseReason=error.message||t('runFailed');state.job={...state.job,state:'error',error:state.pauseReason};showInlineError('#scan-error',state.pauseReason);if(state.report)renderReport();}
-  finally{state.running=false;state.cancelling=false;state.hostedController=null;setScanControls(false);renderHistory();renderProgress();if(state.report)renderReport();}
+  }catch(error){state.pauseReason=error.message||t('runFailed');state.job={...state.job,state:'error',error:state.pauseReason};showInlineError('#scan-error',state.pauseReason);}
+  finally{
+    state.running=false;state.cancelling=false;state.hostedController=null;setScanControls(false);
+    // Display errors must not strand the controls or imply an atomic save failed.
+    for(const render of [renderHistory,renderProgress,...(state.report?[renderReport]:[])])try{render();}catch(error){showInlineError('#scan-error',error.message||t('loadFailed'));}
+  }
+}
+async function retryCurrentSave(){
+  if(state.running)return;
+  const pending=state.pendingSave,report=pending?.report||state.report,scan=scanOf(report);if(!hasBatchCheckpoint(scan))return;
+  state.running=true;state.cancelling=false;state.stopRequested=false;state.job={state:'saving',report,progress:{}};setScanControls(true);renderProgress();
+  try{if(pending)await persistPendingSave();else await saveCrawlBatch(report,state.activeConfig||scan.config||{},state.autoRun);state.persistenceError=false;state.pauseReason=t('storageRetryDone');notify(state.pauseReason);}
+  catch(error){state.persistenceError=true;state.pauseReason=storageFailureMessage(error);notify(state.pauseReason,true);}
+  finally{state.running=false;state.cancelling=false;state.job={...state.job,state:'paused'};setScanControls(false);renderHistory();renderProgress();renderReport();}
 }
 async function latestCheckpoint(sessionId,fallback=null){
-  let saved;try{saved=(await databaseGet('crawlCheckpoints',sessionId))?.checkpoint;}catch{if(!validCheckpoint(fallback))throw new Error(t('resumeUnavailable'));}
+  let saved;
+  try{
+    const db=await openHistoryDb(),head=await readCheckpointHead(db,sessionId,state.storageOptions);
+    // During a live run the full identity set already exists in the crawler.
+    // Materialize it only here, when results/resume/export explicitly need it.
+    if(state.runtimeProgress?.sessionId===sessionId&&state.runtimeExport&&state.runtimeProgress.batch>=(head?.batch||0)&&state.runtimeProgress.batch>=(fallback?.batch||0)){
+      try{const current=await state.runtimeExport();if(validCheckpoint(current))return {...current,canContinue:hasRemaining(current)};}catch{}
+    }
+    saved=await readJournalCheckpoint(db,sessionId,state.storageOptions);
+  }catch{
+    if(state.runtimeProgress?.sessionId===sessionId&&state.runtimeExport){try{const current=await state.runtimeExport();if(validCheckpoint(current))fallback=current;}catch{}}
+    if(!validCheckpoint(fallback))throw new Error(t('resumeUnavailable'));
+  }
   const chosen=validCheckpoint(fallback)&&fallback.sessionId===sessionId&&(!validCheckpoint(saved)||fallback.batch>saved.batch)?fallback:saved;
   if(!validCheckpoint(chosen))throw new Error(t('resumeUnavailable'));
   return {...chosen,canContinue:hasRemaining(chosen)};
@@ -1185,7 +1348,8 @@ function restoreScanForm(config){
 }
 async function resumeSession(sessionId){
   if(state.running){notify(t('scanInProgress'),true);return;}
-  const current=currentScan(),fallback=current?.continuation?.sessionId===sessionId?current.continuation:state.importedCheckpoint?.checkpoint?.sessionId===sessionId?state.importedCheckpoint.checkpoint:null;
+  await persistPendingSave();
+  const current=currentScan(),currentProgress=progressOf(current),fallback=current?.continuation?.sessionId===sessionId?current.continuation:state.importedCheckpoint?.checkpoint?.sessionId===sessionId?state.importedCheckpoint.checkpoint:null;
   let metadata;try{metadata=await databaseGet('crawlSessions',sessionId);}catch{}
   const checkpoint=await latestCheckpoint(sessionId,fallback);
   if(!hasRemaining(checkpoint)){notify(t(checkpoint.discoveryComplete?'scanDone':'resumeNothingRemaining'),!checkpoint.discoveryComplete);return;}
@@ -1195,11 +1359,11 @@ async function resumeSession(sessionId){
     if(state.mode==='static'){renderConnectionNotice();notify(t(state.connectionState==='viewer'?'resumeViewerHint':'connectionRetryHint'),true);return;}
   }
   state.resumeConnectionSession=null;renderConnectionNotice();
-  const config={...(metadata?.config||(current?.continuation?.sessionId===sessionId?current.config:state.importedCheckpoint?.checkpoint?.sessionId===sessionId?state.importedCheckpoint.current:{})),startUrl:checkpoint.startUrl,basePath:checkpoint.basePath};restoreScanForm(config);
+  const config={...(metadata?.config||(currentProgress?.sessionId===sessionId?current.config:state.importedCheckpoint?.checkpoint?.sessionId===sessionId?state.importedCheckpoint.current:{})),startUrl:checkpoint.startUrl,basePath:checkpoint.basePath};restoreScanForm(config);
   const automatic=metadata?.autoContinue??true;$('#auto-continue').checked=automatic;updateScanBudget();
   const payload=readScanConfig();payload.baseline=null;payload.continuation=checkpoint;
   // An imported full report is saved first, before consuming its queue.
-  if(current?.continuation?.sessionId===sessionId&&(!metadata||current.continuation.batch>metadata.latestBatch))await saveCrawlBatch(state.report,payload.current,automatic);
+  if(hasBatchCheckpoint(current)&&currentProgress?.sessionId===sessionId&&(!metadata||currentProgress.batch>metadata.latestBatch))await saveCrawlBatch(state.report,payload.current,automatic);
   await beginScan(payload,automatic);
 }
 async function cancelScan(){
@@ -1217,7 +1381,7 @@ function renderProgress(){
   const progressUrl=p.url||scanOf(job.report)?.startUrl||(state.running?t('waitingPage'):'');
   const title=job.state==='saving'?t('batchSaving'):job.state==='done'?t('scanDone'):job.state==='cancelled'?t('scanCancelled'):job.state==='error'?t('scanFailed'):phase==='baseline'?t('scanBaseline'):phase==='starting'?t('scanStarting'):stage==='discovering'?t('discoveryWorking'):t('scanCurrent');
   const count=value=>Number.isInteger(value)&&value>=0?number(value):'—';
-  panel.innerHTML=`<div class="progress-heading">${state.running?'<span class="spinner"></span>':`<span class="pill ${job.state==='error'?'error':job.state==='cancelled'?'warning':'success'}">${icon(job.state==='error'?'alert':job.state==='cancelled'?'clock':'check')}</span>`}<div><h2>${escapeHtml(title)}</h2><p>${escapeHtml(job.state==='cancelled'?t('cancelledHint'):job.state==='done'?t('scanDone'):t('progressScopeHint'))}</p></div>${state.running?`<button class="button danger small" type="button" data-cancel ${state.cancelling?'disabled':''}>${icon('stop')}${escapeHtml(t(state.cancelling?'cancelling':'cancelCheck'))}</button>`:job.report?`<button class="button secondary small" type="button" data-view="report">${escapeHtml(t('viewResults'))}</button>`:''}</div><div class="progress-stats discovery-progress-stats"><div><strong>${count(p.discoveredPages)}</strong><span>${escapeHtml(t('progressDiscovered'))}</span></div><div><strong>${count(p.auditedPages)}</strong><span>${escapeHtml(t('progressAudited'))}</span></div><div><strong>${count(p.checks)}</strong><span>${escapeHtml(t('progressRequests'))}</span></div></div>${state.running?`<div class="discovery-progress-stage"><span>${icon(stage==='discovering'?'search':'file')}${escapeHtml(t(stage==='discovering'?'discoveryStage':'auditStage'))}</span><span>${escapeHtml(t('progressSitemaps'))}: <b>${count(p.sitemapsRead)}</b></span></div>`:''}${progressUrl?`<div class="progress-url">${escapeHtml(progressUrl)}</div>`:''}${job.error?`<p class="progress-note">${escapeHtml(job.error)}</p>`:''}${state.running&&state.checkpoint?`<p class="progress-note">${escapeHtml(t('sessionProgressSaving',{n:number((state.checkpoint.batch||0)+(job.state==='saving'?0:1)),audited:number(p.cumulativeAuditedPages??state.checkpoint.counts?.audited??0),pending:number(p.pendingPages??state.checkpoint.counts?.pending??0)}))}</p>`:''}${state.running?'<div class="progress-indicator"></div>':''}`;
+  panel.innerHTML=`<div class="progress-heading">${state.running?'<span class="spinner"></span>':`<span class="pill ${job.state==='error'?'error':job.state==='cancelled'?'warning':'success'}">${icon(job.state==='error'?'alert':job.state==='cancelled'?'clock':'check')}</span>`}<div><h2>${escapeHtml(title)}</h2><p>${escapeHtml(job.state==='saving'?t(state.stopRequested?'stoppingSaveHint':'savingHint'):job.state==='cancelled'?t('cancelledHint'):job.state==='done'?t('scanDone'):t('progressScopeHint'))}</p></div>${state.running?`<button class="button danger small" type="button" data-cancel ${state.cancelling?'disabled':''}>${icon('stop')}${escapeHtml(t(state.cancelling?'cancelling':'cancelCheck'))}</button>`:job.report?`<button class="button secondary small" type="button" data-view="report">${escapeHtml(t('viewResults'))}</button>`:''}</div><div class="progress-stats discovery-progress-stats"><div><strong>${count(p.discoveredPages)}</strong><span>${escapeHtml(t('progressDiscovered'))}</span></div><div><strong>${count(p.auditedPages)}</strong><span>${escapeHtml(t('progressAudited'))}</span></div><div><strong>${count(p.checks)}</strong><span>${escapeHtml(t('progressRequests'))}</span></div></div>${state.running?`<div class="discovery-progress-stage"><span>${icon(stage==='discovering'?'search':'file')}${escapeHtml(t(stage==='discovering'?'discoveryStage':'auditStage'))}</span><span>${escapeHtml(t('progressSitemaps'))}: <b>${count(p.sitemapsRead)}</b></span></div>`:''}${progressUrl?`<div class="progress-url">${escapeHtml(progressUrl)}</div>`:''}${job.error?`<p class="progress-note">${escapeHtml(job.error)}</p>`:''}${state.running&&state.checkpoint?`<p class="progress-note">${escapeHtml(t('sessionProgressSaving',{n:number((state.checkpoint.batch||0)+(job.state==='saving'?0:1)),audited:number(p.cumulativeAuditedPages??state.checkpoint.counts?.audited??0),pending:number(p.pendingPages??state.checkpoint.counts?.pending??0)}))}</p>`:''}${state.running?'<div class="progress-indicator"></div>':''}`;
 }
 
 function markdownSafe(value){return String(value??'').replace(/([\\`*_{}\[\]<>])/g,'\\$1').replace(/\r?\n/g,' ');}
@@ -1265,6 +1429,7 @@ function fixBrief(entry,{includeCoverage=true}={}){
 }
 function makeMarkdown(){
   const scan=currentScan(),v=verdict();let text=`# ${t('htmlExportTitle')}\n\n**${markdownSafe(v.title)}**\n\n${markdownSafe(v.description)}\n\n${t('current')}: ${markdownSafe(scan.startUrl)}\n`;
+  if(sessionView()&&sessionWindowNote())text+=`\n**${sessionWindowNote()}**\n\n${t('sessionWindowHint')}\n`;
   if(baselineOf(state.report))text+=`${t('baseline')}: ${markdownSafe(baselineOf(state.report).startUrl)}\n`;
   text+=`${t('briefGenerated')}: ${markdownSafe(scan.finishedAt||scan.startedAt)}\n\n## ${t('briefCoverage')}\n\n${hasIncompleteCoverage()?t('briefIncomplete'):t('briefComplete')}\n\n- ${t(sessionView()?'cumulativeAudited':'pagesChecked')}: ${sessionView()?(sessionFor(scan)?.counts||progressOf(scan)?.counts)?.audited||0:scan.coverage.pagesFetched}\n- ${t('destinations')}: ${sessionView()?[...state.sessionFindings.batches.values()].reduce((sum,item)=>sum+item.coverage.checksPerformed,0):scan.coverage.checksPerformed}\n- ${t('unverified')}: ${sessionView()?sessionFindingStats().unverified:scan.coverage.unverified}\n\n${t('coverageDisclaimer')}\n`;
   if(state.isDemo)text+=`\n> ${t('demoLabel')} ${t('demoExtra')}\n`;
@@ -1286,7 +1451,7 @@ function sessionCoverageMarkdown(){
 }
 function sessionCoverageHtml(){
   const stats=sessionFindingStats(),scan=currentScan(),progress=progressOf(scan),counts=sessionFor(scan)?.counts||progress?.counts||{};
-  return `<section><h2>${escapeHtml(t('sessionTotalCoverage'))}</h2><p>${escapeHtml(t('sessionAllHint'))}</p><dl><dt>${escapeHtml(t('cumulativeAudited'))}</dt><dd>${number(counts.audited||0)}</dd><dt>${escapeHtml(t('cumulativeKnown'))}</dt><dd>${number(counts.known||0)}</dd><dt>${escapeHtml(t('cumulativePending'))}</dt><dd>${number(counts.pending||0)}</dd><dt>${escapeHtml(t('sessionAllErrors'))}</dt><dd>${number(stats.errors)}</dd><dt>${escapeHtml(t('sessionAllMetric'))}</dt><dd>${number(stats.improvements)}</dd></dl><p>${escapeHtml(t('sessionAllLoaded',{saved:number(stats.saved),total:number(stats.total)}))}</p>${stats.missing?`<p><b>${escapeHtml(t('sessionMissingEvidence',{missing:number(stats.missing)}))}</b></p>`:''}<p>${escapeHtml(t('batchCurrentOnly'))}</p></section>`;
+  return `<section><h2>${escapeHtml(t('sessionTotalCoverage'))}</h2><p>${escapeHtml(t('sessionAllHint'))}</p>${sessionWindowNote()?`<p><b>${escapeHtml(sessionWindowNote())}</b></p><p>${escapeHtml(t('sessionWindowHint'))}</p>`:''}<dl><dt>${escapeHtml(t('cumulativeAudited'))}</dt><dd>${number(counts.audited||0)}</dd><dt>${escapeHtml(t('cumulativeKnown'))}</dt><dd>${number(counts.known||0)}</dd><dt>${escapeHtml(t('cumulativePending'))}</dt><dd>${number(counts.pending||0)}</dd><dt>${escapeHtml(t('sessionAllErrors'))}</dt><dd>${number(stats.errors)}</dd><dt>${escapeHtml(t('sessionAllMetric'))}</dt><dd>${number(stats.improvements)}</dd></dl><p>${escapeHtml(t('sessionAllLoaded',{saved:number(stats.saved),total:number(stats.total)}))}</p>${stats.missing?`<p><b>${escapeHtml(t('sessionMissingEvidence',{missing:number(stats.missing)}))}</b></p>`:''}<p>${escapeHtml(t('batchCurrentOnly'))}</p></section>`;
 }
 function makeHtml(){
   const scan=currentScan(),v=verdict();const groups=reportGroups().map(group=>`<section><h2>${escapeHtml(t(group.group==='all'?'allIssues':group.group))} <small>${number(group.findings.length)}</small></h2>${group.findings.length?group.findings.map((f,index)=>{const entry=group.entries?.[index]||{finding:f,scan:group.scan,group:group.group,index},check=checkFor(entry);return `<article><span class="badge">${escapeHtml(isImprovement(f)?priorityLabel(f):severityLabel(f.severity))} · ${escapeHtml(f.rule)}${entry.batch?' · '+escapeHtml(t('sessionEvidenceBatch',{n:number(entry.batch)})):''}</span><h3>${escapeHtml(findingTitle(f))}</h3><p>${escapeHtml(findingDetail(entry))}</p>${originalDetail(entry)}<dl><dt>${escapeHtml(findingTargetLabel(f))}</dt><dd>${urlLink(f.targetUrl,f.targetUrl)}</dd><dt>HTTP</dt><dd>${escapeHtml(check?.status??t('statusUnknown'))}</dd></dl>${check?.reason?`<p>${escapeHtml(t('responseReason'))}: ${escapeHtml(check.reason)}</p>`:''}${renderRedirects(check)}<div class="fix"><b>${escapeHtml(t('suggestedFix'))}</b><p>${escapeHtml(findingFix(f))}</p>${guidanceLink(f)}</div>${['resolved','notRechecked'].includes(group.group)?`<p>${escapeHtml(t('historicalEvidence'))}</p>`:''}${evidenceFor(entry).map(ref=>`<h4>${escapeHtml(t('sourceEvidence'))}</h4><p>${urlLink(ref.sourceUrl,ref.sourceUrl)} · ${escapeHtml(Number.isFinite(ref.line)&&ref.line>0?t('line',{n:ref.line}):t('noSourceLine'))}</p><pre><code>${escapeHtml(ref.snippet)}</code></pre>`).join('')}</article>`;}).join(''):`<p>${escapeHtml(t('noFindings'))}</p>`}</section>`).join('');
@@ -1298,8 +1463,9 @@ async function exportReport(format){
   $('#export-menu').open=false;if(!state.report){notify(t('noExport'),true);return;}
   const extension=format==='markdown'?'md':format;
   try{
-    if(state.mode==='local'&&state.exportJobId&&format!=='json'&&!sessionView()){const response=await fetch(`./api/jobs/${encodeURIComponent(state.exportJobId)}/export?format=${encodeURIComponent(format)}&lang=${encodeURIComponent(state.lang)}`);if(!response.ok)throw new Error(t('downloadError'));saveBlob(await response.blob(),`pagegate-report.${extension}`);}
-    else{const value=format==='json'?JSON.stringify(await portableReport(),null,2):format==='markdown'?makeMarkdown():makeHtml();if(format==='json'&&new Blob([value]).size>MAX_IMPORT_BYTES)throw new Error(t('tooLarge'));const type=format==='json'?'application/json':format==='markdown'?'text/markdown':'text/html';saveBlob(new Blob([value],{type:`${type};charset=utf-8`}),`pagegate-report.${extension}`);}
+    if(format==='json')saveBlob(await portableJsonBlob(),`pagegate-report.${extension}`);
+    else if(state.mode==='local'&&state.exportJobId&&!sessionView()){const response=await fetch(`./api/jobs/${encodeURIComponent(state.exportJobId)}/export?format=${encodeURIComponent(format)}&lang=${encodeURIComponent(state.lang)}`);if(!response.ok)throw new Error(t('downloadError'));saveBlob(await response.blob(),`pagegate-report.${extension}`);}
+    else{const value=format==='markdown'?makeMarkdown():makeHtml(),type=format==='markdown'?'text/markdown':'text/html';saveBlob(new Blob([value],{type:`${type};charset=utf-8`}),`pagegate-report.${extension}`);}
     notify(t('downloaded'));
   }catch(error){notify(error.message||t('downloadError'),true);}
 }
@@ -1307,7 +1473,12 @@ async function exportReport(format){
 document.addEventListener('click',async event=>{
   const button=event.target.closest('button,[data-view]');
   if(!button)return;
+  if(state.running&&['data-session-all','data-session-window','data-session-jump','data-problem-session','data-session-open','data-session-view-batch','data-history-open','data-load-example','data-reload-example','data-import'].some(name=>button.hasAttribute(name))){notify(t('sessionOpenDuringScan'));return;}
   if(button.hasAttribute('data-retry-connection')){await detectLocalMode();return;}
+  if(button.hasAttribute('data-retry-save')){await retryCurrentSave();return;}
+  if(button.hasAttribute('data-export-current')){await exportCurrentBatch();return;}
+  if(button.hasAttribute('data-session-window')){try{await openSession(button.dataset.sessionWindow,{offset:Number(button.dataset.offset)});}catch(error){notify(error.message,true);}return;}
+  if(button.hasAttribute('data-session-jump')){try{const id=button.dataset.sessionJump,session=state.sessions.find(item=>item.id===id),batch=Number($('#session-window-batch').value),items=[...(session?.batches||[])].sort((a,b)=>a.batch-b.batch),index=items.findIndex(item=>item.batch===batch);if(index<0)throw new Error(t('sessionRangeUnavailable'));await openSession(id,{offset:Math.floor(index/SESSION_WINDOW_SIZE)*SESSION_WINDOW_SIZE});}catch(error){notify(error.message,true);}return;}
   if(button.hasAttribute('data-view')){setView(button.dataset.view);return;}
   if(button.hasAttribute('data-problem-session')){try{await openSavedBatch(button.dataset.problemSession,document.getElementById(button.dataset.problemSelect).value);$('#report-workbench').scrollIntoView({behavior:'smooth',block:'start'});}catch(error){notify(error.message,true);}return;}
   if(button.hasAttribute('data-session-all')){try{await openSession(button.dataset.sessionAll);}catch(error){notify(error.message,true);}return;}
@@ -1394,7 +1565,7 @@ async function detectLocalMode(){
         if(response.ok&&response.headers.get('content-type')?.includes('application/json')){
           const result=await response.json();
           if(result.mode==='hosted'||result.mode==='local'&&typeof result.token==='string'){
-            state.mode=result.mode;state.token=result.token||null;$('#version-label').textContent=result.version||'0.6.3';
+            state.mode=result.mode;state.token=result.token||null;$('#version-label').textContent=result.version||'0.6.5';
             for(const [key,id] of [['maxPages','max-pages'],['maxChecks','max-checks']]){const limit=result.limits?.[key];if(Number.isInteger(limit)&&limit>0){$(`#${id}`).max=String(limit);$(`#${id}`).value=String(Math.min(Number($(`#${id}`).value),limit));}}
             connected=true;break;
           }

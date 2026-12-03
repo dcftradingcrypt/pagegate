@@ -17,33 +17,51 @@ export function validateContinuation(value, current = null) {
   if (!value || typeof value !== 'object' || value.version !== 1) throw new Error('Unsupported crawl continuation.');
   if (typeof value.sessionId !== 'string' || !/^[A-Za-z\d_-]{1,100}$/u.test(value.sessionId) || !Number.isInteger(value.batch) || value.batch < 1) throw new Error('The continuation session or batch is invalid.');
   const startUrl = normalizeHttpUrl(value.startUrl), origin = new URL(normalizeHttpUrl(value.origin)).origin, basePath = scopePath(value.basePath);
-  const inScope = url => { const u = new URL(url); return u.origin === origin && (u.pathname.startsWith(basePath) || u.pathname === basePath.slice(0, -1)); };
-  const urls = (input, label, sitemap = false) => {
-    if (!Array.isArray(input) || input.length > SCAN_LIMITS.knownUrls) throw new Error(`Invalid ${label} in the continuation.`);
-    return [...new Set(input.map(value => {
-      if (typeof value !== 'string' || value.length > 32768) throw new Error(`Invalid ${label} URL in the continuation.`);
-      const url = normalizeHttpUrl(value);
-      if (sitemap ? new URL(url).origin !== origin : !inScope(url)) throw new Error(`A ${label} URL is outside the continued crawl scope.`);
-      return url;
-    }))];
+  const inScope = url => url.origin === origin && (url.pathname.startsWith(basePath) || url.pathname === basePath.slice(0, -1));
+  // Large saved crawls can contain hundreds of thousands of URLs. Normalize
+  // and check each URL with one parse, without map/filter copies of the queue.
+  // Always validate again on input: callers can modify a returned checkpoint.
+  const parsedUrl = (value, label) => {
+    if (typeof value !== 'string' || value.length > 32768) throw new Error(`Invalid ${label} URL in the continuation.`);
+    const url = new URL(value);
+    if (!['http:', 'https:'].includes(url.protocol)) throw new TypeError('Only HTTP and HTTPS URLs are supported.');
+    if (url.username || url.password) throw new TypeError('URLs containing credentials are not supported.');
+    url.hash = '';
+    return url;
   };
-  const audited = urls(value.audited, 'audited'), auditedSet = new Set(audited);
+  const urls = (input, label, sitemap = false, omit = null) => {
+    if (!Array.isArray(input) || input.length > SCAN_LIMITS.knownUrls) throw new Error(`Invalid ${label} in the continuation.`);
+    const result = new Set();
+    for (const value of input) {
+      const url = parsedUrl(value, label);
+      if (sitemap ? url.origin !== origin : !inScope(url)) throw new Error(`A ${label} URL is outside the continued crawl scope.`);
+      if (!omit?.(url.href)) result.add(url.href);
+    }
+    return result;
+  };
+  const audited = urls(value.audited, 'audited');
   if (!Array.isArray(value.processedOther) || value.processedOther.length > SCAN_LIMITS.knownUrls) throw new Error('Invalid processed URLs in the continuation.');
   const processed = new Map();
   for (const item of value.processedOther) {
     if (!item || !OTHER_STATES.has(item.state) || typeof item.url !== 'string' || typeof item.reason !== 'string' || item.reason.length > 32768) throw new Error('Invalid processed URL in the continuation.');
-    const url = normalizeHttpUrl(item.url);
+    const parsed = parsedUrl(item.url, 'processed'), url = parsed.href;
     // The original entry can redirect to the effective origin and then return
     // an unreadable or oversized HTML body. Retain that entry's actual result.
-    if (!inScope(url) && url !== startUrl) throw new Error('A processed URL is outside the continued crawl scope.');
-    if (!auditedSet.has(url)) processed.set(url, { url, state: item.state, reason: item.reason });
+    if (!inScope(parsed) && url !== startUrl) throw new Error('A processed URL is outside the continued crawl scope.');
+    if (!audited.has(url)) processed.set(url, { url, state: item.state, reason: item.reason });
   }
-  const pending = urls(value.pending, 'pending').filter(url => !auditedSet.has(url) && !processed.has(url));
-  const reviewedSitemaps = urls(value.reviewedSitemaps, 'reviewed sitemap', true), reviewed = new Set(reviewedSitemaps);
-  const pendingSitemaps = urls(value.pendingSitemaps, 'pending sitemap', true).filter(url => !reviewed.has(url));
+  // A resource response is an HTTP check, not permission to crawl its HTML.
+  // Older checkpoints did not retain this distinction; keep their pending
+  // URLs as page candidates rather than guessing a role from a file suffix.
+  const checkedResources = urls(value.checkedResources ?? [], 'checked resource', false, url => audited.has(url) || processed.has(url));
+  const pending = urls(value.pending, 'pending', false, url => audited.has(url) || processed.has(url) || checkedResources.has(url));
+  const pendingResources = urls(value.pendingResources ?? [], 'pending resource');
+  for (const url of pendingResources) if (!pending.has(url)) throw new Error('A pending resource is absent from the continued crawl queue.');
+  const reviewedSitemaps = urls(value.reviewedSitemaps, 'reviewed sitemap', true);
+  const pendingSitemaps = urls(value.pendingSitemaps, 'pending sitemap', true, url => reviewedSitemaps.has(url));
   if (!Array.isArray(value.discoveryIssues) || value.discoveryIssues.length > 10000 || value.discoveryIssues.some(issue => typeof issue !== 'string' || issue.length > 32768)) throw new Error('Invalid discovery limitations in the continuation.');
   if (typeof value.discoveryComplete !== 'boolean' || typeof value.canContinue !== 'boolean') throw new Error('Invalid continuation state.');
-  if (audited.length + processed.size + pending.length > SCAN_LIMITS.knownUrls) throw new Error('The continuation contains too many page URLs.');
+  if (audited.size + processed.size + pending.size + checkedResources.size > SCAN_LIMITS.knownUrls) throw new Error('The continuation contains too many page URLs.');
   if (current) {
     if (normalizeHttpUrl(current.startUrl) !== startUrl || (current.basePath !== undefined && scopePath(current.basePath) !== basePath)) throw new Error('Continue with the same starting URL and crawl path, or start a new scan.');
   }
@@ -53,13 +71,13 @@ export function validateContinuation(value, current = null) {
   const discoveryIssues = [...new Set(value.discoveryIssues)].filter(issue => !issue.startsWith('Continuation stopped because this batch made no progress.'));
   return {
     version: 1, sessionId: value.sessionId, batch: value.batch, startUrl, origin, basePath,
-    audited, processedOther: [...processed.values()], pending, pendingSitemaps, reviewedSitemaps,
-    discoveryComplete: value.discoveryComplete && !pending.length && !pendingSitemaps.length && !discoveryIssues.length,
+    audited: [...audited], processedOther: [...processed.values()], pending: [...pending], pendingResources: [...pendingResources], checkedResources: [...checkedResources], pendingSitemaps: [...pendingSitemaps], reviewedSitemaps: [...reviewedSitemaps],
+    discoveryComplete: value.discoveryComplete && !pending.size && !pendingSitemaps.size && !discoveryIssues.length,
     discoveryIssues,
-    counts: { audited: audited.length, processedOther: processed.size, pending: pending.length, known: audited.length + processed.size + pending.length },
+    counts: { audited: audited.size, processedOther: processed.size, pending: pending.size, ...(checkedResources.size ? { checkedResources: checkedResources.size } : {}), known: audited.size + processed.size + pending.size + checkedResources.size },
     // A saved queue remains manually resumable. Automatic runners separately
     // compare progress and stop after a batch that did not advance.
-    canContinue: Boolean(pending.length || pendingSitemaps.length),
+    canContinue: Boolean(pending.size || pendingSitemaps.size),
   };
 }
 

@@ -5,7 +5,7 @@ const labels = {
   group: {
     pending: ['Waiting for inspection', '検査の続き待ち'],
     review: ['Check or action needed', '確認・対応が必要'],
-    outside: ['Outside scope or not HTML', '対象外・HTML以外'],
+    outside: ['Outside HTML inspection', 'HTML検査の対象外'],
     unknown: ['Reason needs investigation', '理由を要確認'],
     audited: ['HTML and SEO inspected', 'HTML・SEO確認済み'],
   },
@@ -56,6 +56,7 @@ export function diagnoseCoverage(row, { check = null, page = null, lang = 'en', 
   const resume = ['Use Resume remaining pages. If this old report has no resume record, start a new inspection from this URL.', '「続きから再開」で残りを調べます。再開用の記録がない古い結果は、このURLから検査し直してください。'];
 
   if (row.state === 'audited') return make('audited', 'audited', 'none', 'none', ['HTML and SEO inspected', 'HTML・SEOを確認済み'], ['The returned HTML was read and its supported SEO settings were checked.', '取得したHTMLを読み、このツールが対応するSEOの設定を確認しました。'], ['Review any findings listed for this page. This status alone does not mean the page has no issues.', 'このページに付いた指摘を確認してください。「確認済み」だけで問題がないと判断する表示ではありません。']);
+  if (row.state === 'checked-resource') return make('checked-resource', 'outside', 'unknown', 'investigate', ['Resource HTTP check completed', 'ファイルなどのURLの通信を確認済み'], ['This URL was checked as a resource. Its HTTP response was checked, but its HTML was not parsed and its SEO settings were not inspected. This role does not establish the response content type.', '画像やスクリプトなどのURLとして通信を確認しました。HTMLの解析やSEOの検査はしていません。この扱いだけでは、実際に返された内容の種類は分かりません。'], ['Review the recorded response and any link or asset findings. A resource can return HTML instead of the expected file; HTTP success alone does not establish that it works correctly.', '通信結果と、リンク・ファイルに付いた指摘を確認してください。本来のファイルの代わりにHTMLが返る場合もあり、HTTP成功だけでは正常に使えるとは判断できません。']);
   if (row.state === 'redirect-alias' || code === 'redirect-alias' || code.startsWith('audited as ')) return make('redirect-alias', 'outside', 'none', 'none', ['The redirected page was already inspected', '転送先のページは確認済み'], ['This URL leads to a final page already inspected in the saved crawl.', 'このURLの転送先は、保存済みの巡回ですでに検査しています。'], ['No second HTML inspection is needed. Review the final URL if the redirect destination is unexpected.', '同じページを重ねて検査する必要はありません。転送先が意図と違う場合だけ、最終URLを確認してください。']);
 
   // A missing fallback sitemap is optional; a missing explicitly declared one
@@ -79,6 +80,17 @@ export function diagnoseCoverage(row, { check = null, page = null, lang = 'en', 
     'sitemap-document-limit': [['Sitemap discovery paused at its document limit', 'サイトマップの読取数の上限に達しました'], ['The current batch stopped reading sitemap documents at its configured limit.', '今回分で読み込めるサイトマップの数に達し、残りの読取を保留しました。']],
     'sitemap-url-limit': [['Sitemap discovery paused at its URL limit', 'サイトマップから見つけるURL数の上限に達しました'], ['The current batch reached its limit for newly discovered sitemap URLs.', '今回分で新しく見つけられるURLの数に達し、残りの発見処理を保留しました。']],
   };
+  if (row.state === 'unvisited' && row.role === 'resource') {
+    const stops = {
+      cancelled: ['The inspection was stopped before this resource check finished. ', 'このURLの通信確認が終わる前に検査を中断しました。'],
+      'check-limit': ['The batch reached its URL-check limit. ', '今回分のURL確認の上限に達しました。'],
+      'page-limit': ['The batch stopped at its page limit, leaving this resource check queued. ', '今回分のページ数の上限で区切り、このURLの通信確認が残っています。'],
+      'reference-limit': ['The batch reached its saved-evidence limit. ', '今回保存できる検査情報の上限に達しました。'],
+      'report-size-limit': ['The batch reached its saved-evidence limit. ', '今回保存できる検査情報の上限に達しました。'],
+    };
+    const stop = Object.hasOwn(stops, code) ? stops[code] : ['', ''];
+    return make(`pending-resource${code ? `:${code}` : ''}`, 'pending', 'you', 'resume', ['Resource URL awaiting an HTTP check', 'ファイルなどのURLの通信確認待ち'], [stop[0] + 'This URL is queued as a resource for an HTTP response check, not for HTML parsing or SEO inspection.', stop[1] + '画像やスクリプトなどのURLとして、通信結果を確認する予定です。HTMLの解析やSEOの検査を待っているURLではありません。'], ['Resume the saved crawl to check this resource response. Review any link or asset findings after the check completes.', '保存した続きから再開して、このURLの通信結果を確認します。完了したら、リンク・ファイルに付いた指摘を確認してください。']);
+  }
   if (Object.hasOwn(pending, code)) return make(code, 'pending', 'you', 'resume', ...pending[code], resume);
   if (code === 'reference-limit' || code === 'report-size-limit') {
     if (row.state === 'unvisited' || row.state === 'skipped') return make(code, 'pending', 'you', 'resume', ['The batch reached its evidence limit', '今回保存できる検査情報の上限に達しました'], ['The batch paused to keep saved evidence within its size limit. This URL remains queued.', '保存する検査情報が今回分の上限に達したため区切りました。このURLは検査待ちに残っています。'], resume);

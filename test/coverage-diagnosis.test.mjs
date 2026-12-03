@@ -38,6 +38,38 @@ test('pending work offers continuation without inventing a stopping reason or cl
   for (const reason of ['cancelled', 'page-limit', 'check-limit', 'sitemap-document-limit', 'sitemap-url-limit']) assert.equal(ja(reason, { state: 'unvisited' }).action, 'resume');
 });
 
+test('checked resources remain outside HTML inspection even when the response is successful HTML', () => {
+  const resource = row(null, { state: 'checked-resource', role: 'resource', status: 200, contentType: 'text/html' });
+  for (const lang of ['en', 'ja']) {
+    const diagnosis = diagnoseCoverage(resource, { lang });
+    assert.equal(diagnosis.id, 'checked-resource');
+    assert.equal(diagnosis.group, 'outside');
+    assert.equal(diagnosis.evidence.status, 200);
+    assert.equal(diagnosis.evidence.contentType, 'text/html');
+    assert.match(diagnosis.reason, lang === 'ja' ? /HTMLの解析やSEOの検査はしていません/ : /HTML was not parsed.*SEO.*not inspected/);
+    assert.match(diagnosis.nextStep, lang === 'ja' ? /代わりにHTML/ : /return HTML/);
+  }
+  const summary = summarizeCoverage([resource]);
+  assert.equal(summary.counts.outside, 1);
+  assert.equal(summary.counts.audited, 0);
+  assert.equal(summary.notAudited, 1);
+});
+
+test('resource queue explanations retain the recorded stopping reason without promising an HTML audit', () => {
+  for (const reason of [null, 'cancelled', 'check-limit', 'page-limit', 'report-size-limit']) {
+    const diagnosis = ja(reason, { state: 'unvisited', role: 'resource' });
+    assert.equal(diagnosis.group, 'pending');
+    assert.equal(diagnosis.action, 'resume');
+    assert.equal(diagnosis.evidence.reason, reason);
+    assert.match(diagnosis.reason, /通信結果を確認する予定/);
+    assert.match(diagnosis.reason, /HTMLの解析やSEOの検査を待っているURLではありません/);
+    assert.match(diagnosis.nextStep, /通信結果/);
+  }
+  const legacy = diagnoseCoverage({ url: 'https://example.com/image.webp', state: 'unvisited', reason: null });
+  assert.equal(legacy.id, 'not-visited', 'A filename cannot restore a missing resource role from an old report.');
+  assert.equal(diagnoseCoverage({ url: 'https://example.com/image.webp', state: 'audited' }).group, 'audited', 'An explicitly inspected page can have any filename.');
+});
+
 test('batch evidence limits are resumable while an oversized single page needs a different inspection', () => {
   for (const reason of ['reference-limit', 'report-size-limit']) {
     const deferred = ja(reason, { state: 'unvisited' });

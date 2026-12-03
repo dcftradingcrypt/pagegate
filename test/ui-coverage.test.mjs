@@ -276,7 +276,7 @@ test('rendered actions resume queued URLs and start a fresh single-URL check for
   await ui.call('saveCrawlBatch', scan, config, true);
   await ui.call('openSession', 'coverage-actions');
   await ui.click({ 'data-open-coverage': '' });
-  const originalCheckpoint = JSON.stringify((await ui.call('databaseGet', 'crawlCheckpoints', 'coverage-actions')).checkpoint);
+  const originalCheckpoint = JSON.stringify((await ui.call('latestCheckpoint', 'coverage-actions')));
   ui.run('beginScan = async (payload, automatic) => { globalThis.__started = {payload, automatic}; };');
 
   await ui.click({ 'data-coverage-filter': 'group:pending' });
@@ -303,7 +303,7 @@ test('rendered actions resume queued URLs and start a fresh single-URL check for
   assert.equal(retry.payload.baseline, null);
   assert.equal(retry.automatic, false);
   assert.equal(ui.node('#auto-continue').checked, false);
-  assert.equal(JSON.stringify((await ui.call('databaseGet', 'crawlCheckpoints', 'coverage-actions')).checkpoint), originalCheckpoint, 'the original crawl remains resumable after requesting an individual recheck');
+  assert.equal(JSON.stringify((await ui.call('latestCheckpoint', 'coverage-actions'))), originalCheckpoint, 'the original crawl remains resumable after requesting an individual recheck');
   assert.ok(await ui.call('databaseGet', 'crawlBatches', ['coverage-actions', 1]));
 });
 

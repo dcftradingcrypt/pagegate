@@ -12,10 +12,16 @@ let html = await readFile(path.join(out, 'index.html'), 'utf8');
 if (!html.includes('PageGate')) throw new Error('Missing app entry');
 // A new HTML deployment must not reuse an older cached translation/controller.
 let app = await readFile(path.join(out, 'app.js'), 'utf8');
-for (const name of ['coverage-diagnosis.js', 'crawl-details.js']) {
-  const bytes = await readFile(path.join(out, name));
+const sharedNames = ['coverage-diagnosis.js', 'crawl-details.js', 'session-store.js', 'checkpoint-journal.js'];
+const sharedVersions = new Map();
+for (const name of sharedNames) {
+  let content = await readFile(path.join(out, name), 'utf8');
+  for (const [dependency, versioned] of sharedVersions) content = content.replaceAll(`'./${dependency}'`, `'./${versioned}'`).replaceAll(`"./${dependency}"`, `"./${versioned}"`);
+  const bytes = Buffer.from(content);
   const versioned = `${path.basename(name, '.js')}.${createHash('sha256').update(bytes).digest('hex').slice(0, 12)}.js`;
-  await rename(path.join(out, name), path.join(out, versioned));
+  await writeFile(path.join(out, versioned), bytes);
+  await rm(path.join(out, name));
+  sharedVersions.set(name, versioned);
   app = app.replaceAll(`'./${name}'`, `'./${versioned}'`).replaceAll(`"./${name}"`, `"./${versioned}"`);
 }
 await writeFile(path.join(out, 'app.js'), app);

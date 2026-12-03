@@ -136,6 +136,82 @@ test('latest continuation states do not rewrite older response observations', ()
   assert.equal(inspectCrawlUrl(report, target).currentState, 'unvisited');
 });
 
+test('typed checkpoint resources appear in the URL inventory without inventing HTML or response evidence', () => {
+  const report = scan(), checked = origin + '/resource-endpoint', queued = origin + '/another-resource';
+  report.continuation = { audited: [], pending: [queued], processedOther: [], checkedResources: [checked], pendingResources: [queued] };
+  const rows = new Map(crawlDetailRows(report).map(row => [row.url, row]));
+  assert.equal(rows.get(checked).state, 'checked-resource');
+  assert.equal(rows.get(checked).role, 'resource');
+  assert.equal(rows.get(checked).observed, false, 'A checkpoint does not contain a saved response body.');
+  assert.equal(rows.get(queued).state, 'unvisited');
+  assert.equal(rows.get(queued).role, 'resource');
+  const detail = inspectCrawlUrl(report, checked);
+  assert.equal(detail.found, true);
+  assert.equal(detail.currentState, 'checked-resource');
+  assert.equal(detail.recordedState, 'unknown');
+  assert.equal(gate(detail, 'html').status, 'info');
+  assert.equal(gate(detail, 'response').status, 'unknown');
+  assert.equal(detail.indexing.noindex, null);
+  const pending = inspectCrawlUrl(report, queued);
+  assert.equal(pending.currentRole, 'resource');
+  assert.match(gate(pending, 'discovery').detail, /HTTP-only resource check/);
+  assert.match(gate(pending, 'html').summary, /without an HTML or SEO inspection/);
+  const legacy = scan();
+  legacy.continuation = { audited: [], pending: [origin + '/image.webp'], processedOther: [] };
+  assert.equal(inspectCrawlUrl(legacy, origin + '/image.webp').currentRole, 'page', 'Missing legacy intent cannot be guessed from the extension.');
+});
+
+test('batch resource diagnostics retain HTML fallback evidence and never turn it into a successful HTML audit', () => {
+  const report = scan(), resource = origin + '/script-endpoint';
+  report.discovery.resources = [{ url: resource, state: 'checked-resource', role: 'resource', reason: null, sources: ['continuation'] }];
+  report.checks = [{ requestedUrl: resource, finalUrl: resource, status: 200, contentType: 'text/html', outcome: 'ok', reason: null, redirectChain: [], xRobotsTag: [] }];
+  report.references = [{ sourceUrl: origin + '/referring-page', targetUrl: resource, tag: 'script', attribute: 'src', line: 5 }];
+  // A saved batch keeps only its own resource observations, even when a full
+  // checkpoint contains a much larger resource history and waiting queue.
+  report.continuation = {
+    audited: [], processedOther: [], checkedResources: [resource, ...Array.from({ length: 1000 }, (_, index) => origin + '/old-resource-' + index)],
+    pending: [origin + '/queued-resource'], pendingResources: [origin + '/queued-resource'],
+  };
+  const detail = inspectCrawlUrl(report, resource);
+  assert.equal(detail.currentState, 'checked-resource');
+  assert.equal(detail.recordedState, 'checked-resource');
+  assert.equal(gate(detail, 'response').status, 'pass');
+  assert.equal(gate(detail, 'html').status, 'info');
+  assert.doesNotMatch(gate(detail, 'html').summary, /not an HTML page/);
+  assert.match(gate(detail, 'html').detail, /successful text\/html response/);
+  assert.equal(detail.indexing.complete, false);
+  assert.equal(detail.indexing.noindex, null);
+  const compact = compactCrawlDetails(report);
+  assert.equal(validCrawlDiagnostics(compact), true);
+  assert.equal(compact.discovery.resources.length, 1);
+  assert.equal(compact.discovery.resources[0].role, 'resource');
+  assert.equal(compact.discovery.resources[0].sourceUrls[0].attribute, 'src');
+  assert.equal(JSON.stringify(compact).includes('old-resource-'), false);
+  assert.equal(JSON.stringify(compact).includes('queued-resource'), false);
+  const restored = { ...scan(), crawlDiagnostics: JSON.parse(JSON.stringify(compact)) };
+  assert.equal(crawlDetailRows(restored)[0].state, 'checked-resource');
+  assert.equal(inspectCrawlUrl(restored, resource).check.contentType, 'text/html');
+  assert.equal(gate(inspectCrawlUrl(restored, resource), 'html').status, 'info');
+  assert.equal(validateReport(restored), restored);
+  for (const output of [renderHtml(restored), renderMarkdown(restored)]) assert.match(output, /without an HTML or SEO inspection/);
+  assert.equal(validCrawlDiagnostics({ ...compact, discovery: { ...compact.discovery, resources: [{ url: resource, role: 'resource', state: 'audited' }] } }), false);
+});
+
+test('a later resource checkpoint keeps the older pending state and response separate', () => {
+  const report = scan(), resource = origin + '/deferred-resource';
+  report.discovery.resources = [{ url: resource, state: 'unvisited', role: 'resource', reason: 'check-limit', sources: ['link'] }];
+  report.checks = [{ requestedUrl: resource, finalUrl: null, status: null, contentType: null, outcome: 'unverified', reason: 'check-limit', redirectChain: [] }];
+  report.continuation = { audited: [], pending: [], processedOther: [], checkedResources: [resource], pendingResources: [] };
+  const detail = inspectCrawlUrl(report, resource);
+  assert.equal(detail.currentState, 'checked-resource');
+  assert.equal(detail.recordedState, 'unvisited');
+  assert.equal(detail.currentStateDiffers, true);
+  assert.equal(detail.check.status, null);
+  assert.equal(gate(detail, 'response').status, 'warning');
+  assert.equal(gate(detail, 'html').status, 'info');
+  assert.equal(compactCrawlDetails(report).discovery.resources, undefined, 'An earlier unvisited resource row must not become terminal evidence through the latest checkpoint.');
+});
+
 test('malformed, omitted and untested redirect-hop robots evidence cannot become a green permission', () => {
   const malformed = scan(); addPage(malformed); malformed.checks[0].robots = [{}];
   assert.equal(gate(inspectCrawlUrl(malformed, target), 'robots').status, 'unknown');

@@ -266,8 +266,9 @@ test('URL-check budgets include sitemap requests and prioritize pages over earli
   assert.equal(hits.filter((path) => path !== '/robots.txt').length, 3);
   assert.ok(hits.includes('/first-page'));
   assert.equal(hits.includes('/asset.png'), false);
-  assert.equal(scan.discovery.counts.pagesUnvisited, 3);
+  assert.equal(scan.discovery.counts.pagesUnvisited, 2, 'the deferred image remains a resource check, not an HTML page candidate');
   assert.ok(scan.continuation.pending.includes(`${origin}/asset.png`));
+  assert.deepEqual(scan.continuation.pendingResources, [`${origin}/asset.png`]);
   assert.ok(scan.discovery.pages.filter((page) => page.state === 'unvisited').every((page) => page.reason === 'check-limit'));
 });
 

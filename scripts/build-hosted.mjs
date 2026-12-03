@@ -40,9 +40,12 @@ export async function buildHostedAssets() {
   const runnerName = `/runner.${digest(runner)}.js`;
   assets[runnerName] = assets['/runner.js'];
   assets['/app.js'].body = assets['/app.js'].body.replaceAll("'./runner.js'", `'./${runnerName.slice(1)}'`).replaceAll('"./runner.js"', `"./${runnerName.slice(1)}"`);
-  for (const name of ['coverage-diagnosis.js', 'crawl-details.js']) {
+  const sharedVersions = new Map();
+  for (const name of ['coverage-diagnosis.js', 'crawl-details.js', 'session-store.js', 'checkpoint-journal.js']) {
+    for (const [dependency, versioned] of sharedVersions) assets[`/${name}`].body = assets[`/${name}`].body.replaceAll(`'./${dependency}'`, `'./${versioned}'`).replaceAll(`"./${dependency}"`, `"./${versioned}"`);
     const versioned = `${path.basename(name, '.js')}.${digest(assets[`/${name}`].body)}.js`;
     assets[`/${versioned}`] = assets[`/${name}`];
+    sharedVersions.set(name, versioned);
     assets['/app.js'].body = assets['/app.js'].body.replaceAll(`'./${name}'`, `'./${versioned}'`).replaceAll(`"./${name}"`, `"./${versioned}"`);
   }
   for (const name of ['app.js', 'styles.css']) {

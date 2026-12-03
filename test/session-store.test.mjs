@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { IDBFactory } from 'fake-indexeddb';
+import { HISTORY_DATABASE_VERSION, openCrawlDatabase, readCrawlRecord, storageTransaction } from '../web/session-store.js';
+
+const deadline = { timeoutMs: 20 };
+
+test('a stalled database open rejects instead of leaving saving forever; a late connection closes', async () => {
+  const request = {};
+  let closed = 0;
+  const opened = openCrawlDatabase({ open: () => request }, deadline);
+  await assert.rejects(opened, error => error.code === 'PAGEGATE_STORAGE_TIMEOUT');
+  request.result = { close() { closed++; } };
+  request.onsuccess();
+  assert.equal(closed, 1);
+});
+
+test('a timed-out open aborts a late upgrade without creating stores', async () => {
+  const request = {};
+  let aborted = 0;
+  const opened = openCrawlDatabase({ open: () => request }, deadline);
+  await assert.rejects(opened, error => error.code === 'PAGEGATE_STORAGE_TIMEOUT');
+  request.transaction = { abort() { aborted++; } };
+  request.result = { createObjectStore() { throw new Error('Late upgrade must not mutate the schema'); } };
+  request.onupgradeneeded();
+  assert.equal(aborted, 1);
+});
+
+test('blocked opens reject clearly and close their late connection', async () => {
+  const request = {};
+  let closed = 0;
+  const opened = openCrawlDatabase({ open: () => request }, { blockedMessage: 'Close another PageGate tab.' });
+  request.onblocked();
+  await assert.rejects(opened, error => error.code === 'PAGEGATE_STORAGE_BLOCKED' && error.message === 'Close another PageGate tab.');
+  request.result = { close() { closed++; } };
+  request.onsuccess();
+  assert.equal(closed, 1);
+});
+
+test('v3 upgrade adds journal stores without rewriting v2 checkpoints or saved reports', async () => {
+  const factory = new IDBFactory();
+  const first = await new Promise((resolve, reject) => {
+    const request = factory.open('pagegate-history', 2);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      db.createObjectStore('checks', { keyPath: 'id' });
+      db.createObjectStore('crawlSessions', { keyPath: 'id' }).createIndex('updatedAt', 'updatedAt');
+      db.createObjectStore('crawlCheckpoints', { keyPath: 'id' });
+      db.createObjectStore('crawlBatches', { keyPath: ['sessionId', 'batch'] });
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  await storageTransaction(first, ['checks', 'crawlCheckpoints', 'crawlSessions', 'crawlBatches'], 'readwrite', tx => {
+    tx.objectStore('checks').put({ id: 'legacy', report: { findings: ['original evidence'] } });
+    tx.objectStore('crawlCheckpoints').put({ id: 'existing', checkpoint: { batch: 2567 } });
+    tx.objectStore('crawlSessions').put({ id: 'existing', latestBatch: 2567, updatedAt: '2026-12-03' });
+    tx.objectStore('crawlBatches').put({ sessionId: 'existing', batch: 1, report: { findings: ['first batch evidence'] } });
+  });
+  first.close();
+  const reopened = await openCrawlDatabase(factory);
+  assert.equal(reopened.version, HISTORY_DATABASE_VERSION);
+  assert.equal(reopened.version, 3);
+  assert.deepEqual(Array.from(reopened.objectStoreNames), ['checks', 'crawlBatchMetadata', 'crawlBatches', 'crawlCheckpointBases', 'crawlCheckpointDeltas', 'crawlCheckpointHeads', 'crawlCheckpoints', 'crawlSessions']);
+  assert.deepEqual(Array.from(reopened.transaction('crawlBatchMetadata').objectStore('crawlBatchMetadata').indexNames), ['sessionId']);
+  assert.deepEqual((await readCrawlRecord(reopened, 'checks', 'legacy')).report.findings, ['original evidence']);
+  assert.equal((await readCrawlRecord(reopened, 'crawlCheckpoints', 'existing')).checkpoint.batch, 2567);
+  assert.equal((await readCrawlRecord(reopened, 'crawlSessions', 'existing')).latestBatch, 2567);
+  assert.deepEqual((await readCrawlRecord(reopened, 'crawlBatches', ['existing', 1])).report.findings, ['first batch evidence']);
+  assert.equal(await readCrawlRecord(reopened, 'crawlCheckpointHeads', 'existing'), undefined);
+  reopened.close();
+});
+
+test('a failed report write rolls back checkpoint and session metadata atomically', async () => {
+  const db = await openCrawlDatabase(new IDBFactory());
+  await storageTransaction(db, ['crawlCheckpoints', 'crawlSessions', 'crawlBatches'], 'readwrite', tx => {
+    tx.objectStore('crawlCheckpoints').put({ id: 'saved', batch: 2567 });
+    tx.objectStore('crawlSessions').put({ id: 'saved', latestBatch: 2567 });
+    tx.objectStore('crawlBatches').add({ sessionId: 'saved', batch: 2567, report: 'saved evidence' });
+  });
+  await assert.rejects(storageTransaction(db, ['crawlCheckpoints', 'crawlSessions', 'crawlBatches'], 'readwrite', tx => {
+    tx.objectStore('crawlCheckpoints').put({ id: 'saved', batch: 2568 });
+    tx.objectStore('crawlSessions').put({ id: 'saved', latestBatch: 2568 });
+    // The report cannot be inserted, simulating an IDB request failure after
+    // the other writes succeeded but before the transaction committed.
+    tx.objectStore('crawlBatches').add({ sessionId: 'saved', batch: 2567, report: 'duplicate' });
+  }));
+  assert.equal((await readCrawlRecord(db, 'crawlCheckpoints', 'saved')).batch, 2567);
+  assert.equal((await readCrawlRecord(db, 'crawlSessions', 'saved')).latestBatch, 2567);
+  assert.equal((await readCrawlRecord(db, 'crawlBatches', ['saved', 2567])).report, 'saved evidence');
+  db.close();
+});
+
+test('exceptions in a storage request callback abort every pending write', async () => {
+  const db = await openCrawlDatabase(new IDBFactory());
+  await assert.rejects(storageTransaction(db, ['crawlCheckpoints', 'crawlSessions'], 'readwrite', (tx, { guard }) => {
+    tx.objectStore('crawlCheckpoints').put({ id: 'partial', batch: 2568 });
+    const request = tx.objectStore('crawlSessions').get('partial');
+    request.onsuccess = guard(() => { throw new Error('Could not prepare session metadata'); });
+  }), /Could not prepare session metadata/);
+  assert.equal(await readCrawlRecord(db, 'crawlCheckpoints', 'partial'), undefined);
+  db.close();
+});
+
+test('a stalled transaction aborts before rejecting and ignores late work', async () => {
+  let aborted = 0, lateWork = 0, handler;
+  const tx = { abort() { aborted++; } };
+  const saved = storageTransaction({ transaction: () => tx }, 'crawlBatches', 'readwrite', (transaction, { guard }) => {
+    handler = guard(() => { lateWork++; });
+  }, deadline);
+  await assert.rejects(saved, error => error.code === 'PAGEGATE_STORAGE_TIMEOUT');
+  assert.equal(aborted, 1, 'retry cannot leave the previous transaction eligible to commit');
+  handler();
+  tx.oncomplete();
+  assert.equal(lateWork, 0);
+});
+
+test('cancel while saving aborts all writes and leaves the earlier checkpoint available', async () => {
+  const db = await openCrawlDatabase(new IDBFactory());
+  await storageTransaction(db, 'crawlCheckpoints', 'readwrite', tx => {
+    tx.objectStore('crawlCheckpoints').put({ id: 'resume', batch: 2567 });
+  });
+  const controller = new AbortController();
+  const saved = storageTransaction(db, 'crawlCheckpoints', 'readwrite', tx => {
+    tx.objectStore('crawlCheckpoints').put({ id: 'resume', batch: 2568 });
+  }, { signal: controller.signal });
+  controller.abort();
+  await assert.rejects(saved, error => error.name === 'AbortError');
+  assert.equal((await readCrawlRecord(db, 'crawlCheckpoints', 'resume')).batch, 2567);
+  db.close();
+});
+
+test('an already cancelled save never creates a write transaction', async () => {
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(storageTransaction({ transaction() { assert.fail('Already cancelled'); } }, 'crawlBatches', 'readwrite', () => {}, { signal: controller.signal }), error => error.name === 'AbortError');
+});
+
+test('save only resolves after the complete transaction commits, not request success', async () => {
+  let controls, resolved = false;
+  const tx = { abort() {} };
+  const saved = storageTransaction({ transaction: () => tx }, 'crawlBatches', 'readwrite', (transaction, work) => { controls = work; });
+  saved.then(() => { resolved = true; });
+  controls.setResult({ batch: 2567 });
+  await Promise.resolve();
+  assert.equal(resolved, false);
+  tx.oncomplete();
+  assert.deepEqual(await saved, { batch: 2567 });
+});
+
+test('a cancelled read never hangs waiting for a successful request', async () => {
+  const controller = new AbortController();
+  let aborted = 0;
+  const tx = { abort() { aborted++; }, objectStore: () => ({ get: () => ({}) }) };
+  const read = readCrawlRecord({ transaction: () => tx }, 'crawlCheckpoints', 'resume', { signal: controller.signal });
+  controller.abort();
+  await assert.rejects(read, error => error.name === 'AbortError');
+  assert.equal(aborted, 1);
+});

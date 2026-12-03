@@ -162,7 +162,7 @@ test('a failed scanner connection keeps the saved queue and allows an explicit r
   assert.equal(ui.context.__resumed, undefined);
   assert.equal(ui.call('entriesForFilter').length, 19);
   assert.match(ui.node('#connection-notice').innerHTML, /data-retry-connection/);
-  assert.equal((await ui.call('databaseGet', 'crawlCheckpoints', 'reconnect')).checkpoint.batch, 2);
+  assert.equal((await ui.call('latestCheckpoint', 'reconnect')).batch, 2);
   online = true;
   await ui.call('detectLocalMode');
   assert.equal(ui.state.mode, 'hosted');
@@ -187,5 +187,5 @@ test('importing a portable copy never replaces richer saved batch evidence', asy
   await ui.call('importReport', structuredClone(portable));
   const saved = await ui.call('databaseGet', 'crawlBatches', ['rich-original', 1]);
   assert.ok(saved.report.references.some(r => r.id === 'additional-original-reference'));
-  assert.equal((await ui.call('databaseGet', 'crawlCheckpoints', 'rich-original')).checkpoint.batch, 2);
+  assert.equal((await ui.call('latestCheckpoint', 'rich-original')).batch, 2);
 });

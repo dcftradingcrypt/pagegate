@@ -4,12 +4,18 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { runCheck } from './run.mjs';
+import { createCrawlSession, exportCrawlCheckpoint, getCrawlSessionProgress } from './crawler.mjs';
 import { validateConfig } from './config.mjs';
 import { SCAN_LIMITS } from './limits.mjs';
 import { validateReport, renderHtml, renderMarkdown, VERSION } from './report.mjs';
 const webRoot=path.resolve(fileURLToPath(new URL('../web/',import.meta.url)));
 const mime={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.ico':'image/x-icon'};
 const tokenMatches=(a,b)=>typeof a==='string'&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
+// Frontiers can contain hundreds of thousands of URLs. Keep a small number of
+// reusable runtimes; persisted browser checkpoints remain the durable source.
+const MAX_CRAWL_SESSIONS=2;
+const configKey=config=>JSON.stringify({...config,basePath:undefined,seedUrls:config.seedUrls??[],criticalLinks:config.criticalLinks??[]});
+const normalizedScope=(value,startUrl)=>{if(value.startsWith('//'))throw new Error('basePath must be a site-relative path beginning with one /.');const pathname=new URL(value,startUrl).pathname;return pathname.endsWith('/')?pathname:`${pathname}/`;};
 async function readJson(req) {
   let size=0; const chunks=[];
   for await (const chunk of req) { size+=chunk.length; if(size>100*1024*1024) throw new Error('Request exceeds 100 MiB. Export a smaller scope or compare large reports with the CLI.'); chunks.push(chunk); }
@@ -18,7 +24,7 @@ async function readJson(req) {
 export async function startServer({port=4390,host='127.0.0.1',portFallback=false}={}) {
   if(host!=='127.0.0.1') throw new Error('The local app binds to 127.0.0.1 only.');
   if(!Number.isInteger(Number(port))||Number(port)<0||Number(port)>65535) throw new Error('Invalid local port.');
-  const token=randomBytes(32).toString('hex'), jobs=new Map();
+  const token=randomBytes(32).toString('hex'), jobs=new Map(), crawlSessions=new Map();
   let actualPort=Number(port);
   const server=http.createServer(async(req,res)=>{
     const send=(code,data,headers={})=>{res.writeHead(code,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers});res.end(typeof data==='string'?data:JSON.stringify(data));};
@@ -34,13 +40,51 @@ export async function startServer({port=4390,host='127.0.0.1',portFallback=false
           if([...jobs.values()].some(j=>j.state==='running')) return send(409,{error:'A check is already running. Wait for it or cancel it first.'});
           const body=await readJson(req), current=validateConfig(body.current);
           const baseline=body.baseline ? (body.baseline.kind ? validateReport(body.baseline) : validateConfig(body.baseline)) : null;
+          if(body.checkpointMode!==undefined&&!['full','delta'].includes(body.checkpointMode)) return send(400,{error:'checkpointMode must be full or delta.'});
+          const incremental=body.checkpointMode==='delta';
+          if(body.crawlSession&&!incremental) return send(400,{error:'A crawlSession requires checkpointMode delta.'});
+          if(incremental&&baseline) return send(400,{error:'An incremental crawl cannot also use a comparison baseline.'});
+          // Reading the body yields. Recheck before reserving the runtime so two
+          // simultaneous POSTs cannot both start against the same frontier.
+          if([...jobs.values()].some(j=>j.state==='running')) return send(409,{error:'A check is already running. Wait for it or cancel it first.'});
+          let crawl=null;
+          if(incremental) {
+            if(body.crawlSession) {
+              if(body.continuation!=null) return send(400,{error:'Use either a crawlSession or a continuation, not both.'});
+              const requested=body.crawlSession;
+              if(typeof requested!=='object'||typeof requested.id!=='string'||!Number.isInteger(requested.batch)||requested.batch<0) return send(400,{error:'A crawlSession needs its id and exact completed batch.'});
+              crawl=crawlSessions.get(requested.id);
+              if(!crawl) return send(409,{error:'The crawl session is no longer available. Resume from the saved browser checkpoint.'});
+              if(crawl.busy||requested.batch!==crawl.batch) return send(409,{error:'The crawl session has already advanced or is still running. Use the latest completed batch.'});
+              if(configKey(current)!==crawl.configKey||(current.basePath!==undefined&&normalizedScope(current.basePath,current.startUrl)!==crawl.basePath)) return send(409,{error:'The crawl configuration or scope changed. Resume from a saved checkpoint with the intended settings.'});
+            } else {
+              const runtime=createCrawlSession(current,body.continuation??null), progress=getCrawlSessionProgress(runtime);
+              crawl={id:randomBytes(16).toString('hex'),runtime,configKey:configKey(current),basePath:progress.basePath,batch:progress.batch,busy:false};
+              while(crawlSessions.size>=MAX_CRAWL_SESSIONS) crawlSessions.delete(crawlSessions.keys().next().value);
+            }
+            // Map order tracks recent use, including a resumed existing crawl.
+            crawlSessions.delete(crawl.id);crawlSessions.set(crawl.id,crawl);crawl.busy=true;
+          }
           // Completed batches are persisted by the browser before continuing.
           // Retain only the current/previous server result, not eight frontiers.
           while(jobs.size>=2) jobs.delete(jobs.keys().next().value);
           const id=randomBytes(10).toString('hex'), controller=new AbortController();
           const job={id,state:'running',phase:baseline?'baseline':'current',progress:{},report:null,error:null,controller};jobs.set(id,job);
-          send(202,{id});
-          runCheck({current,baseline,continuation:body.continuation??null},{signal:controller.signal,onProgress:event=>{job.phase=event.phase;job.progress=event;}}).then(report=>{job.report=report;job.state=controller.signal.aborted?'cancelled':'done';}).catch(error=>{job.state=controller.signal.aborted?'cancelled':'error';job.error=error.message;});
+          if(crawl) job.crawlSession={id:crawl.id,batch:crawl.batch};
+          send(202,{id,...(crawl?{crawlSession:job.crawlSession}:{})});
+          runCheck({current,baseline,continuation:crawl?null:body.continuation??null},{signal:controller.signal,...(crawl?{session:crawl.runtime,checkpointMode:body.continuation?'full':'delta'}:{}),onProgress:event=>{job.phase=event.phase;job.progress=event;}}).then(report=>{
+            if(crawl) {
+              const progress=getCrawlSessionProgress(crawl.runtime);
+              crawl.batch=progress.batch;crawl.basePath=progress.basePath;crawl.busy=false;
+              job.crawlSession={id:crawl.id,batch:crawl.batch};
+            }
+            job.report=report;job.state=controller.signal.aborted?'cancelled':'done';
+          }).catch(error=>{
+            // An exceptional exit may leave partial work in memory. Only the
+            // last successfully persisted checkpoint is safe to resume.
+            if(crawl){crawlSessions.delete(crawl.id);delete job.crawlSession;}
+            job.state=controller.signal.aborted?'cancelled':'error';job.error=error.message;
+          });
           return;
         }
         const match=pathname.match(/^\/api\/jobs\/([a-f0-9]+)(?:\/(cancel|export))?$/), job=match&&jobs.get(match[1]);
@@ -52,7 +96,17 @@ export async function startServer({port=4390,host='127.0.0.1',portFallback=false
           const format=url.searchParams.get('format')||'json', renderer={json:r=>JSON.stringify(r,null,2),html:r=>renderHtml(r,{lang}),markdown:r=>renderMarkdown(r,{lang})}[format];
           if(!renderer) return send(400,{error:'Use json, html, or markdown.'});
           const ext={json:'json',html:'html',markdown:'md'}[format];
-          return send(200,renderer(job.report),{'Content-Type':format==='json'?mime['.json']:format==='html'?mime['.html']:'text/markdown; charset=utf-8','Content-Disposition':`attachment; filename="pagegate-report.${ext}"`});
+          let report=job.report;
+          if(format==='json'&&job.crawlSession) {
+            const crawl=crawlSessions.get(job.crawlSession.id);
+            // A later runtime must never masquerade as an older batch's
+            // checkpoint. Historical exports retain their exact delta report.
+            if(crawl&&!crawl.busy&&crawl.batch===job.crawlSession.batch) {
+              report={...report,continuation:exportCrawlCheckpoint(crawl.runtime)};
+              delete report.continuationDelta;
+            }
+          }
+          return send(200,renderer(report),{'Content-Type':format==='json'?mime['.json']:format==='html'?mime['.html']:'text/markdown; charset=utf-8','Content-Disposition':`attachment; filename="pagegate-report.${ext}"`});
         }
         if(req.method==='GET'&&!match[2]) {const {controller:_,...publicJob}=job;return send(200,publicJob);}
         return send(405,{error:'Method not supported.'});
@@ -79,6 +133,6 @@ export async function startServer({port=4390,host='127.0.0.1',portFallback=false
     await listen(0);
   }
   actualPort=server.address().port;
-  const close=async()=>{for(const job of jobs.values()) job.controller.abort();await new Promise(resolve=>{server.close(resolve);server.closeIdleConnections();});};
+  const close=async()=>{for(const job of jobs.values()) job.controller.abort();crawlSessions.clear();await new Promise(resolve=>{server.close(resolve);server.closeIdleConnections();});};
   return {server,url:`http://${host}:${actualPort}/`,usedFallback:Number(port)!==0&&actualPort!==Number(port),close};
 }

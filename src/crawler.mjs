@@ -88,6 +88,165 @@ function normalizeConfig(input) {
   };
 }
 
+// A live crawl retains its identity sets once. Only mutations made by the
+// current batch are recorded; creating a journal entry never scans the full
+// saved frontier or the growing list of completed pages.
+class ChangingSet extends Set {
+  constructor(values = []) {
+    super(); this.added = new Set(); this.removed = new Set();
+    for (const value of values) Set.prototype.add.call(this, value);
+  }
+  add(value) {
+    if (!this.has(value)) {
+      super.add(value);
+      if (!this.removed.delete(value)) this.added.add(value);
+    }
+    return this;
+  }
+  delete(value) {
+    if (!super.delete(value)) return false;
+    if (!this.added.delete(value)) this.removed.add(value);
+    return true;
+  }
+  reset() { this.added.clear(); this.removed.clear(); }
+  rollback() {
+    for (const value of this.added) Set.prototype.delete.call(this, value);
+    for (const value of this.removed) Set.prototype.add.call(this, value);
+    this.reset();
+  }
+}
+
+class ChangingMap extends Map {
+  constructor(values, onChange) {
+    super(); this.changed = new Map(); this.onChange = onChange;
+    for (const [key, value] of values) { Map.prototype.set.call(this, key, value); onChange(undefined, value); }
+  }
+  set(key, value) {
+    if (!this.changed.has(key)) this.changed.set(key, this.get(key));
+    const previous = this.get(key);
+    super.set(key, value); this.onChange(previous, value);
+    return this;
+  }
+  delete(key) {
+    if (!this.has(key)) return false;
+    const previous = this.get(key);
+    if (!this.changed.has(key)) this.changed.set(key, previous);
+    super.delete(key); this.onChange(previous, undefined);
+    return true;
+  }
+  reset() { this.changed.clear(); }
+  rollback() {
+    for (const [key, previous] of this.changed) {
+      const current = this.get(key);
+      if (previous === undefined) Map.prototype.delete.call(this, key);
+      else Map.prototype.set.call(this, key, previous);
+      this.onChange(current, previous);
+    }
+    this.reset();
+  }
+}
+
+const liveSessions = new WeakMap();
+function sessionState(session) {
+  const state = liveSessions.get(session);
+  if (!state) throw new TypeError('Unknown crawl session. Create a live session before continuing it.');
+  return state;
+}
+
+/** Validate imported identities once and keep the mutable frontier private. */
+export function createCrawlSession(input, continuation = null) {
+  if (continuation && input?.basePath === undefined) input = { ...input, basePath: continuation.basePath };
+  const config = normalizeConfig(input);
+  const previous = continuation ? validateContinuation(continuation, config) : null;
+  const state = {
+    sessionId: previous?.sessionId ?? newSessionId(), batch: previous?.batch ?? 0,
+    startUrl: config.startUrl, origin: previous?.origin ?? new URL(config.startUrl).origin, basePath: config.basePath,
+    audited: new ChangingSet(previous?.audited), pending: new ChangingSet(previous?.pending),
+    pendingResources: new ChangingSet(previous?.pendingResources), checkedResources: new ChangingSet(previous?.checkedResources),
+    pendingSitemaps: new ChangingSet(previous?.pendingSitemaps), reviewedSitemaps: new ChangingSet(previous?.reviewedSitemaps),
+    discoveryIssues: new ChangingSet(previous?.discoveryIssues), unavailable: 0, nonHtml: 0, busy: false,
+  };
+  state.processedOther = new ChangingMap((previous?.processedOther ?? []).map(item => [item.url, item]), (before, after) => {
+    state.unavailable += Number(after?.state === 'unavailable') - Number(before?.state === 'unavailable');
+    state.nonHtml += Number(after?.state === 'not-html') - Number(before?.state === 'not-html');
+  });
+  state.collections = [state.audited, state.processedOther, state.pending, state.pendingResources, state.checkedResources, state.pendingSitemaps, state.reviewedSitemaps, state.discoveryIssues];
+  const handle = Object.freeze({});
+  liveSessions.set(handle, state);
+  return handle;
+}
+
+function sessionProgress(state) {
+  const counts = {
+    audited: state.audited.size, processedOther: state.processedOther.size, pending: state.pending.size,
+    ...(state.checkedResources.size ? { checkedResources: state.checkedResources.size } : {}),
+    known: state.audited.size + state.processedOther.size + state.pending.size + state.checkedResources.size,
+  };
+  return {
+    version: 1, sessionId: state.sessionId, batch: state.batch, startUrl: state.startUrl, origin: state.origin, basePath: state.basePath,
+    counts, canContinue: Boolean(state.pending.size || state.pendingSitemaps.size),
+    discoveryComplete: state.batch > 0 && !state.pending.size && !state.pendingSitemaps.size && !state.discoveryIssues.size,
+    unavailable: state.unavailable, nonHtml: state.nonHtml, pendingSitemapCount: state.pendingSitemaps.size, reviewedSitemapCount: state.reviewedSitemaps.size,
+    pendingResourceCount: state.pendingResources.size, checkedResourceCount: state.checkedResources.size,
+    discoveryIssues: [...state.discoveryIssues],
+  };
+}
+
+/** Compact status; no completed-page or remaining-frontier arrays are copied. */
+export function getCrawlSessionProgress(session) { return sessionProgress(sessionState(session)); }
+
+function fullCheckpoint(state) {
+  const { unavailable, nonHtml, pendingSitemapCount, reviewedSitemapCount, pendingResourceCount, checkedResourceCount, ...summary } = sessionProgress(state);
+  return {
+    ...summary, audited: [...state.audited], processedOther: [...state.processedOther.values()].map(item => ({ ...item })), pending: [...state.pending],
+    pendingResources: [...state.pendingResources], checkedResources: [...state.checkedResources],
+    pendingSitemaps: [...state.pendingSitemaps], reviewedSitemaps: [...state.reviewedSitemaps],
+  };
+}
+
+/** Materialize a portable checkpoint only at an explicit export boundary. */
+export function exportCrawlCheckpoint(session) {
+  const state = sessionState(session);
+  if (state.busy) throw new Error('Wait for the running batch before exporting its checkpoint.');
+  if (!state.batch) throw new Error('Run the first batch before exporting its checkpoint.');
+  return fullCheckpoint(state);
+}
+
+function checkpointDelta(state, baseBatch) {
+  const processedOtherAdded = [], processedOtherRemoved = [];
+  for (const [url, before] of state.processedOther.changed) {
+    const after = state.processedOther.get(url);
+    if (after) processedOtherAdded.push({ ...after });
+    if (before) processedOtherRemoved.push(url);
+  }
+  return {
+    kind: 'crawl-checkpoint-delta', version: 1, sessionId: state.sessionId, baseBatch, batch: state.batch,
+    startUrl: state.startUrl, origin: state.origin, basePath: state.basePath,
+    auditedAdded: [...state.audited.added], processedOtherAdded, processedOtherRemoved,
+    pendingAdded: [...state.pending.added], pendingRemoved: [...state.pending.removed],
+    pendingResourcesAdded: [...state.pendingResources.added], pendingResourcesRemoved: [...state.pendingResources.removed],
+    checkedResourcesAdded: [...state.checkedResources.added], checkedResourcesRemoved: [...state.checkedResources.removed],
+    pendingSitemapsAdded: [...state.pendingSitemaps.added], pendingSitemapsRemoved: [...state.pendingSitemaps.removed],
+    reviewedSitemapsAdded: [...state.reviewedSitemaps.added], discoveryIssuesAdded: [...state.discoveryIssues.added],
+    summary: sessionProgress(state),
+  };
+}
+
+function validateChangedIdentities(state, delta) {
+  if (delta.summary.counts.known > SCAN_LIMITS.knownUrls) throw new Error('The continuation contains too many page URLs.');
+  // Imported identities were already validated. Keep the same URL, scope and
+  // string-size safeguards for newly discovered identities without walking
+  // every old URL again. A resource-role addition may refer to an existing
+  // pending identity, so include that tiny subset in this validation view.
+  validateContinuation({
+    version: 1, sessionId: state.sessionId, batch: state.batch, startUrl: state.startUrl, origin: state.origin, basePath: state.basePath,
+    audited: delta.auditedAdded, processedOther: delta.processedOtherAdded,
+    pending: [...delta.pendingAdded, ...delta.pendingResourcesAdded], pendingResources: delta.pendingResourcesAdded, checkedResources: delta.checkedResourcesAdded,
+    pendingSitemaps: delta.pendingSitemapsAdded, reviewedSitemaps: delta.reviewedSitemapsAdded,
+    discoveryIssues: delta.discoveryIssuesAdded, discoveryComplete: false, canContinue: delta.summary.canContinue,
+  });
+}
+
 function skippedCheck(url, reason, outcome = 'skipped') {
   return { check: { requestedUrl: url, finalUrl: null, status: null, contentType: null, outcome, reason, redirectChain: [], readMode: 'html', requestCount: 0, cacheHits: 0, robots: [], robotsOmitted: 0 }, body: '', truncated: false };
 }
@@ -112,12 +271,33 @@ function evidenceSize(value, budget) {
 }
 
 /** A bounded, HTTP-only crawl. No browser, user cookies, or remote analysis APIs. */
-export async function scanSite(input, { signal, onProgress, continuation = null } = {}) {
-  if (continuation && input?.basePath === undefined) input = { ...input, basePath: continuation.basePath };
+export async function scanSite(input, { signal, onProgress, continuation = null, session = null, checkpointMode = 'full' } = {}) {
+  if (!['full', 'delta'].includes(checkpointMode)) throw new TypeError('checkpointMode must be full or delta.');
+  if (session && continuation) throw new TypeError('Use a live session or an imported continuation, not both.');
+  session ??= createCrawlSession(input, continuation);
+  const state = sessionState(session);
+  if (state.busy) throw new Error('This crawl session already has a running batch.');
+  if (input?.basePath === undefined && state.batch) input = { ...input, basePath: state.basePath };
   const config = normalizeConfig(input);
-  const previous = continuation ? validateContinuation(continuation, config) : null;
+  if (config.startUrl !== state.startUrl || config.basePath !== state.basePath) throw new Error('Continue with the same starting URL and crawl path, or start a new scan.');
+  const before = { batch: state.batch, origin: state.origin, basePath: state.basePath };
+  state.busy = true;
+  for (const collection of state.collections) collection.reset();
+  try {
+    return await scanBatch(input, config, state, { signal, onProgress, checkpointMode });
+  } catch (error) {
+    // A failed batch is not a committed journal entry. Preserve every identity
+    // so an explicit retry starts from the last completed checkpoint.
+    for (const collection of state.collections) collection.rollback();
+    Object.assign(state, before);
+    throw error;
+  } finally { state.busy = false; }
+}
+
+async function scanBatch(input, config, state, { signal, onProgress, checkpointMode }) {
+  const previous = sessionProgress(state);
   const startedAt = new Date().toISOString();
-  let effectiveOrigin = previous?.origin ?? new URL(config.startUrl).origin;
+  let effectiveOrigin = state.origin;
   const initialScope = { origin: effectiveOrigin, basePath: config.basePath };
   const checks = new Map();
   const pages = new Map();
@@ -127,7 +307,7 @@ export async function scanSite(input, { signal, onProgress, continuation = null 
   const releasedBodies = new WeakSet();
   const robotsCache = new Map();
   const crawlTrace = {
-    version: 1, product: 'PageGate', userAgent: 'PageGate/0.6.3', robots: [], robotsOmitted: 0, decisionsOmitted: 0,
+    version: 1, product: 'PageGate', userAgent: 'PageGate/0.6.5', robots: [], robotsOmitted: 0, decisionsOmitted: 0,
     limits: { ...ROBOTS_TRACE_LIMITS },
     crawlLimits: {
       references: SCAN_LIMITS.references, knownUrls: SCAN_LIMITS.knownUrls, evidenceBytes: BATCH_LIMITS.evidenceBytes,
@@ -136,18 +316,19 @@ export async function scanSite(input, { signal, onProgress, continuation = null 
   };
   let traceBytes = 0;
   const tasks = new Map();
-  const auditedUrls = new Set(previous?.audited ?? []);
-  const processedOther = new Map((previous?.processedOther ?? []).map(item => [item.url, item]));
-  const pendingPageUrls = new Set(previous?.pending ?? []);
-  const pendingSitemaps = new Set(previous?.pendingSitemaps ?? []);
-  const reviewedSitemaps = new Set(previous?.reviewedSitemaps ?? []);
-  const discoveryIssues = new Set(previous?.discoveryIssues ?? []);
-  const knownUrls = new Set([config.startUrl, ...auditedUrls, ...processedOther.keys(), ...pendingPageUrls]);
+  const auditedUrls = state.audited, processedOther = state.processedOther, pendingPageUrls = state.pending;
+  const pendingResources = state.pendingResources, checkedResources = state.checkedResources;
+  const pendingSitemaps = state.pendingSitemaps, reviewedSitemaps = state.reviewedSitemaps, discoveryIssues = state.discoveryIssues;
+  const batchOutsideUrls = new Set();
+  // Set iterators are lazy. A batch with a 300,000-URL saved queue creates
+  // tasks only for URLs it attempts, not 300,000 temporary task objects.
+  const previousFrontier = pendingPageUrls.values();
+  let frontierDone = !pendingPageUrls.size;
   const queues = [[], [], []];
   const queueHeads = [0, 0, 0];
   let queuedTasks = 0;
   const candidates = new Map();
-  const discovery = { version: 1, inventoryScope: 'batch', method: config.discoverSitemaps ? 'links+sitemaps' : 'links', status: 'complete', pages: [], sitemaps: [], excluded: [], counts: {}, notes: [] };
+  const discovery = { version: 1, inventoryScope: 'batch', method: config.discoverSitemaps ? 'links+sitemaps' : 'links', status: 'complete', pages: [], resources: [], sitemaps: [], excluded: [], counts: {}, notes: [] };
   let discoveryLimited = false;
   const discoveryNote = (message) => { if (!discovery.notes.includes(message)) discovery.notes.push(message); };
   const discoveryIssue = message => {
@@ -174,7 +355,7 @@ export async function scanSite(input, { signal, onProgress, continuation = null 
     // Observer errors must not corrupt a scan or leave its requests running.
     try { onProgress({ phase, pages: pages.size, checks: checks.size, checksPerformed,
       auditedPages, discoveredPages: candidates.size, sitemapsRead,
-      cumulativeAuditedPages: auditedUrls.size, cumulativeDiscoveredPages: auditedUrls.size + processedOther.size + pendingPageUrls.size, pendingPages: pendingPageUrls.size,
+      cumulativeAuditedPages: auditedUrls.size, cumulativeDiscoveredPages: auditedUrls.size + processedOther.size + pendingPageUrls.size + checkedResources.size, pendingPages: pendingPageUrls.size,
       ...extra }); } catch { /* observational callback */ }
   };
   const withinScope = (value) => {
@@ -297,28 +478,37 @@ export async function scanSite(input, { signal, onProgress, continuation = null 
     candidates.get(url).add(source);
   }
 
-  const wasProcessed = url => auditedUrls.has(url) || processedOther.has(url);
+  const wasProcessed = (url, asPage = true) => auditedUrls.has(url) || processedOther.has(url) || (!asPage && checkedResources.has(url));
+  function removePending(url) { pendingPageUrls.delete(url); pendingResources.delete(url); }
   function finishOther(url, state, reason) {
-    pendingPageUrls.delete(url);
+    removePending(url); checkedResources.delete(url);
     if (!auditedUrls.has(url)) processedOther.set(url, { url, state, reason });
+  }
+  function finishResource(url) {
+    removePending(url);
+    if (!auditedUrls.has(url) && !processedOther.has(url)) checkedResources.add(url);
   }
 
   function enqueue(value, asPage = false, source = 'link') {
     let url;
     try { url = normalizeHttpUrl(value); } catch { return; }
-    if (!knownUrls.has(url)) {
-      if (knownUrls.size >= SCAN_LIMITS.knownUrls) {
+    const scoped = withinScope(url);
+    const alreadyKnown = auditedUrls.has(url) || processedOther.has(url) || pendingPageUrls.has(url) || checkedResources.has(url) || batchOutsideUrls.has(url);
+    if (!alreadyKnown) {
+      if (auditedUrls.size + processedOther.size + pendingPageUrls.size + checkedResources.size + batchOutsideUrls.size >= SCAN_LIMITS.knownUrls) {
         discoveryIssue('The discovered-URL record limit was reached. Additional URLs were not retained or followed.');
         return;
       }
-      knownUrls.add(url);
+      if (!scoped) batchOutsideUrls.add(url);
     }
     if (new URL(url).origin !== effectiveOrigin && !config.checkExternal) { recordExternal(url); return; }
-    asPage = asPage && withinScope(url);
-    if (wasProcessed(url)) return;
+    asPage = scoped && (asPage || (pendingPageUrls.has(url) && !pendingResources.has(url)));
+    if (wasProcessed(url, asPage)) return;
     if (asPage) {
-      pendingPageUrls.add(url);
+      checkedResources.delete(url); pendingResources.delete(url); pendingPageUrls.add(url);
       if (source !== 'continuation') candidate(url, source);
+    } else if (scoped && !pendingPageUrls.has(url)) {
+      pendingPageUrls.add(url); pendingResources.add(url);
     }
     if (pages.has(url) || (tasks.has(url) && (!asPage || tasks.get(url).page))) return;
     const existing = tasks.get(url);
@@ -343,7 +533,7 @@ export async function scanSite(input, { signal, onProgress, continuation = null 
         const task = queue[queueHeads[priority]++];
         // Promotion leaves one stale entry in the old, lower-priority queue.
         if (task.started || task.done || task.priority !== priority) continue;
-        if (wasProcessed(task.url)) { task.done = true; queuedTasks--; if (!pages.has(task.url)) candidates.delete(task.url); continue; }
+        if (wasProcessed(task.url, task.page)) { task.done = true; queuedTasks--; if (!pages.has(task.url)) candidates.delete(task.url); continue; }
         task.started = true; queuedTasks--;
         if (queueHeads[priority] > 1024 && queueHeads[priority] * 2 > queue.length) {
           queue.splice(0, queueHeads[priority]); queueHeads[priority] = 0;
@@ -351,6 +541,22 @@ export async function scanSite(input, { signal, onProgress, continuation = null 
         return task;
       }
       queues[priority] = []; queueHeads[priority] = 0;
+      if (priority === 0 && !frontierDone) {
+        for (;;) {
+          const next = previousFrontier.next();
+          if (next.done) { frontierDone = true; break; }
+          const url = next.value;
+          // New discoveries already have batch-local tasks. Existing seeds
+          // can also have been queued or completed before this iterator gets
+          // to them. Neither needs another task.
+          if (pendingPageUrls.added.has(url) || tasks.has(url) || !pendingPageUrls.has(url)) continue;
+          const page = !pendingResources.has(url);
+          if (wasProcessed(url, page)) continue;
+          const task = { url, page, source: 'continuation', priority: 0, started: true, done: false };
+          tasks.set(url, task);
+          return task;
+        }
+      }
     }
     return null;
   }
@@ -362,7 +568,7 @@ export async function scanSite(input, { signal, onProgress, continuation = null 
     const html = HTML_TYPES.has(check.contentType);
     // Following an internal redirect checks its destination, but another site
     // or an excluded directory must not become a new crawl frontier.
-    if (url !== config.startUrl && successful && check.finalUrl && !withinScope(check.finalUrl)) {
+    if (successful && check.finalUrl && !withinScope(check.finalUrl)) {
       finishOther(url, 'unavailable', 'redirect-outside-scope'); return;
     }
     // An <a> can point to a video, image, PDF, or download. Charge the page
@@ -373,7 +579,7 @@ export async function scanSite(input, { signal, onProgress, continuation = null 
     if (['check-limit', 'cancelled'].includes(check.reason)) return;
     const finalUrl = check.finalUrl ?? url;
     if (successful && html && auditedUrls.has(finalUrl)) {
-      pendingPageUrls.delete(url); candidates.delete(url);
+      removePending(url); candidates.delete(url);
       if (url !== finalUrl) finishOther(url, 'redirect-alias', `Audited as ${finalUrl}`);
       return;
     }
@@ -420,9 +626,9 @@ export async function scanSite(input, { signal, onProgress, continuation = null 
     evidenceBytes += addedBytes;
     pages.set(url, page);
     for (const reference of retainedReferences) references.set(reference.id, reference);
-    pendingPageUrls.delete(url);
+    removePending(url);
     if (parseState === 'complete' && extracted.seo?.version === 1) {
-      auditedPages++; auditedUrls.add(finalUrl); pendingPageUrls.delete(finalUrl);
+      auditedPages++; auditedUrls.add(finalUrl); removePending(finalUrl); checkedResources.delete(finalUrl); processedOther.delete(finalUrl);
       if (url !== finalUrl) finishOther(url, 'redirect-alias', `Audited as ${finalUrl}`);
     } else finishOther(url, parseState === 'not-html' ? 'not-html' : 'unavailable', check.reason ?? (parseState === 'not-html' ? 'non-html' : parseState === 'truncated' ? 'body-limit' : 'html-unavailable'));
     for (const reference of retainedReferences) enqueue(reference.targetUrl, reference.kind === 'link');
@@ -431,8 +637,12 @@ export async function scanSite(input, { signal, onProgress, continuation = null 
 
   async function discoverSitemaps() {
     if (!config.discoverSitemaps || signal?.aborted) return;
-    const pending = [], known = new Set(reviewedSitemaps);
+    const pending = [], known = new Set(), mapRecords = new Map(), selectedMaps = new WeakSet();
+    const priorMaps = pendingSitemaps.values();
+    let priorMapsDone = !pendingSitemaps.size;
+    const mapKnown = url => known.has(url) || reviewedSitemaps.has(url);
     let documents = 0, locations = 0, readDocuments = reviewedSitemaps.size;
+    const mapStopReason = () => signal?.aborted ? 'cancelled' : documents >= SITEMAP_LIMITS.documents ? 'sitemap-document-limit' : locations >= SITEMAP_LIMITS.locations ? 'sitemap-url-limit' : checksPerformed >= config.maxChecks ? 'check-limit' : null;
     const add = (value, source, parentUrl = null) => {
       let url;
       try { url = normalizeHttpUrl(value); } catch {
@@ -442,24 +652,44 @@ export async function scanSite(input, { signal, onProgress, continuation = null 
         discoveryIssue(`A Sitemap directive contains an invalid absolute HTTP(S) URL: ${String(value).slice(0, 300)}.`);
         return;
       }
-      if (known.has(url)) return;
+      if (mapKnown(url)) return;
       known.add(url);
       const record = { url, source, ...(parentUrl ? { parentUrl } : {}), state: 'skipped', status: null, urlsFound: 0, reason: null };
+      mapRecords.set(url, record);
       discovery.sitemaps.push(record);
       if (new URL(url).origin !== effectiveOrigin) {
         record.reason = 'outside-origin'; discoveryIssue(`A declared sitemap is outside the crawl origin: ${url}`);
         exclude({ url, kind: 'sitemap', sourceUrl: parentUrl, reason: 'outside-origin' });
       } else { pending.push(record); pendingSitemaps.add(url); }
     };
-    for (const value of [...pendingSitemaps]) add(value, 'continuation');
+    const nextMap = () => {
+      if (!priorMapsDone && mapStopReason()) {
+        discoveryLimited ||= pendingSitemaps.size > 0;
+        if (mapStopReason() === 'check-limit' && pendingSitemaps.size) coverage.checkLimitReached = true;
+        priorMapsDone = true;
+      }
+      while (!priorMapsDone) {
+        const next = priorMaps.next();
+        if (next.done) { priorMapsDone = true; break; }
+        if (pendingSitemaps.added.has(next.value) || reviewedSitemaps.has(next.value) || !pendingSitemaps.has(next.value)) continue;
+        if (!mapRecords.has(next.value)) add(next.value, 'continuation');
+        const record = mapRecords.get(next.value);
+        if (record && !selectedMaps.has(record)) { selectedMaps.add(record); return record; }
+      }
+      while (pending.length) {
+        const record = pending.shift();
+        if (!selectedMaps.has(record)) { selectedMaps.add(record); return record; }
+      }
+      return null;
+    };
     const policy = await robotsData(effectiveOrigin);
     for (const value of (policy.sitemaps ?? []).slice(0, SITEMAP_LIMITS.locations)) add(value, 'robots');
     if ((policy.sitemaps?.length ?? 0) > SITEMAP_LIMITS.locations) discoveryIssue('The sitemap URL discovery limit was reached while reading robots.txt.');
-    if (!pending.length) add(`${effectiveOrigin}/sitemap.xml`, 'default');
-    while (pending.length) {
-      const record = pending.shift();
-      if (signal?.aborted || documents >= SITEMAP_LIMITS.documents || locations >= SITEMAP_LIMITS.locations || checksPerformed >= config.maxChecks) {
-        record.reason = signal?.aborted ? 'cancelled' : documents >= SITEMAP_LIMITS.documents ? 'sitemap-document-limit' : locations >= SITEMAP_LIMITS.locations ? 'sitemap-url-limit' : 'check-limit';
+    if (!pending.length && !pendingSitemaps.size) add(`${effectiveOrigin}/sitemap.xml`, 'default');
+    let record;
+    while ((record = nextMap())) {
+      if (mapStopReason()) {
+        record.reason = mapStopReason();
         if (record.reason === 'check-limit') coverage.checkLimitReached = true;
         discoveryLimited = true; continue;
       }
@@ -504,7 +734,7 @@ export async function scanSite(input, { signal, onProgress, continuation = null 
                 if (kind === 'sitemapindex') discoveryIssue(`A declared sitemap outside the crawl origin was listed in ${record.url}.`);
                 return false;
               }
-              return kind === 'sitemapindex' ? !known.has(url) : !wasProcessed(url) && !pendingPageUrls.has(url);
+              return kind === 'sitemapindex' ? !mapKnown(url) : !wasProcessed(url) && (!pendingPageUrls.has(url) || pendingResources.has(url));
             },
           });
           record.kind = parsed.kind; record.state = 'read'; record.urlsFound = parsed.locationsFound; record.invalidEntries = parsed.invalidEntries + invalidUrls;
@@ -539,7 +769,7 @@ export async function scanSite(input, { signal, onProgress, continuation = null 
         }
       }
       emit('discovering', { url: record.url, message: 'Sitemap discovery updated.' });
-      if (!pending.length && !readDocuments && !known.has(`${effectiveOrigin}/sitemap.xml`)) add(`${effectiveOrigin}/sitemap.xml`, 'default');
+      if (!pending.length && !pendingSitemaps.size && !readDocuments && !mapKnown(`${effectiveOrigin}/sitemap.xml`)) add(`${effectiveOrigin}/sitemap.xml`, 'default');
     }
     for (const record of discovery.sitemaps) {
       if (!['read', 'missing'].includes(record.state) || record.reason === 'sitemap-url-limit' || record.reason === 'invalid-sitemap-entries') discoveryNote(`Sitemap discovery was limited at ${record.url}: ${record.reason ?? record.state}.`);
@@ -548,11 +778,11 @@ export async function scanSite(input, { signal, onProgress, continuation = null 
 
   emit('starting', { url: config.startUrl });
   let entry = null;
-  const needsEntry = !previous || (!previous.audited.length && !previous.processedOther.length && previous.pending.length === 1 && previous.pending[0] === config.startUrl && !previous.reviewedSitemaps.length);
+  const needsEntry = !state.batch || (!auditedUrls.size && !processedOther.size && !checkedResources.size && pendingPageUrls.size === 1 && pendingPageUrls.has(config.startUrl) && !pendingResources.has(config.startUrl) && !pendingSitemaps.size && !reviewedSitemaps.size);
   if (needsEntry) {
     pendingPageUrls.add(config.startUrl);
     entry = await getCheck(config.startUrl, { requireBody: true });
-    if (entry.check.finalUrl && entry.check.status !== null) {
+    if (entry.check.finalUrl && entry.check.status !== null && !['cancelled', 'check-limit'].includes(entry.check.reason)) {
       effectiveOrigin = new URL(entry.check.finalUrl).origin;
       if (input.basePath == null && initialScope.basePath !== '/') config.basePath = directory(new URL(entry.check.finalUrl).pathname);
     }
@@ -563,7 +793,6 @@ export async function scanSite(input, { signal, onProgress, continuation = null 
     : contract);
   // Prior routes and important source pages get a place in the queue before
   // newly discovered navigation. Removing a menu link cannot hide a lost route.
-  for (const url of previous?.pending ?? []) if (withinScope(url)) enqueue(url, true, 'continuation');
   for (const seed of config.seedUrls) {
     if (withinScope(seed)) enqueue(seed, true, 'baseline');
     else note(`A seed URL outside the crawl scope was not crawled: ${seed}`);
@@ -584,12 +813,13 @@ export async function scanSite(input, { signal, onProgress, continuation = null 
     const stopped = () => {
       if (signal?.aborted) { stopReason = 'cancelled'; return true; }
       if (stopReason) return true;
-      if (pages.size >= config.maxPages && pendingPageUrls.size) { coverage.pageLimitReached = true; stopReason = 'page-limit'; return true; }
-      if (checksPerformed >= config.maxChecks && queuedTasks) { coverage.checkLimitReached = true; stopReason = 'check-limit'; return true; }
+      if (pages.size >= config.maxPages && pendingPageUrls.size > pendingResources.size) { coverage.pageLimitReached = true; stopReason = 'page-limit'; return true; }
+      if (checksPerformed >= config.maxChecks && (queuedTasks || !frontierDone)) { coverage.checkLimitReached = true; stopReason = 'check-limit'; return true; }
       return false;
     };
     const pump = () => {
-      while (active < config.concurrency && queuedTasks && !stopped()) {
+      if (!pendingPageUrls.size) frontierDone = true;
+      while (active < config.concurrency && (queuedTasks || !frontierDone) && !stopped()) {
         const task = takeTask();
         if (!task) break;
         if (task.page) candidate(task.url, task.source);
@@ -599,8 +829,8 @@ export async function scanSite(input, { signal, onProgress, continuation = null 
           try {
             if (task.page) await processPage(task.url, result);
             else if (withinScope(task.url) && !['cancelled', 'check-limit'].includes(result.check.reason)) {
-              if (result.check.outcome === 'ok' && !HTML_TYPES.has(result.check.contentType)) finishOther(task.url, 'not-html', 'non-html');
-              else if (result.check.outcome !== 'ok') finishOther(task.url, 'unavailable', result.check.reason || result.check.outcome);
+              if (result.check.outcome === 'ok') finishResource(task.url);
+              else finishOther(task.url, 'unavailable', result.check.reason || result.check.outcome);
             }
           }
           finally { releaseBody(result); }
@@ -610,22 +840,41 @@ export async function scanSite(input, { signal, onProgress, continuation = null 
           note(`A URL could not be processed: ${task.url}`);
         }).finally(() => { task.done = true; active -= 1; pump(); });
       }
-      if (!active && (!queuedTasks || stopped())) resolve();
+      if (!active && ((!queuedTasks && frontierDone) || stopped())) resolve();
     };
     pump();
   });
 
-  // Preserve unfinished internal destinations too. A later batch can discover
-  // that one is HTML, a PDF, or an asset without losing the original URL.
+  // Queue intent survives a pause. Receiving HTML for an image/script request
+  // must not turn that resource into a source of navigation in the next batch.
   for (const task of tasks.values()) {
     const check = checks.get(task.url);
     if (task.done && !['cancelled', 'check-limit'].includes(check?.reason)) continue;
-    if (wasProcessed(task.url)) continue;
+    if (wasProcessed(task.url, task.page)) continue;
     if (withinScope(task.url)) {
-      pendingPageUrls.add(task.url);
-      if (task.source !== 'continuation') candidate(task.url, task.page ? task.source : 'deferred-link');
+      if (!pendingPageUrls.has(task.url)) {
+        pendingPageUrls.add(task.url);
+        if (!task.page) pendingResources.add(task.url);
+      }
+      if (task.page && task.source !== 'continuation') candidate(task.url, task.source);
     } else if (config.checkExternal) discoveryIssue('Some out-of-scope linked destinations were not checked before this batch stopped.');
   }
+
+  // Save resource intent with this batch's HTTP evidence as well as in the
+  // live checkpoint. Historical reports stay meaningful after their progress
+  // delta is committed and removed from the immutable report body.
+  for (const task of tasks.values()) {
+    if (task.page || !withinScope(task.url) || auditedUrls.has(task.url)) continue;
+    const check = checks.get(task.url), other = processedOther.get(task.url);
+    const state = checkedResources.has(task.url) ? 'checked-resource' : other ? 'unavailable' : pendingResources.has(task.url) ? 'unvisited' : null;
+    if (!state) continue;
+    discovery.resources.push({
+      url: task.url, role: 'resource', state, sources: [task.source],
+      reason: state === 'checked-resource' ? null : other?.reason || check?.reason || stopReason || 'not-visited',
+      ...(check?.finalUrl ? { finalUrl: check.finalUrl } : {}),
+    });
+  }
+  discovery.resources.sort((a, b) => a.url.localeCompare(b.url));
 
   discovery.pages = [...candidates].map(([url, sources]) => {
     const page = pages.get(url), check = checks.get(url);
@@ -680,31 +929,33 @@ export async function scanSite(input, { signal, onProgress, continuation = null 
   discovery.status = coverage.cancelled ? 'cancelled' : !coverage.complete || discovery.counts.pagesRemaining ? 'limited' : 'complete';
   note('Checks use server-delivered HTML and HTTP responses. JavaScript is not executed.');
   note('HTML/SEO findings and page-anchor checks apply only to pages read in this batch. Cross-batch duplicate metadata and anchors are not verified; earlier batch findings are not marked resolved by their absence here.');
-  const knownBefore = (previous?.counts.known ?? 0);
-  const knownAfter = auditedUrls.size + processedOther.size + pendingPageUrls.size;
-  const progressed = auditedUrls.size + processedOther.size > (previous?.audited.length ?? 0) + (previous?.processedOther.length ?? 0)
-    || knownAfter > knownBefore || reviewedSitemaps.size > (previous?.reviewedSitemaps.length ?? 0)
-    || pendingSitemaps.size < (previous?.pendingSitemaps.length ?? 0);
+  const progressed = processedOther.changed.size > 0 || [auditedUrls, pendingPageUrls, pendingResources, checkedResources, pendingSitemaps, reviewedSitemaps].some(collection => collection.added.size || collection.removed.size);
   const canContinue = Boolean(pendingPageUrls.size || pendingSitemaps.size);
   if (canContinue && !signal?.aborted && !progressed) {
     coverage.complete = false;
     const message = 'Automatic continuation paused because this batch made no progress. Review the limits and settings, then resume the saved queue.';
     discoveryNote(message); note(message);
   }
-  const checkpoint = validateContinuation({
-    version: 1, sessionId: previous?.sessionId ?? newSessionId(), batch: (previous?.batch ?? 0) + 1,
-    startUrl: config.startUrl, origin: effectiveOrigin, basePath: config.basePath,
-    audited: [...auditedUrls], processedOther: [...processedOther.values()], pending: [...pendingPageUrls],
-    pendingSitemaps: [...pendingSitemaps], reviewedSitemaps: [...reviewedSitemaps],
-    discoveryComplete: !pendingPageUrls.size && !pendingSitemaps.size && !discoveryIssues.size,
-    discoveryIssues: [...discoveryIssues], canContinue,
-  });
+  state.batch = previous.batch + 1; state.origin = effectiveOrigin; state.basePath = config.basePath;
+  // The only permitted live scope change after a saved batch is resolving an
+  // otherwise untouched entry that was cancelled before its redirect. It is
+  // an explicit, validated snapshot boundary, never a cross-scope delta.
+  const scopeTransition = previous.batch > 0 && (previous.origin !== effectiveOrigin || previous.basePath !== config.basePath)
+    ? { reason: 'entry-redirect', baseBatch: previous.batch, origin: previous.origin, basePath: previous.basePath }
+    : null;
+  const checkpoint = checkpointMode === 'full' || scopeTransition ? fullCheckpoint(state) : null;
+  if (scopeTransition) validateContinuation(checkpoint, config);
+  const delta = checkpointDelta(state, previous.batch);
+  if (!scopeTransition) validateChangedIdentities(state, delta);
   const report = {
-    schemaVersion: 1, kind: 'scan', toolVersion: '0.6.3',
+    schemaVersion: 1, kind: 'scan', toolVersion: '0.6.5',
     startUrl: config.startUrl, effectiveOrigin, startedAt, finishedAt: new Date().toISOString(), config,
     pages: [...pages.values()].sort((a, b) => a.url.localeCompare(b.url)),
     checks: [...checks.values()].sort((a, b) => a.requestedUrl.localeCompare(b.requestedUrl)),
-    references: [...references.values()].sort((a, b) => a.id.localeCompare(b.id)), findings: [], coverage, discovery, continuation: checkpoint, crawlTrace,
+    references: [...references.values()].sort((a, b) => a.id.localeCompare(b.id)), findings: [], coverage, discovery, crawlTrace,
+    ...(checkpointMode === 'delta' ? { crawlProgress: sessionProgress(state) } : {}),
+    ...(checkpoint ? { continuation: checkpoint } : { continuationDelta: delta }),
+    ...(scopeTransition ? { scopeTransition } : {}),
   };
   report.seoAudit = createSeoAudit(report);
   report.findings = analyzeReport(report);

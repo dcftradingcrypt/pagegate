@@ -1,4 +1,5 @@
 import { runCheck } from '../src/run.mjs';
+import { createCrawlSession, exportCrawlCheckpoint } from '../src/crawler.mjs';
 import { validateConfig } from '../src/config.mjs';
 import { SCAN_LIMITS } from '../src/limits.mjs';
 
@@ -24,4 +25,14 @@ export function runHostedCheck({ current, baseline = null, continuation = null }
     baseline: baseline && !baseline.kind ? hostedConfig(baseline) : baseline,
     continuation,
   }, options);
+}
+
+// Keep the frontier and completed identities in this browser while batches
+// run. Only explicit resume/export boundaries materialize a full checkpoint.
+export function createHostedCrawlSession(current, continuation = null) {
+  return createCrawlSession(hostedConfig(current), continuation);
+}
+
+export function exportHostedCrawlCheckpoint(session) {
+  return exportCrawlCheckpoint(session);
 }

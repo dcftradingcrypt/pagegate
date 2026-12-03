@@ -29,12 +29,15 @@ function mergeRecords(primary, saved, key) {
 function checkpointIndex(continuation) {
   const checkpoint = continuation && typeof continuation === 'object' ? continuation : EMPTY;
   const cached = checkpointIndexes.get(checkpoint);
-  if (cached && cached.pendingSource === checkpoint.pending && cached.auditedSource === checkpoint.audited && cached.processedSource === checkpoint.processedOther) return cached;
+  if (cached && cached.pendingSource === checkpoint.pending && cached.auditedSource === checkpoint.audited && cached.processedSource === checkpoint.processedOther && cached.pendingResourcesSource === checkpoint.pendingResources && cached.checkedResourcesSource === checkpoint.checkedResources) return cached;
   const value = {
     pending: new Set(list(checkpoint.pending).map(urlKey)),
+    pendingResources: new Set(list(checkpoint.pendingResources).map(urlKey)),
+    checkedResources: new Set(list(checkpoint.checkedResources).map(urlKey)),
     audited: new Set(list(checkpoint.audited).map(urlKey)),
     processed: new Map(objects(checkpoint.processedOther).map(row => [urlKey(row.url), row])),
     pendingSource: checkpoint.pending, auditedSource: checkpoint.audited, processedSource: checkpoint.processedOther,
+    pendingResourcesSource: checkpoint.pendingResources, checkedResourcesSource: checkpoint.checkedResources,
   };
   checkpointIndexes.set(checkpoint, value);
   return value;
@@ -52,6 +55,7 @@ function indexFor(scan = {}) {
   }
   for (const check of checks.values()) if (typeof check.finalUrl === 'string') finalChecks.set(urlKey(check.finalUrl), check);
   const discovered = mergeRecords(scan.discovery?.pages, saved.discovery?.pages, 'url');
+  const resources = mergeRecords(scan.discovery?.resources, saved.discovery?.resources, 'url');
   const sitemaps = mergeRecords(scan.discovery?.sitemaps, saved.discovery?.sitemaps, 'url');
   const excluded = mergeRecords(scan.discovery?.excluded, saved.discovery?.excluded, 'url');
   const referring = new Map();
@@ -67,8 +71,8 @@ function indexFor(scan = {}) {
     referring.set(key, sources);
   }
   const trace = scan.crawlTrace?.version === 1 ? scan.crawlTrace : saved.crawlTrace?.version === 1 ? saved.crawlTrace : null;
-  const { pending, audited, processed } = checkpointIndex(scan.continuation);
-  const index = { pages, checks, finalPages, finalChecks, discovered, sitemaps, excluded, referring, trace, saved, pending, audited, processed, pagesSource: scan.pages, checksSource: scan.checks, discoverySource: scan.discovery, referencesSource: scan.references, traceSource: scan.crawlTrace, continuationSource: scan.continuation };
+  const { pending, audited, processed, pendingResources, checkedResources } = checkpointIndex(scan.continuation);
+  const index = { pages, checks, finalPages, finalChecks, discovered, resources, sitemaps, excluded, referring, trace, saved, pending, audited, processed, pendingResources, checkedResources, pagesSource: scan.pages, checksSource: scan.checks, discoverySource: scan.discovery, referencesSource: scan.references, traceSource: scan.crawlTrace, continuationSource: scan.continuation };
   indexes.set(scan, index);
   return index;
 }
@@ -149,12 +153,21 @@ export function crawlSettings(scan = {}, { lang = 'en' } = {}) {
 /** Lightweight list; detailed gate text is generated only for a selected URL. */
 export function crawlDetailRows(scan = {}) {
   const index = indexFor(scan), rows = new Map();
-  for (const [url, row] of index.discovered) rows.set(url, { url, title: text((index.pages.get(url) || index.finalPages.get(url))?.title), state: row.state, reason: row.reason, sources: list(row.sources), observed: index.pages.has(url) || index.checks.has(url) || index.finalPages.has(url) || index.finalChecks.has(url) });
+  for (const [url, row] of index.resources) rows.set(url, { url, title: '', state: row.state, role: 'resource', reason: row.reason, sources: list(row.sources), observed: index.checks.has(url) || index.finalChecks.has(url) });
+  for (const [url, row] of index.discovered) rows.set(url, { url, title: text((index.pages.get(url) || index.finalPages.get(url))?.title), state: row.state, ...(row.role ? { role: row.role } : {}), reason: row.reason, sources: list(row.sources), observed: index.pages.has(url) || index.checks.has(url) || index.finalPages.has(url) || index.finalChecks.has(url) });
   for (const [url, page] of index.pages) {
     const previous = rows.get(url);
     rows.set(url, { ...previous, url, title: text(page.title), observed: true, state: previous?.state || (page.parseState === 'complete' ? 'audited' : page.parseState === 'not-html' ? 'not-html' : 'unavailable'), reason: previous?.reason || page.reason || null });
   }
   for (const [url, check] of index.checks) if (!rows.has(url)) rows.set(url, { url, observed: true, state: check.reason === 'cancelled' || check.reason === 'check-limit' ? 'unvisited' : 'checked', reason: check.reason || null });
+  for (const url of index.checkedResources) {
+    const previous = rows.get(url);
+    rows.set(url, { ...previous, url, state: 'checked-resource', role: 'resource', reason: null, observed: previous?.observed || false });
+  }
+  for (const url of index.pendingResources) if (index.pending.has(url)) {
+    const previous = rows.get(url);
+    rows.set(url, { ...previous, url, state: 'unvisited', role: 'resource', reason: previous?.state === 'unvisited' ? previous.reason || null : null, observed: previous?.observed || false });
+  }
   return [...rows.values()];
 }
 
@@ -200,21 +213,23 @@ function directiveFacts(seo, check) {
 /** Explain one URL without fetching it or pretending that it was inspected. */
 export function inspectCrawlUrl(scan = {}, input, { lang = 'en' } = {}) {
   const t = (en, ja) => pick(lang, en, ja), url = urlKey(input), index = indexFor(scan);
-  const page = index.pages.get(url) || index.finalPages.get(url), check = index.checks.get(url) || (page && index.checks.get(urlKey(page.url))) || index.finalChecks.get(url), row = index.discovered.get(url) || index.excluded.get(url);
+  const page = index.pages.get(url) || index.finalPages.get(url), check = index.checks.get(url) || (page && index.checks.get(urlKey(page.url))) || index.finalChecks.get(url), row = index.discovered.get(url) || index.resources.get(url) || index.excluded.get(url);
   const sitemap = index.sitemaps.get(url), request = check || sitemap, pending = index.pending.has(url);
   const observedThrough = page && urlKey(page.url) !== url ? page.url : check && urlKey(check.requestedUrl) !== url ? check.requestedUrl : null;
   const recordedState = row?.state || (page?.parseState === 'complete' ? 'audited' : check ? 'checked' : 'unknown');
-  const currentState = index.audited.has(url) ? 'audited' : index.processed.get(url)?.state || (pending ? 'unvisited' : recordedState);
+  const currentState = index.audited.has(url) ? 'audited' : index.processed.get(url)?.state || (pending ? 'unvisited' : index.checkedResources.has(url) ? 'checked-resource' : recordedState);
+  const recordedRole = row?.role || (index.resources.has(url) || recordedState === 'checked-resource' ? 'resource' : page ? 'page' : null);
+  const currentRole = index.audited.has(url) ? 'page' : pending ? index.pendingResources.has(url) ? 'resource' : 'page' : index.checkedResources.has(url) ? 'resource' : recordedRole;
   const gates = [], add = (id, label, status, basis, summary, detail, evidence = []) => gates.push({ id, label: t(...label), status, basis, summary: t(...summary), detail: t(...detail), evidence: evidence.map(text) });
   const labels = list(row?.sources).map(value => sourceLabel(value, lang)), referring = index.referring.get(url);
   const sources = [...list(row?.sourceUrls).map(item => typeof item === 'string' ? { url: item, label: t('Recorded referring page', '記録されたリンク元') } : { ...item, label: t('Recorded referring page', '記録されたリンク元') }), ...list(referring?.rows).map(item => ({ ...item, label: t('Referring HTML', 'リンク元のHTML') }))];
   if (row?.sourceUrl || row?.parentUrl) sources.push({ url: row.sourceUrl || row.parentUrl, label: t('Recorded source', '記録された記載元') });
   if (observedThrough) sources.push({ url: observedThrough, label: t('Observed through this redirect request', 'このURLからの転送で確認') });
   const uniqueSources = [...new Map(sources.filter(item => item?.url).map(item => [[item.url, item.line ?? '', item.rel ?? ''].join('\u0000'), item])).values()].slice(0, 10);
-  const found = !!(row || page || check || sitemap || pending || index.audited.has(url) || index.processed.has(url) || url === urlKey(scan.startUrl));
+  const found = !!(row || page || check || sitemap || pending || index.audited.has(url) || index.processed.has(url) || index.checkedResources.has(url) || url === urlKey(scan.startUrl));
   add('discovery', ['How this URL was found', 'このURLを見つけた入口'], found ? 'pass' : 'unknown', found ? 'observed' : 'unknown',
     [found ? 'The URL is present in the saved inspection.' : 'This URL has no saved inspection record.', found ? '保存した検査記録に、このURLがあります。' : 'このURLの検査記録はありません。'],
-    [labels.length ? labels.join(' / ') : pending ? 'The URL is in the latest pending queue; its original referring location is not recorded here.' : 'Only recorded discovery sources are shown. Missing provenance is not proof that the page has no links.', labels.length ? labels.join(' / ') : pending ? '最新の検査待ち一覧にあります。最初に見つけたリンク元は、この記録にはありません。' : '保存された入口だけを表示します。記載元がないことは、リンクが存在しない証拠ではありません。'],
+    [labels.length ? labels.join(' / ') : pending && currentRole === 'resource' ? 'The latest queue schedules an HTTP-only resource check. The original referring location is not recorded here.' : pending ? 'The URL is in the latest pending queue; its original referring location is not recorded here.' : 'Only recorded discovery sources are shown. Missing provenance is not proof that the page has no links.', labels.length ? labels.join(' / ') : pending && currentRole === 'resource' ? '画像やスクリプトなどのURLとして、通信結果の確認待ちです。最初に見つけたリンク元は、この記録にはありません。' : pending ? '最新の検査待ち一覧にあります。最初に見つけたリンク元は、この記録にはありません。' : '保存された入口だけを表示します。記載元がないことは、リンクが存在しない証拠ではありません。'],
     uniqueSources.map(item => item.url + (item.line ? t(' · HTML line ', ' · HTMLの行 ') + item.line : '') + (typeof item.rel === 'string' ? ' · rel="' + item.rel + '"' : '') + (item.relTruncated ? t(' (rel evidence truncated)', '（relの記録は一部省略）') : '')));
   const linkHints = uniqueSources.filter(item => typeof item.rel === 'string'), restrictiveHints = linkHints.filter(item => /(?:^|\s)(?:nofollow|ugc|sponsored)(?:\s|$)/i.test(item.rel));
   add('incoming-link-rel', ['Hints on referring links', 'リンク元のnofollowなどの指定'], restrictiveHints.length ? 'warning' : linkHints.length ? 'info' : 'unknown', linkHints.length ? 'observed' : 'unknown',
@@ -253,10 +268,10 @@ export function inspectCrawlUrl(scan = {}, input, { lang = 'en' } = {}) {
     [responseKnown ? 'Recorded HTTP ' + request.status + '.' : request ? 'No complete HTTP response was recorded.' : 'This URL has not produced a saved response.', responseKnown ? 'HTTP ' + request.status + 'を記録しました。' : request ? '完了したHTTP応答は記録されていません。' : 'このURLの応答は保存されていません。'],
     ['Response evidence belongs to this inspection time. A redirect may lead to a different URL; an HTTP success is not proof of HTML or SEO completion.', 'この検査時点の応答です。転送先は別のURLになる場合があり、HTTP成功だけではHTMLやSEOの検査完了を意味しません。'],
     [...(observedThrough ? [t('Observed through a redirect request starting at: ', '次のURLから転送されて確認: ') + observedThrough] : []), ...objects(request?.redirectChain).map(hop => 'HTTP ' + hop.status + ' ' + hop.url + ' → ' + text(hop.location)), ...(request?.finalUrl ? [t('Final URL: ', '最終URL: ') + request.finalUrl] : []), ...(request?.contentType ? ['Content-Type: ' + request.contentType] : []), ...list(request?.linkHeader).map(value => 'Link: ' + text(value)), ...(reason ? [t('Recorded reason: ', '記録された理由: ') + reason] : []), ...(Number.isInteger(request?.requestCount) ? [t('Network attempts: ', '通信の試行回数: ') + request.requestCount] : []), ...(Number.isInteger(request?.cacheHits) ? [t('Reused cached responses: ', '再利用した応答: ') + request.cacheHits] : [])]);
-  const complete = page?.parseState === 'complete', nonHtml = page?.parseState === 'not-html' || row?.state === 'not-html';
-  add('html', ['HTML inspection', 'HTMLを読めたか'], complete ? 'pass' : nonHtml ? 'info' : page ? 'warning' : 'unknown', page || nonHtml ? 'observed' : 'unknown',
-    [complete ? 'The HTML was read completely.' : nonHtml ? 'This response was not an HTML page.' : page ? 'The HTML was not completely inspected.' : 'No completed HTML inspection is recorded.', complete ? 'HTMLを最後まで読みました。' : nonHtml ? 'HTMLページではない応答でした。' : page ? 'HTML全体の確認は終わっていません。' : '完了したHTML検査の記録はありません。'],
-    ['Only served HTML is parsed. JavaScript-created navigation, login-only content and live browser interactions are not evaluated.', 'サーバーが返したHTMLを解析します。JavaScriptで作るリンク、ログイン内の内容、ブラウザー操作は検査しません。'],
+  const complete = page?.parseState === 'complete', nonHtml = page?.parseState === 'not-html' || row?.state === 'not-html', resourceOnly = currentRole === 'resource';
+  add('html', ['HTML inspection', 'HTMLを読めたか'], complete ? 'pass' : nonHtml || resourceOnly ? 'info' : page ? 'warning' : 'unknown', page || nonHtml || resourceOnly ? 'observed' : 'unknown',
+    [complete ? 'The HTML was read completely.' : nonHtml ? 'This response was not an HTML page.' : resourceOnly ? 'This URL is handled as a resource, without an HTML or SEO inspection.' : page ? 'The HTML was not completely inspected.' : 'No completed HTML inspection is recorded.', complete ? 'HTMLを最後まで読みました。' : nonHtml ? 'HTMLページではない応答でした。' : resourceOnly ? '画像やスクリプトなどのURLとして扱い、HTMLの解析やSEOの検査はしていません。' : page ? 'HTML全体の確認は終わっていません。' : '完了したHTML検査の記録はありません。'],
+    [resourceOnly && !complete ? 'Resource checks concern the HTTP response. Even a successful text/html response does not become an HTML or SEO audit; review any response-type or link findings separately.' : 'Only served HTML is parsed. JavaScript-created navigation, login-only content and live browser interactions are not evaluated.', resourceOnly && !complete ? 'このURLでは通信結果を確認します。成功した応答がtext/htmlでも、HTML・SEOの検査済みにはなりません。応答の種類やリンクに関する指摘は別に確認してください。' : 'サーバーが返したHTMLを解析します。JavaScriptで作るリンク、ログイン内の内容、ブラウザー操作は検査しません。'],
     page?.parseState ? ['parseState: ' + page.parseState, ...(observedThrough ? [t('HTML observed through the request starting at: ', '次のURLからの通信でHTMLを確認: ') + observedThrough] : [])] : []);
   const facts = directiveFacts(page?.seo, request), metaComplete = complete && facts.metaRecorded && facts.headersRecorded;
   const indexing = { ...facts, complete: metaComplete, state: facts.noindex ? 'noindex' : metaComplete ? 'no-noindex-observed' : 'unknown', noindex: facts.noindex ? true : metaComplete ? false : null, nofollow: facts.nofollow ? true : metaComplete ? false : null };
@@ -276,7 +291,7 @@ export function inspectCrawlUrl(scan = {}, input, { lang = 'en' } = {}) {
     [canonicals.length ? canonical.targets.length > 1 ? 'Different usable canonical targets were recorded.' : usable.length ? 'A preferred URL is declared.' : 'Canonical declarations were present but not usable as recorded.' : canonicalKnown ? 'No canonical declaration was recorded in the inspected HTML/header metadata.' : 'Canonical metadata is not available.', canonicals.length ? canonical.targets.length > 1 ? '使えるcanonicalの指定先が複数あります。' : usable.length ? '代表URLの指定があります。' : 'canonicalはありますが、記録された形では利用できません。' : canonicalKnown ? '確認したHTML・ヘッダーの情報にcanonicalの指定はありません。' : 'canonicalを判断する情報がありません。'],
     ['A canonical is a preference signal, not a crawl prohibition. Google may choose a different canonical; this scan does not observe that selection. Verify that the recorded target is the intended representative URL; resolve unintended or conflicting declarations.', 'canonicalは代表URLの希望を伝える情報で、巡回の禁止ではありません。Googleが別のURLを選ぶこともあり、この検査では実際の選択を確認しません。記録した指定先が意図した代表URLか確認し、誤った指定や競合があれば修正してください。'],
     canonicals.map(item => (item.fromHeader ? 'Link header: ' : 'HTML canonical: ') + text(item.href || item.text) + (item.resolvedUrl ? ' → ' + item.resolvedUrl : '') + (item.line ? t(' · line ', ' · 行 ') + item.line : '')));
-  return { url, found, state: currentState, recordedState, currentState, currentStateDiffers: currentState !== recordedState && recordedState !== 'unknown', observedThrough, gates, sources: uniqueSources, sourceCount: Math.max(referring?.count || 0, row?.sourceCount || 0, new Set(uniqueSources.map(item => item.url)).size), robots, indexing, canonical, check: check || null, page: page || null, guides: CRAWL_DETAIL_GUIDES };
+  return { url, found, state: currentState, role: currentRole, recordedState, currentState, recordedRole, currentRole, currentStateDiffers: currentState !== recordedState && recordedState !== 'unknown', observedThrough, gates, sources: uniqueSources, sourceCount: Math.max(referring?.count || 0, row?.sourceCount || 0, new Set(uniqueSources.map(item => item.url)).size), robots, indexing, canonical, check: check || null, page: page || null, guides: CRAWL_DETAIL_GUIDES };
 }
 
 function observation(value) {
@@ -287,13 +302,16 @@ function observation(value) {
 }
 /** Retain facts about attempted pages, never repeat an old pending frontier. */
 export function compactCrawlDetails(scan = {}) {
-  const index = indexFor(scan), rows = [];
+  const index = indexFor(scan), rows = [], resources = [];
   const terminal = new Set();
-  for (const [url, row] of index.discovered) if (row.state !== 'unvisited') {
-    const refs = index.referring.get(url);
-    terminal.add(url);
-    rows.push({ url, state: row.state, reason: row.reason || null, sources: list(row.sources), ...(row.sourceUrl ? { sourceUrl: row.sourceUrl } : {}), ...(row.parentUrl ? { parentUrl: row.parentUrl } : {}), sourceUrls: refs ? refs.rows : list(row.sourceUrls), sourceCount: refs?.count || row.sourceCount || list(row.sourceUrls).length });
-  }
+  const retain = (records, result, role = null) => {
+    for (const [url, row] of records) if (row.state !== 'unvisited') {
+      const refs = index.referring.get(url), savedRole = row.role || role;
+      terminal.add(url);
+      result.push({ url, state: row.state, ...(savedRole ? { role: savedRole } : {}), reason: row.reason || null, sources: list(row.sources), ...(row.sourceUrl ? { sourceUrl: row.sourceUrl } : {}), ...(row.parentUrl ? { parentUrl: row.parentUrl } : {}), sourceUrls: refs ? refs.rows : list(row.sourceUrls), sourceCount: refs?.count || row.sourceCount || list(row.sourceUrls).length });
+    }
+  };
+  retain(index.discovered, rows);retain(index.resources, resources, 'resource');
   const pages = [...index.pages.values()].map(page => {
     terminal.add(urlKey(page.url));
     const saved = { url: page.url, title: text(page.title), finalUrl: page.finalUrl ?? null, status: page.status ?? null, parseState: page.parseState, reason: page.reason ?? null };
@@ -310,7 +328,7 @@ export function compactCrawlDetails(scan = {}) {
     for (const key of ['requestedUrl', 'finalUrl', 'status', 'contentType', 'outcome', 'reason', 'redirectChain', 'xRobotsTag', 'linkHeader', 'robots', 'robotsOmitted', 'readMode', 'requestCount', 'cacheHits']) if (own(check, key)) saved[key] = check[key];
     return saved;
   });
-  return { version: 1, pages, checks, discovery: { pages: rows, sitemaps: [...index.sitemaps.values()], excluded: [...index.excluded.values()] }, ...(index.trace ? { crawlTrace: index.trace } : {}) };
+  return { version: 1, pages, checks, discovery: { pages: rows, ...(resources.length ? { resources } : {}), sitemaps: [...index.sitemaps.values()], excluded: [...index.excluded.values()] }, ...(index.trace ? { crawlTrace: index.trace } : {}) };
 }
 
 /** Validate the added optional snapshot without treating arbitrary nested text as HTML. */
@@ -320,5 +338,6 @@ export function validCrawlDiagnostics(value) {
   if (value.pages.some(page => !page || typeof page.url !== 'string' || typeof page.parseState !== 'string')) return false;
   if (value.checks.some(check => !check || typeof check.requestedUrl !== 'string' || !['ok', 'broken', 'unverified', 'skipped'].includes(check.outcome))) return false;
   if (!value.discovery || ['pages', 'sitemaps', 'excluded'].some(key => !Array.isArray(value.discovery[key]) || value.discovery[key].length > 1000000 || value.discovery[key].some(row => !row || typeof row.url !== 'string'))) return false;
+  if (value.discovery.resources != null && (!Array.isArray(value.discovery.resources) || value.discovery.resources.length > 1000000 || value.discovery.resources.some(row => !row || typeof row.url !== 'string' || row.role !== 'resource' || !['checked-resource', 'unvisited', 'unavailable'].includes(row.state)))) return false;
   return value.crawlTrace == null || value.crawlTrace.version === 1 && Array.isArray(value.crawlTrace.robots);
 }
