@@ -383,10 +383,10 @@ export function compactCrawlDetails(scan = {}) {
 /** Validate the added optional snapshot without treating arbitrary nested text as HTML. */
 export function validCrawlDiagnostics(value) {
   if (value == null) return true;
-  if (!value || value.version !== 1 || !Array.isArray(value.pages) || !Array.isArray(value.checks) || value.pages.length > 1000000 || value.checks.length > 1000000) return false;
+  if (!value || value.version !== 1 || !Array.isArray(value.pages) || !Array.isArray(value.checks)) return false;
   if (value.pages.some(page => !page || typeof page.url !== 'string' || typeof page.parseState !== 'string')) return false;
   if (value.checks.some(check => !check || typeof check.requestedUrl !== 'string' || !['ok', 'broken', 'unverified', 'skipped'].includes(check.outcome))) return false;
-  if (!value.discovery || ['pages', 'sitemaps', 'excluded'].some(key => !Array.isArray(value.discovery[key]) || value.discovery[key].length > 1000000 || value.discovery[key].some(row => !row || typeof row.url !== 'string'))) return false;
-  if (value.discovery.resources != null && (!Array.isArray(value.discovery.resources) || value.discovery.resources.length > 1000000 || value.discovery.resources.some(row => !row || typeof row.url !== 'string' || row.role !== 'resource' || !['checked-resource', 'unvisited', 'unavailable'].includes(row.state)))) return false;
+  if (!value.discovery || ['pages', 'sitemaps', 'excluded'].some(key => !Array.isArray(value.discovery[key]) || value.discovery[key].some(row => !row || typeof row.url !== 'string'))) return false;
+  if (value.discovery.resources != null && (!Array.isArray(value.discovery.resources) || value.discovery.resources.some(row => !row || typeof row.url !== 'string' || row.role !== 'resource' || !['checked-resource', 'unvisited', 'unavailable'].includes(row.state)))) return false;
   return value.crawlTrace == null || value.crawlTrace.version === 1 && Array.isArray(value.crawlTrace.robots);
 }

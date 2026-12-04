@@ -49,6 +49,8 @@ Opening an old result does not recheck its missing pages. Use **Rescan the whole
 
 ## Remove unwanted saved history
 
+Version 0.6.12 exposes and repairs older URL-loss records. Resume restores candidates from saved link evidence and requeues affected sitemap sources once, preserving completed pages and saving recovery with the next result. Reports and AI exports explicitly state the loss, restored counts, missing historical evidence, and unresolved completion. Imported diagnostics no longer silently drop rows when merged. [Recovery and verification](docs/crawl-storage.md#recovering-old-omissions-and-exposing-incomplete-results-in-v0612).
+
 Version 0.6.11 fixes large crawls stopping with `The continuation contains too many page URLs.` The cumulative URL ledger no longer has a one-million-entry cap: saved pages, remaining work, redirect destinations, and new links continue across bounded batches. Both the crawler and checkpoint storage use the corrected rule. [Cause and regression coverage](docs/crawl-storage.md#cumulative-url-limit-removed-in-v0611).
 
 Version 0.6.10 reduces work on large saved crawls. Progress updates reuse the controls, opening findings does not reconstruct the full URL checkpoint, issue selection reuses its sorted index, and improvement pagination resumes its search near the requested page. Standalone history lists and deletion read small metadata instead of repeatedly decoding report bodies. Failed declared sitemaps no longer restart every batch. [Performance changes and verification](docs/performance.md).

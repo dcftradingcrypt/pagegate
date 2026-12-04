@@ -1,5 +1,21 @@
 # Large-crawl state and storage
 
+## Recovering old omissions and exposing incomplete results in v0.6.12
+
+Removing the old cumulative limit did not restore URLs that older versions had discarded. The old UI also replaced the loss reason with a generic discovery message and could announce completion when the known pending queue was empty. The AI findings export omitted the discovery warnings entirely. These were separate correctness defects.
+
+On Resume, the web app now reads the affected saved results one at a time, starting with the latest. It stops at a matching result that explicitly proves the loss warning had not yet occurred. Missing, corrupt, finding-only, and unknown-status records remain explicit evidence gaps. Missing stretches are recorded as batch ranges rather than allocating an entry for each missing batch.
+
+The recovery builder restores recorded in-scope navigation and resource references, preserving their roles and skipping completed identities. It requeues affected sitemap sources once; when old source evidence is incomplete, it requeues the recorded reviewed sitemaps. User settings remain authoritative: disabled sitemap discovery stays disabled, with the recovered maps visibly pending. Completed HTML pages are not fetched again merely because of recovery.
+
+The repaired checkpoint and its `crawlRecovery` receipt are committed with the next actual result in the existing atomic transaction. Recovery alone does not rewrite saved progress. Stop, storage failure, or another tab changing the session leave the prior saved queue and reports intact; retry saves the same completed report. A valid committed receipt prevents repeated history reconstruction or sitemap requeueing on later resumes. Backup restoration rekeys the receipt with its session while retaining evidence.
+
+The receipt records the source and applied batches, restored counts, missing-evidence ranges, and per-batch provenance. It retains `unknownOmittedUrls: true`: recovering recorded candidates does not establish that every historically discarded destination is known. The main report, Improvements view, history, Markdown, and HTML explicitly identify the PageGate loss. A zero known-pending count with unresolved discovery evidence remains incomplete, including in completion notifications.
+
+AI JSONL schema version 2 adds one `inspection-context` per attempted batch. The context includes original coverage, discovery issues and notes, cumulative progress, missing/corrupt availability, finding-only evidence, and the recovery receipt. `exportComplete` describes delivery of the available findings/evidence; `crawlComplete` is true, false, or unknown (`null`) for the latest expected crawl state. `complete` is true only when both are true. Missing latest evidence cannot borrow an older completion flag. Ordinary earlier partial batches do not prevent a later verified completion.
+
+Imported diagnostic snapshots now retain all accepted rows when merged; the former one-million-row slice/fallback no longer silently discards incoming evidence. Whole-file byte validation and atomic storage failures remain explicit. Regression coverage includes a real 1,000,001-row diagnostic merge exported and reimported in both diagnostic formats, affected-suffix reads in a 7,000-batch history, exact missing ranges across a million batch numbers, and the shipped hosted UI/Worker/IndexedDB recovery path with failed-save retry and subsequent reload.
+
 ## Cumulative URL limit removed in v0.6.11
 
 The old implementation treated all audited, processed, pending, and checked-resource identities as a single one-million-entry budget. A redirect could turn one pending identity into both a completed destination and a redirect alias, crossing that budget after the network work had finished. The crawler then threw before returning the report. Separately, discovery discarded new identities at the same boundary, and the checkpoint journal rejected cumulative counts or a full identity array above it.

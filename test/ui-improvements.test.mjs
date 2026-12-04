@@ -193,7 +193,8 @@ test('AI export from the improvements view includes old findings with explanatio
   assert.ok(late.description.problem && late.description.why && late.description.action, 'the AI file carries the same plain explanations as the on-screen detail');
   assert.equal(records.at(-1).type, 'summary');
   assert.equal(records.at(-1).findings, 5);
-  assert.equal(records.at(-1).complete, true);
+  assert.equal(records.at(-1).exportComplete, true);
+  assert.equal(records.at(-1).crawlComplete, false, 'exporting all recorded findings does not finish the pending crawl');
   assert.equal(text.includes(url(21)), false, 'uninspected queue URLs are not copied into a findings export');
   assert.equal(reads.some(read => ['crawlCheckpoints', 'crawlCheckpointHeads', 'crawlCheckpointBases', 'crawlCheckpointDeltas'].includes(read.store)), false);
   assert.equal(requests, 0);
@@ -212,7 +213,8 @@ test('a standalone report without a saved-session identity exports its visible f
   assert.equal(ui.downloads.length, 1);
   const records = gunzipSync(Buffer.from(await ui.downloads[0].blob.arrayBuffer())).toString('utf8').trim().split('\n').map(line => JSON.parse(line));
   assert.equal(records.filter(row => row.type === 'finding').length, 2);
-  assert.equal(records.at(-1).complete, true);
+  assert.equal(records.at(-1).exportComplete, true);
+  assert.equal(records.at(-1).crawlComplete, false, 'exporting all recorded findings does not finish the pending crawl');
   assert.deepEqual(records.at(-1).corruptBatches, []);
 });
 
@@ -311,7 +313,8 @@ test('a missing per-batch metadata row is recovered from saved reports before li
   const records = gunzipSync(Buffer.from(await restored.downloads[0].blob.arrayBuffer())).toString('utf8').trim().split('\n').map(line => JSON.parse(line));
   assert.equal(records.filter(row => row.type === 'finding').length, 6);
   assert.equal(records.at(-1).findings, 6);
-  assert.equal(records.at(-1).complete, true);
+  assert.equal(records.at(-1).exportComplete, true);
+  assert.equal(records.at(-1).crawlComplete, false, 'exporting all recorded findings does not finish the pending crawl');
   assert.equal(reads.some(read => ['crawlCheckpoints', 'crawlCheckpointHeads', 'crawlCheckpointBases', 'crawlCheckpointDeltas'].includes(read.store)), false,
     'repairing the finding index does not decode the crawl queue');
 });
@@ -369,7 +372,8 @@ test('AI export includes newly saved findings while an early clean improvement s
   assert.deepEqual([...new Set(findings.map(row => row.batch))], [2]);
   assert.ok(findings.every(row => row.source === 'saved'));
   assert.equal(findings[2].evidenceReferences[0].snippet, '<title>Evidence from batch 2, finding 2</title>');
-  assert.equal(rows.at(-1).complete, true);
+  assert.equal(rows.at(-1).exportComplete, true);
+  assert.equal(rows.at(-1).crawlComplete, false, 'exporting all recorded findings does not finish the pending crawl');
   assert.equal(ui.state.improvements, view, 'export leaves the active reader snapshot intact');
   assert.equal(view.metadata, metadata);
   assert.equal(view.result, result);
@@ -390,7 +394,8 @@ test('AI export reads new batches saved by another tab even when the local histo
   assert.equal(findings.length, 2);
   assert.deepEqual([...new Set(findings.map(row => row.batch))], [2]);
   assert.equal(findings[1].evidenceReferences[0].snippet, '<title>Evidence from batch 2, finding 1</title>');
-  assert.equal(rows.at(-1).complete, true);
+  assert.equal(rows.at(-1).exportComplete, true);
+  assert.equal(rows.at(-1).crawlComplete, false, 'exporting all recorded findings does not finish the pending crawl');
   assert.equal(ui.state.improvements, view);
   assert.equal(view.metadata, metadata, 'a fresh export does not reset the displayed result snapshot');
 });
@@ -411,7 +416,8 @@ test('AI export includes the current unsaved newer batch with its source and pre
   assert.ok(findings.every(row => row.batch === 2 && row.source === 'memory'));
   assert.equal(findings[2].evidenceReferences[0].snippet, '<title>Evidence from batch 2, finding 2</title>');
   assert.deepEqual(rows.at(-1).unsavedBatches, [2]);
-  assert.equal(rows.at(-1).complete, true);
+  assert.equal(rows.at(-1).exportComplete, true);
+  assert.equal(rows.at(-1).crawlComplete, false, 'exporting all recorded findings does not finish the pending crawl');
   assert.equal(ui.state.pendingSave, pending, 'an evidence export does not consume the pending save');
   assert.equal(ui.state.report, current);
   assert.equal(ui.state.persistenceError, true);
@@ -452,7 +458,8 @@ test('AI export keeps the chosen history session while its improvements view is 
   assert.ok(findings.every(row => row.sessionId === selectedId && row.source === 'saved'));
   assert.equal(findings[2].evidenceReferences[0].snippet, 'Selected-session evidence ref-2');
   assert.equal(rows.at(-1).sessionId, selectedId);
-  assert.equal(rows.at(-1).complete, true);
+  assert.equal(rows.at(-1).exportComplete, true);
+  assert.equal(rows.at(-1).crawlComplete, false, 'exporting all recorded findings does not finish the pending crawl');
   assert.equal(ui.state.improvements.sessionId, selectedId, 'export does not reopen the previous report session');
 });
 
@@ -510,7 +517,8 @@ test('AI export uses persisted evidence for a normally loaded report clone witho
   assert.ok(findings.every(row => row.source === 'saved'));
   assert.equal(findings[1].evidenceReferences[0].snippet, '<title>Evidence from batch 1, finding 1</title>');
   assert.deepEqual(rows.at(-1).unsavedBatches, []);
-  assert.equal(rows.at(-1).complete, true);
+  assert.equal(rows.at(-1).exportComplete, true);
+  assert.equal(rows.at(-1).crawlComplete, false, 'exporting all recorded findings does not finish the pending crawl');
   assert.equal(ui.state.report, loaded);
   assert.equal(ui.node('#ai-export-status').hidden, false);
   assert.ok(ui.node('#ai-export-status').innerHTML.includes(ui.call('aiExportMessage', rows.at(-1))));
@@ -564,7 +572,8 @@ test('reimporting an unchanged portable report in another tab preserves its comm
   assert.equal(findings.length, 2);
   assert.ok(findings.every(row => row.source === 'saved'));
   assert.equal(findings[1].evidenceReferences[0].snippet, '<title>Evidence from batch 1, finding 1</title>');
-  assert.equal(rows.at(-1).complete, true);
+  assert.equal(rows.at(-1).exportComplete, true);
+  assert.equal(rows.at(-1).crawlComplete, false, 'exporting all recorded findings does not finish the pending crawl');
   assert.equal(ui.state.report, original);
   assert.equal(ui.state.pendingSave ?? null, null);
   assert.equal(ui.state.aiExport.error, null);
@@ -598,7 +607,8 @@ test('AI export reads authoritative saved evidence when older metadata has no co
   assert.equal(findings.length, 2);
   assert.ok(findings.every(row => row.source === 'saved'));
   assert.deepEqual(rows.at(-1).unsavedBatches, []);
-  assert.equal(rows.at(-1).complete, true);
+  assert.equal(rows.at(-1).exportComplete, true);
+  assert.equal(rows.at(-1).crawlComplete, false, 'exporting all recorded findings does not finish the pending crawl');
   assert.equal(findings[1].evidenceReferences[0].snippet, '<title>Evidence from batch 1, finding 1</title>');
   assert.equal(ui.state.aiExport.error, null);
   assert.equal(ui.state.report, original);

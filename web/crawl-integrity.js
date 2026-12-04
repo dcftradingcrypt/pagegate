@@ -1,0 +1,47 @@
+import { LEGACY_URL_LIMIT_WARNING, legacyUrlLossStatus, validateCrawlRecovery } from './crawl-recovery.js';
+
+const rows = value => Array.isArray(value) ? value : [];
+const format = { en: new Intl.NumberFormat('en-US'), ja: new Intl.NumberFormat('ja-JP') };
+
+/** Describe missing discovery records without reconstructing the URL ledger. */
+export function crawlIntegrity(scan = {}, session = null, { lang = 'en' } = {}) {
+  const t = (en, ja) => lang === 'ja' ? ja : en;
+  const number = value => format[lang === 'ja' ? 'ja' : 'en'].format(value || 0);
+  const selectedId = session?.sessionId || session?.id, scannedId = (scan?.continuation || scan?.crawlProgress)?.sessionId;
+  if (selectedId && (scannedId !== selectedId || session.startUrl && scan?.startUrl && session.startUrl !== scan.startUrl)) scan = {};
+  const observed = scan?.continuation || scan?.crawlProgress;
+  const latest = session && session.latestBatch >= (observed?.batch || 0) ? session : observed;
+  const sessionId = latest?.sessionId || latest?.id || observed?.sessionId || null;
+  const issues = new Set(rows(latest?.discoveryIssues));
+  if (!Array.isArray(latest?.discoveryIssues) || latest === observed) for (const issue of rows(observed?.discoveryIssues)) issues.add(issue);
+  // This historical loss marker is permanent, even when browsing an older
+  // result beside newer totals whose original metadata omitted the issue list.
+  if (legacyUrlLossStatus(scan) === 'present' || legacyUrlLossStatus(session) === 'present') issues.add(LEGACY_URL_LIMIT_WARNING);
+  let recovery = latest?.crawlRecovery || observed?.crawlRecovery || scan?.crawlRecovery || null;
+  if (recovery) {
+    try { recovery = validateCrawlRecovery(recovery); if (sessionId && recovery.sessionId !== sessionId) recovery = null; }
+    catch { recovery = null; }
+  }
+  const loss = issues.has(LEGACY_URL_LIMIT_WARNING) || !!recovery;
+  const pending = latest?.counts?.pending || latest?.pending?.length || 0;
+  const pendingSitemaps = latest?.pendingSitemapCount || latest?.pendingSitemaps?.length || 0;
+  const noKnownWork = !pending && !pendingSitemaps && latest?.canContinue !== true;
+  if (!loss && !issues.size && !(latest?.discoveryComplete === false && noKnownWork)) return null;
+  const counts = recovery?.counts;
+  const gaps = counts ? counts.missingBatches + counts.compactBatches + counts.invalidBatches + counts.unknownWarningBatches : 0;
+  return {
+    sessionId, loss, recovery, issues: [...issues], incomplete: true, recoverable: loss && !recovery,
+    title: loss ? t('An older PageGate version failed to retain some discovered URLs', 'PageGateの旧版で、一部のURLが保存されていません')
+      : t('This crawl is incomplete', 'この巡回は未完了です'),
+    message: loss ? t('The old cumulative URL limit discarded some discovered destinations before they entered the pending queue. Their total is unknown. A remaining count of zero does not establish that all discovered URLs were inspected.', '旧版の累計URL数の上限により、発見したURLの一部が検査待ちに登録されませんでした。未登録分の件数は分かりません。残りが0件でも、発見したURLをすべて検査できたとは確認できません。')
+      : t('There is unresolved discovery work or missing discovery evidence. The saved reasons remain part of this result; the crawl is not complete.', 'URLの発見処理に未解決の問題、または不足した記録があります。保存された理由を表示し、検査完了とは扱いません。'),
+    recoveryMessage: recovery ? t(`Saved evidence restored ${number(counts.addedPages)} page candidates and ${number(counts.addedResources)} resource candidates, promoted ${number(counts.promotedPages)} recorded resources to page navigation, and queued ${number(counts.requeuedSitemaps)} sitemaps for another read. This recovers recorded candidates; it does not prove that every previously omitted URL was recovered.`,
+      `保存済みの根拠から、ページ${number(counts.addedPages)}件・ファイル${number(counts.addedResources)}件を検査待ちに戻し、ファイル扱いだった${number(counts.promotedPages)}件をページの検査対象に戻しました。サイトマップ${number(counts.requeuedSitemaps)}件も読み直しの対象に戻しました。過去に未登録だったURLをすべて復元できたとは確認できません。`) : '',
+    gapMessage: recovery && gaps ? t(`Recovery evidence: ${number(counts.missingBatches)} missing batches, ${number(counts.compactBatches)} finding-only batches, ${number(counts.invalidBatches)} invalid batches, and ${number(counts.unknownWarningBatches)} batches without reliable discovery status. Their original complete link lists could not be verified.`,
+      `復旧に使う記録は、欠落${number(counts.missingBatches)}回・指摘だけの保存${number(counts.compactBatches)}回・読めない記録${number(counts.invalidBatches)}回・発見状態が不明${number(counts.unknownWarningBatches)}回です。この範囲では、当時の全リンクを確認できません。`) : '',
+    waitingMessage: recovery && pendingSitemaps && (session?.config || scan?.config)?.discoverSitemaps === false
+      ? t('Sitemap discovery is disabled in this crawl’s settings. Recovered sitemaps remain pending and have not been fetched.', 'この巡回ではサイトマップの取得が無効になっています。復旧したサイトマップは検査待ちに残り、取得していません。') : '',
+    action: t('Recover recorded URLs and resume', '記録からURLを戻して再開'),
+    rawLabel: t('Original recorded reasons', '記録された原因'),
+  };
+}

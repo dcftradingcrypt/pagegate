@@ -1,4 +1,5 @@
 import { readCrawlRecord, storageTransaction } from './session-store.js';
+import { LEGACY_URL_LIMIT_WARNING, validateCrawlRecovery } from './crawl-recovery.js';
 
 export const CHECKPOINT_JOURNAL_STORES = Object.freeze([
   'crawlCheckpoints', 'crawlCheckpointHeads', 'crawlCheckpointBases', 'crawlCheckpointDeltas',
@@ -44,6 +45,17 @@ function checkedSummary(value, source) {
   }
   if (counts.known !== counts.audited + counts.processedOther + counts.pending + counts.checkedResources) fail('progress totals do not match.');
   const summary = { version: 1, ...identity(source), batch: source.batch, counts, canContinue: value.canContinue, discoveryComplete: value.discoveryComplete };
+  if (value.discoveryIssues !== undefined) {
+    if (!Array.isArray(value.discoveryIssues) || value.discoveryIssues.some(issue => typeof issue !== 'string')) fail('invalid discovery issues.');
+    summary.discoveryIssues = [...value.discoveryIssues];
+  }
+  const crawlRecovery = validateCrawlRecovery(value.crawlRecovery, source);
+  if (crawlRecovery) {
+    if (value.discoveryComplete) fail('recovery of recorded candidates does not prove complete discovery.');
+    summary.crawlRecovery = crawlRecovery;
+    summary.discoveryIssues ??= [];
+    if (!summary.discoveryIssues.includes(LEGACY_URL_LIMIT_WARNING)) summary.discoveryIssues.push(LEGACY_URL_LIMIT_WARNING);
+  }
   for (const key of ['unavailable', 'nonHtml', 'pendingSitemapCount', 'reviewedSitemapCount', 'pendingResourceCount', 'checkedResourceCount']) {
     if (value[key] === undefined) continue;
     if (!Number.isSafeInteger(value[key]) || value[key] < 0) fail(`invalid ${key}.`);
@@ -94,6 +106,8 @@ function progressSummary(checkpoint) {
     version: 1, ...identity(checkpoint), batch: checkpoint.batch,
     counts: { ...checkpoint.counts }, canContinue: checkpoint.canContinue,
     discoveryComplete: checkpoint.discoveryComplete,
+    ...(checkpoint.discoveryIssues ? { discoveryIssues: checkpoint.discoveryIssues } : {}),
+    ...(checkpoint.crawlRecovery ? { crawlRecovery: checkpoint.crawlRecovery } : {}),
     unavailable: checkpoint.unavailable ?? list(checkpoint.processedOther).filter(item => item.state === 'unavailable').length,
     nonHtml: checkpoint.nonHtml ?? list(checkpoint.processedOther).filter(item => item.state === 'not-html').length,
     pendingSitemapCount: checkpoint.pendingSitemapCount ?? list(checkpoint.pendingSitemaps).length,
@@ -105,6 +119,7 @@ function progressSummary(checkpoint) {
 
 function verifyTransition(previous, delta) {
   const next = delta.summary;
+  verifyRecovery(previous, next);
   // The live crawler emits net Set additions/removals. Replacing an existing
   // processed result emits both its removal and its replacement. Counts can
   // therefore be checked using this small header without rereading URL sets.
@@ -117,6 +132,11 @@ function verifyTransition(previous, delta) {
     const expected = previous[key] + list(delta[`${field}Added`]).length - list(delta[`${field}Removed`]).length;
     if (next[key] !== expected) fail('a journal entry does not match the preceding queue totals.');
   }
+}
+
+function verifyRecovery(previous, next, { snapshot = false } = {}) {
+  if (previous?.crawlRecovery && JSON.stringify(previous.crawlRecovery) !== JSON.stringify(next.crawlRecovery)) fail('the saved recovery record cannot be removed or changed.');
+  if (!snapshot && !previous?.crawlRecovery && next.crawlRecovery) fail('URL recovery requires its full restored checkpoint before delta saves.');
 }
 
 function verifyEntryScopeTransition(previous, checkpoint, transition, baseline) {
@@ -166,6 +186,7 @@ export function prepareCheckpointWrite(tx, controls, { checkpoint = null, delta 
     }
     if (!delta) {
       const writeSnapshot = () => {
+        verifyRecovery(previous?.summary, checkpoint, { snapshot: true });
         const base = { kind: 'snapshot', batch: checkpoint.batch };
         const head = headFor(checkpoint, base);
         bases.add({ sessionId: checkpoint.sessionId, batch: checkpoint.batch, checkpoint });
@@ -227,7 +248,7 @@ function stateFrom(checkpoint) {
   return {
     // Keep only the small header after building Sets. Retaining the baseline
     // arrays as well would double the long-lived queue while replaying.
-    checkpoint: { version: 1, ...identity(checkpoint), batch: checkpoint.batch, counts: checkpoint.counts, canContinue: checkpoint.canContinue, discoveryComplete: checkpoint.discoveryComplete },
+    checkpoint: { version: 1, ...identity(checkpoint), batch: checkpoint.batch, counts: checkpoint.counts, canContinue: checkpoint.canContinue, discoveryComplete: checkpoint.discoveryComplete, ...(checkpoint.crawlRecovery ? { crawlRecovery: checkpoint.crawlRecovery } : {}) },
     audited: new Set(list(checkpoint.audited)), processedOther: new Map(list(checkpoint.processedOther).map(item => [item.url, item])),
     pending: new Set(list(checkpoint.pending)), pendingResources: new Set(list(checkpoint.pendingResources)), checkedResources: new Set(list(checkpoint.checkedResources)),
     pendingSitemaps: new Set(list(checkpoint.pendingSitemaps)), reviewedSitemaps: new Set(list(checkpoint.reviewedSitemaps)), discoveryIssues: new Set(list(checkpoint.discoveryIssues)),
@@ -236,6 +257,7 @@ function stateFrom(checkpoint) {
 
 function applyDelta(state, delta) {
   delta = validateCheckpointDelta(delta);
+  verifyRecovery(state.checkpoint, delta.summary);
   if (!sameScope(state.checkpoint, delta) || state.checkpoint.batch !== delta.baseBatch) fail('journal batches do not form a continuous saved crawl.');
   for (const field of ['audited', 'pending', 'pendingResources', 'checkedResources', 'pendingSitemaps', 'reviewedSitemaps', 'discoveryIssues']) {
     for (const value of list(delta[`${field}Removed`])) state[field].delete(value);

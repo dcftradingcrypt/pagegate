@@ -12,7 +12,13 @@ export function rekeySavedCrawl(report, newSessionId) {
     throw new TypeError('A different valid session ID is required.');
   }
 
-  const identity = value => value?.sessionId === oldSessionId ? { ...value, sessionId: newSessionId } : value;
+  const identityOnly = value => value?.sessionId === oldSessionId ? { ...value, sessionId: newSessionId } : value;
+  const recoveryIdentity = value => {
+    if (!value || typeof value !== 'object') return value;
+    const receipt = identityOnly(value.crawlRecovery);
+    return receipt === value.crawlRecovery ? value : { ...value, crawlRecovery: receipt };
+  };
+  const identity = value => recoveryIdentity(identityOnly(value));
   const deltaIdentity = value => {
     if (!value || typeof value !== 'object') return value;
     const next = identity(value), summary = identity(value.summary);
@@ -20,7 +26,7 @@ export function rekeySavedCrawl(report, newSessionId) {
   };
   const scanIdentity = scan => {
     if (!scan || typeof scan !== 'object') return scan;
-    let next = scan;
+    let next = recoveryIdentity(scan);
     for (const key of ['continuation', 'crawlProgress', 'continuationDelta']) {
       const value = key === 'continuationDelta' ? deltaIdentity(scan[key]) : identity(scan[key]);
       if (value === scan[key]) continue;
@@ -31,13 +37,13 @@ export function rekeySavedCrawl(report, newSessionId) {
   };
 
   const savedCrawl = {
-    ...bundle,
+    ...recoveryIdentity(bundle),
     sessionId: newSessionId,
-    batches: bundle.batches.map(item => ({ ...item, report: scanIdentity(item.report) })),
+    batches: bundle.batches.map(item => ({ ...recoveryIdentity(item), report: scanIdentity(item.report) })),
   };
   if (Object.hasOwn(bundle, 'checkpoint')) savedCrawl.checkpoint = identity(bundle.checkpoint);
   if (report.kind === 'comparison') {
-    return { ...report, current: scanIdentity(report.current), baseline: scanIdentity(report.baseline), savedCrawl };
+    return { ...recoveryIdentity(report), current: scanIdentity(report.current), baseline: scanIdentity(report.baseline), savedCrawl };
   }
   return { ...scanIdentity(report), savedCrawl };
 }

@@ -1,4 +1,5 @@
 import { normalizeHttpUrl } from './network-core.mjs';
+import { LEGACY_URL_LIMIT_WARNING, validateCrawlRecovery } from '../web/crawl-recovery.js';
 
 const OTHER_STATES = new Set(['unavailable', 'not-html', 'redirect-alias']);
 const RETRY_REASONS = new Set(['page-limit', 'check-limit', 'cancelled', 'not-visited', 'reference-limit', 'report-size-limit']);
@@ -16,6 +17,7 @@ export function validateContinuation(value, current = null) {
   if (!value || typeof value !== 'object' || value.version !== 1) throw new Error('Unsupported crawl continuation.');
   if (typeof value.sessionId !== 'string' || !/^[A-Za-z\d_-]{1,100}$/u.test(value.sessionId) || !Number.isInteger(value.batch) || value.batch < 1) throw new Error('The continuation session or batch is invalid.');
   const startUrl = normalizeHttpUrl(value.startUrl), origin = new URL(normalizeHttpUrl(value.origin)).origin, basePath = scopePath(value.basePath);
+  const crawlRecovery = validateCrawlRecovery(value.crawlRecovery, { sessionId: value.sessionId, batch: value.batch, startUrl, origin, basePath });
   const inScope = url => url.origin === origin && (url.pathname.startsWith(basePath) || url.pathname === basePath.slice(0, -1));
   // Large saved crawls can contain millions of URLs. Normalize
   // and check each URL with one parse, without map/filter copies of the queue.
@@ -67,11 +69,13 @@ export function validateContinuation(value, current = null) {
   // failure. It is a retryable pause: changing the settings can advance the
   // same queue without discarding the pages already checked.
   const discoveryIssues = [...new Set(value.discoveryIssues)].filter(issue => !issue.startsWith('Continuation stopped because this batch made no progress.'));
+  if (crawlRecovery && !discoveryIssues.includes(LEGACY_URL_LIMIT_WARNING)) discoveryIssues.push(LEGACY_URL_LIMIT_WARNING);
   return {
     version: 1, sessionId: value.sessionId, batch: value.batch, startUrl, origin, basePath,
     audited: [...audited], processedOther: [...processed.values()], pending: [...pending], pendingResources: [...pendingResources], checkedResources: [...checkedResources], pendingSitemaps: [...pendingSitemaps], reviewedSitemaps: [...reviewedSitemaps],
-    discoveryComplete: value.discoveryComplete && !pending.size && !pendingSitemaps.size && !discoveryIssues.length,
+    discoveryComplete: value.discoveryComplete && !pending.size && !pendingSitemaps.size && !discoveryIssues.length && !crawlRecovery,
     discoveryIssues,
+    ...(crawlRecovery ? { crawlRecovery } : {}),
     counts: { audited: audited.size, processedOther: processed.size, pending: pending.size, ...(checkedResources.size ? { checkedResources: checkedResources.size } : {}), known: audited.size + processed.size + pending.size + checkedResources.size },
     // A saved queue remains manually resumable. Automatic runners separately
     // compare progress and stop after a batch that did not advance.

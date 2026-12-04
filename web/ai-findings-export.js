@@ -10,6 +10,43 @@ const improvement = finding => ['seo', 'accessibility', 'usability'].includes(fi
 const validCount = value => Number.isSafeInteger(value) && value >= 0;
 const error = (code, message) => Object.assign(new Error(message), { code });
 const abortError = () => Object.assign(error('PAGEGATE_EXPORT_ABORTED', 'Export cancelled.'), { name: 'AbortError' });
+const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+const array = value => Array.isArray(value) ? value : [];
+
+function inspectionContext(scan, item, sessionId, availability = 'readable') {
+  const original = object(scan?.crawlProgress ?? scan?.continuation), coverage = object(scan?.coverage), discovery = object(scan?.discovery);
+  const progress = original ? {
+    counts: object(original.counts),
+    canContinue: typeof original.canContinue === 'boolean' ? original.canContinue : null,
+    discoveryComplete: typeof original.discoveryComplete === 'boolean' ? original.discoveryComplete : null,
+    discoveryIssues: [...array(original.discoveryIssues)],
+    pendingSitemapCount: validCount(original.pendingSitemapCount) ? original.pendingSitemapCount : null,
+    unavailable: validCount(original.unavailable) ? original.unavailable : null,
+    nonHtml: validCount(original.nonHtml) ? original.nonHtml : null,
+  } : null;
+  const recovery = object(scan?.crawlRecovery) ?? object(original?.crawlRecovery);
+  return {
+    type: 'inspection-context', sessionId, batch: item.batch, source: item.source, availability,
+    toolVersion: typeof scan?.toolVersion === 'string' ? scan.toolVersion : null,
+    finishedAt: typeof scan?.finishedAt === 'string' ? scan.finishedAt : null,
+    scope: scan ? { startUrl: scan.startUrl, effectiveOrigin: scan.effectiveOrigin ?? original?.origin ?? null, basePath: scan.config?.basePath ?? original?.basePath ?? null } : null,
+    coverage: coverage ? { ...coverage } : null,
+    progress,
+    discovery: discovery ? { status: discovery.status ?? null, method: discovery.method ?? null, notes: [...array(discovery.notes)], excludedCount: discovery.excludedCount ?? null, exclusionsTruncated: discovery.exclusionsTruncated ?? null } : null,
+    evidence: scan ? { findingSnapshot: scan.evidenceOnly === true, referenceRecords: scan.references.length } : null,
+    ...(recovery ? { crawlRecovery: recovery } : {}),
+  };
+}
+
+function inspectionComplete(context) {
+  if (!context || context.availability !== 'readable') return null;
+  const progress = context.progress, coverage = context.coverage;
+  if (progress?.discoveryIssues.length || progress?.canContinue === true || progress?.discoveryComplete === false ||
+      progress?.counts?.pending > 0 || progress?.pendingSitemapCount > 0 || progress?.unavailable > 0 ||
+      coverage?.complete === false || coverage?.cancelled === true) return false;
+  if (progress) return progress.discoveryComplete === true && coverage?.complete === true ? true : null;
+  return typeof coverage?.complete === 'boolean' ? coverage.complete : null;
+}
 
 function metadataFor(batches, kind) {
   if (!Array.isArray(batches)) throw new TypeError('Saved batch metadata is required.');
@@ -73,6 +110,10 @@ function countFinding(summary, finding) {
  * that has not been saved, without describing it as a durable saved batch.
  *
  * The returned blob is available only after gzip has closed successfully.
+ * Every batch has an inspection-context record, including unavailable records.
+ * exportComplete describes finding/evidence delivery; crawlComplete describes
+ * the latest expected batch's recorded scope, not every possible website URL.
+ * Earlier partial batches do not override a later completed cumulative crawl.
  * Missing/corrupt records yield an explicitly incomplete footer and summary;
  * no readable findings despite expected/unavailable results, storage failures,
  * cancellation, and output-limit failures yield no blob.
@@ -97,7 +138,9 @@ export async function exportAiFindings({ sessionId, startUrl, batches, readBatch
   const summary = { sessionId, startUrl: start.href, kind, expected, unsavedBatches, findings: 0, scannedBatches: 0, attemptedBatches: 0,
     missingBatches: [], corruptBatches: [], countMismatches: [], aggregateMismatches: [], findingsWithMissingEvidence: 0,
     byType: { improvement: 0, error: 0, unverified: 0, other: 0 }, bySeverity: { error: 0, warning: 0, info: 0 },
-    byCategory: { seo: 0, accessibility: 0, usability: 0, links: 0, unknown: 0, other: 0 }, byRule: Object.create(null), ruleCountsOmitted: 0, complete: false };
+    byCategory: { seo: 0, accessibility: 0, usability: 0, links: 0, unknown: 0, other: 0 }, byRule: Object.create(null), ruleCountsOmitted: 0,
+    exportComplete: false, crawlComplete: null, complete: false,
+    inspection: { latestBatch: expected.lastBatch, latestContext: null, contextBatches: 0, incompleteBatches: [], unknownBatches: [], evidenceOnlyBatches: [], discoveryIssueBatches: [] } };
   const compressed = new CompressionStream('gzip'), writer = compressed.writable.getWriter(), reader = compressed.readable.getReader();
   const chunks = [], encoder = new TextEncoder();
   let compressedBytes = 0, failure = null;
@@ -148,9 +191,19 @@ export async function exportAiFindings({ sessionId, startUrl, batches, readBatch
     check();
     const saved = await wait(Promise.resolve().then(() => readBatch(item.batch, { sessionId, signal })));
     check(); summary.attemptedBatches++;
-    if (saved == null) { summary.missingBatches.push(item.batch); notify(item.batch); return; }
+    const writeContext = async (scan, availability) => {
+      const context = inspectionContext(scan, item, sessionId, availability), complete = inspectionComplete(context);
+      await writeRecord(context); summary.inspection.contextBatches++;
+      if (complete === false) summary.inspection.incompleteBatches.push(item.batch);
+      else if (complete === null) summary.inspection.unknownBatches.push(item.batch);
+      if (context.evidence?.findingSnapshot) summary.inspection.evidenceOnlyBatches.push(item.batch);
+      if (context.progress?.discoveryIssues.length) summary.inspection.discoveryIssueBatches.push(item.batch);
+      if (item.batch === expected.lastBatch) { summary.inspection.latestContext = context; summary.crawlComplete = complete; }
+    };
+    if (saved == null) { summary.missingBatches.push(item.batch); await writeContext(null, 'missing'); notify(item.batch); return; }
     const scan = scanFrom(saved, sessionId, item.batch, start.href);
-    if (!scan || !scan.findings.every(validFinding)) { summary.corruptBatches.push(item.batch); notify(item.batch); return; }
+    if (!scan || !scan.findings.every(validFinding)) { summary.corruptBatches.push(item.batch); await writeContext(null, 'corrupt'); notify(item.batch); return; }
+    await writeContext(scan, 'readable');
     const references = new Map();
     for (const reference of scan.references) if (reference && typeof reference.id === 'string' && !references.has(reference.id)) references.set(reference.id, reference);
     let exported = 0;
@@ -180,13 +233,19 @@ export async function exportAiFindings({ sessionId, startUrl, batches, readBatch
     notify(item.batch);
   }
   try {
-    await writeRecord({ type: 'header', schemaVersion: 1, format: 'pagegate-findings-jsonl', compression: 'gzip', kind,
+    await writeRecord({ type: 'header', schemaVersion: 2, format: 'pagegate-findings-jsonl', compression: 'gzip', kind,
       source: { tool: 'PageGate', sessionId, startUrl: start.href, scope: unsavedBatches.length ? 'saved-batches-and-current' : 'saved-batches', batchOrder: 'ascending' }, expected,
-      contents: 'Findings and their original served-HTML/HTTP evidence. Findings in different batches remain separate. Page inventories, resume checkpoints, and raw response bodies are not included.' });
+      completeness: {
+        exportComplete: 'All selected finding records and their referenced evidence were exported without a recorded gap.',
+        crawlComplete: 'Latest recorded crawl scope: true only with explicit completion evidence and no recorded pending work, discovery issues, unavailable pages, or incomplete latest coverage; false when unfinished work is known; null when completion evidence is unavailable. Earlier batch boundaries do not prevent later completion. This does not establish every possible site URL or search-engine indexing.',
+        complete: 'True only when exportComplete is true and crawlComplete is true. Export success alone does not mean the crawl finished.',
+      },
+      contents: 'Findings, their original served-HTML/HTTP evidence, and an inspection-context record for each batch. Context includes recorded coverage, discovery limitations, unavailable evidence, and recovery information. Findings in different batches remain separate. Page inventories, resume checkpoint URL arrays, and raw response bodies are not included.' });
     for (const item of metadata) await writeBatch(item);
     check();
     if (expected.improvements !== null && expected.improvements !== summary.byType.improvement) summary.aggregateMismatches.push({ kind: 'improvements', expected: expected.improvements, exported: summary.byType.improvement });
-    summary.complete = summary.missingBatches.length === 0 && summary.corruptBatches.length === 0 && summary.countMismatches.length === 0 && summary.aggregateMismatches.length === 0 && summary.findingsWithMissingEvidence === 0;
+    summary.exportComplete = summary.missingBatches.length === 0 && summary.corruptBatches.length === 0 && summary.countMismatches.length === 0 && summary.aggregateMismatches.length === 0 && summary.findingsWithMissingEvidence === 0;
+    summary.complete = summary.exportComplete && summary.crawlComplete === true;
     if (summary.findings === 0 && (expected.findings > 0 || expected.recordedFindings > 0 || expected.improvements > 0 || summary.missingBatches.length || summary.corruptBatches.length || summary.countMismatches.length || summary.aggregateMismatches.length)) {
       throw error('PAGEGATE_EXPORT_EMPTY', 'No findings could be read even though results are recorded or some batches are unavailable. No export was created. Reload the saved results and try again.');
     }

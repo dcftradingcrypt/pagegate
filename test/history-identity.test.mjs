@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { rekeySavedCrawl } from '../web/history-identity.js';
+import { createLegacyUrlRecovery, LEGACY_URL_LIMIT_WARNING, validateCrawlRecovery } from '../web/crawl-recovery.js';
 
 const originalId = 'deleted-session', restoredId = 'restored-session';
 const urls = ['https://example.test/one/', 'https://example.test/two/'];
@@ -133,4 +134,62 @@ test('a fresh valid session identity and a portable backup are required', () => 
   for (const value of [null, scan(), { savedCrawl: { version: 1, sessionId: originalId } }]) {
     assert.throws(() => rekeySavedCrawl(value, restoredId), /validated saved crawl backup/);
   }
+});
+
+function recoveryReceipt() {
+  const cp = { ...checkpoint(), batch: 1, discoveryIssues: [LEGACY_URL_LIMIT_WARNING] };
+  const builder = createLegacyUrlRecovery(cp);
+  builder.addReport({ ...scan(1), references: [{ id: 'lost', kind: 'link', sourceUrl: urls[0], targetUrl: 'https://example.test/lost/' }],
+    crawlProgress: { ...progress(1), discoveryIssues: [LEGACY_URL_LIMIT_WARNING] } });
+  return builder.finish({ historyComplete: true }).crawlRecovery;
+}
+
+test('restored recovery receipts follow every known header while retaining provenance and inventories by reference', () => {
+  const original = portable(), receipt = recoveryReceipt();
+  original.crawlRecovery = receipt;
+  original.continuation.crawlRecovery = receipt;
+  original.crawlProgress.crawlRecovery = receipt;
+  original.continuationDelta = { kind: 'crawl-checkpoint-delta', ...progress(), baseBatch: 1, crawlRecovery: receipt,
+    summary: { ...progress(), crawlRecovery: receipt }, auditedAdded: [urls[0]] };
+  original.savedCrawl.crawlRecovery = receipt;
+  original.savedCrawl.checkpoint.crawlRecovery = receipt;
+  original.savedCrawl.batches[1].crawlRecovery = receipt;
+  original.savedCrawl.batches[1].report.crawlRecovery = receipt;
+  original.savedCrawl.batches[1].report.crawlProgress.crawlRecovery = receipt;
+  original.extension = { crawlRecovery: receipt };
+  freezeTree(original);
+  const before = JSON.stringify(original), restored = rekeySavedCrawl(original, restoredId);
+  const receipts = [restored.crawlRecovery, restored.continuation.crawlRecovery, restored.crawlProgress.crawlRecovery,
+    restored.continuationDelta.crawlRecovery, restored.continuationDelta.summary.crawlRecovery,
+    restored.savedCrawl.crawlRecovery, restored.savedCrawl.checkpoint.crawlRecovery,
+    restored.savedCrawl.batches[1].crawlRecovery, restored.savedCrawl.batches[1].report.crawlRecovery,
+    restored.savedCrawl.batches[1].report.crawlProgress.crawlRecovery];
+  for (const value of receipts) {
+    assert.equal(value.sessionId, restoredId);
+    assert.equal(validateCrawlRecovery(value, { ...progress(), sessionId: restoredId }).sessionId, restoredId);
+    for (const key of ['counts', 'batches', 'provenance']) assert.equal(value[key], receipt[key], `${key} is evidence, not a new identity`);
+    assert.equal(value.sourceBatch, receipt.sourceBatch);
+    assert.equal(value.appliedBatch, receipt.appliedBatch);
+  }
+  assert.equal(restored.continuation.audited, original.continuation.audited);
+  assert.equal(restored.continuation.pending, original.continuation.pending);
+  assert.equal(restored.continuationDelta.auditedAdded, original.continuationDelta.auditedAdded);
+  assert.equal(restored.findings, original.findings);
+  assert.equal(restored.references, original.references);
+  assert.equal(restored.extension, original.extension, 'unknown extension payloads remain untouched');
+  assert.equal(JSON.stringify(original), before);
+});
+
+test('comparison receipts rekey with their session and preserve unrelated baseline recovery', () => {
+  const current = portable(), receipt = recoveryReceipt(), baseline = scan(2, 'unrelated-session');
+  current.crawlRecovery = receipt;
+  baseline.crawlRecovery = { ...receipt, sessionId: 'unrelated-session' };
+  baseline.crawlProgress.crawlRecovery = baseline.crawlRecovery;
+  const original = freezeTree({ schemaVersion: 1, kind: 'comparison', current, baseline, crawlRecovery: receipt, savedCrawl: current.savedCrawl });
+  const restored = rekeySavedCrawl(original, restoredId);
+  assert.equal(restored.crawlRecovery.sessionId, restoredId);
+  assert.equal(restored.current.crawlRecovery.sessionId, restoredId);
+  assert.equal(restored.baseline, baseline);
+  assert.equal(restored.baseline.crawlRecovery, baseline.crawlRecovery);
+  assert.equal(restored.baseline.crawlProgress.crawlRecovery, baseline.crawlRecovery);
 });

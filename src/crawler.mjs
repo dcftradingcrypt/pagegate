@@ -171,6 +171,7 @@ export function createCrawlSession(input, continuation = null) {
     pendingResources: new ChangingSet(previous?.pendingResources), checkedResources: new ChangingSet(previous?.checkedResources),
     pendingSitemaps: new ChangingSet(previous?.pendingSitemaps), reviewedSitemaps: new ChangingSet(previous?.reviewedSitemaps),
     discoveryIssues: new ChangingSet(previous?.discoveryIssues), unavailable: 0, nonHtml: 0, busy: false,
+    crawlRecovery: previous?.crawlRecovery ?? null,
     // Only completed responses deferred by a batch limit are carried forward.
     // Bodies are retained only for HTML still needing an audit. These bounded
     // responses are private runtime state, never checkpoint contents.
@@ -195,10 +196,11 @@ function sessionProgress(state) {
   return {
     version: 1, sessionId: state.sessionId, batch: state.batch, startUrl: state.startUrl, origin: state.origin, basePath: state.basePath,
     counts, canContinue: Boolean(state.pending.size || state.pendingSitemaps.size),
-    discoveryComplete: state.batch > 0 && !state.pending.size && !state.pendingSitemaps.size && !state.discoveryIssues.size,
+    discoveryComplete: state.batch > 0 && !state.pending.size && !state.pendingSitemaps.size && !state.discoveryIssues.size && !state.crawlRecovery,
     unavailable: state.unavailable, nonHtml: state.nonHtml, pendingSitemapCount: state.pendingSitemaps.size, reviewedSitemapCount: state.reviewedSitemaps.size,
     pendingResourceCount: state.pendingResources.size, checkedResourceCount: state.checkedResources.size,
     discoveryIssues: [...state.discoveryIssues],
+    ...(state.crawlRecovery ? { crawlRecovery: state.crawlRecovery } : {}),
   };
 }
 
@@ -324,7 +326,7 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
   const releasedBodies = new WeakSet();
   const robotsCache = new Map();
   const crawlTrace = {
-    version: 1, product: 'PageGate', userAgent: 'PageGate/0.6.11', robots: [], robotsOmitted: 0, decisionsOmitted: 0,
+    version: 1, product: 'PageGate', userAgent: 'PageGate/0.6.12', robots: [], robotsOmitted: 0, decisionsOmitted: 0,
     limits: { ...ROBOTS_TRACE_LIMITS },
     crawlLimits: {
       references: SCAN_LIMITS.references, evidenceBytes: BATCH_LIMITS.evidenceBytes,
@@ -982,7 +984,7 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
   const delta = checkpointDelta(state, previous.batch);
   if (!scopeTransition) validateChangedIdentities(state, delta);
   const report = {
-    schemaVersion: 1, kind: 'scan', toolVersion: '0.6.11',
+    schemaVersion: 1, kind: 'scan', toolVersion: '0.6.12',
     startUrl: config.startUrl, effectiveOrigin, startedAt, finishedAt: new Date().toISOString(), config,
     pages: [...pages.values()].sort((a, b) => a.url.localeCompare(b.url)),
     checks: [...checks.values()].sort((a, b) => a.requestedUrl.localeCompare(b.requestedUrl)),
