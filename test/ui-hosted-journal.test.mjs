@@ -36,7 +36,7 @@ async function fixture() {
   } finally { globalThis.fetch = originalFetch; }
   const ui = app(), calls = { created: 0, batches: 0, exported: 0, sessions: new Set(), modes: [] }, firstModes = new WeakMap();
   ui.context.__shippedRunner = {
-    createHostedCrawlSession(...args) { calls.created++; const session=runner.createHostedCrawlSession(...args);firstModes.set(session,args[1]?'full':'delta');return session; },
+    async createHostedCrawlSession(...args) { calls.created++; const session=await runner.createHostedCrawlSession(...args);firstModes.set(session,args[1]?'full':'delta');return session; },
     async runHostedCheck(payload, options) {
       calls.batches++; calls.sessions.add(options.session);
       assert.equal(payload.continuation, null, 'a live batch must not receive a copied full frontier');

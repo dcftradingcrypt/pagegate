@@ -8,6 +8,7 @@ import { validateContinuation } from '../src/continuation.mjs';
 import { createCrawlSession, exportCrawlCheckpoint, scanSite } from '../src/crawler.mjs';
 import { openCrawlDatabase, storageTransaction } from '../web/session-store.js';
 import { CHECKPOINT_JOURNAL_STORES, prepareCheckpointWrite, readCheckpointHead, readJournalCheckpoint, validateCheckpointDelta } from '../web/checkpoint-journal.js';
+import { classifyInspectionUrl, createInspectionPolicy, newInspectionGroup, selectInspectionGroup, updateInspectionGroup } from '../web/inspection-plan.js';
 
 const origin = 'https://recovery.example';
 const url = path => `${origin}${path}`;
@@ -50,6 +51,69 @@ test('recovery keeps completed identities, correct URL roles, and exact batch pr
     { batch: 3, addedPages: 1, addedResources: 0, promotedPages: 0, requeuedSitemaps: 0 },
     { batch: 4, addedPages: 1, addedResources: 0, promotedPages: 2, requeuedSitemaps: 1 },
   ]);
+  assert.deepEqual(validateContinuation(result.checkpoint), result.checkpoint);
+});
+
+test('diagnostic recovery restores actual links without expanding closed representatives or losing individually unrequested identities', async t => {
+  const inspectionPolicy = createInspectionPolicy(url('/blog/'));
+  const catalog = id => url(`/catalog/p${id}.html`);
+  let group = newInspectionGroup(classifyInspectionUrl(catalog(1), inspectionPolicy), catalog(1));
+  for (const id of [2, 3, 4, 5]) group = updateInspectionGroup(group, catalog(id));
+  group = selectInspectionGroup(group);
+  for (const id of [6, 7]) group = updateInspectionGroup(group, catalog(id));
+  const cp = checkpoint({ startUrl: url('/blog/'), audited: [url('/blog/'), ...group.selected], processedOther: [],
+    pending: [catalog(6)], pendingResources: [catalog(6)], checkedResources: [catalog(7)],
+    inspectionPolicy, inspectionGroups: [group], omitted: [catalog(3), catalog(4)], linkOnlyPending: [catalog(6)], linkOnlyChecked: [catalog(7)] });
+  const before = structuredClone(cp), builder = createLegacyUrlRecovery(cp);
+  builder.addReport(report(cp, 4, { references: [ref(catalog(3)), ref(catalog(8)), ref(url('/blog/recovered')),
+    ref(url('/about')), ref(url('/image.png'), 'image'), ref(catalog(9), 'image'), ref(catalog(9)),
+    ref(url('/makers/m1.html')), ref(catalog(6)), ref(catalog(7)), ref(catalog(1)), ref(catalog(8))] }));
+  const result = builder.finish({ historyComplete: true, boundaryBatch: 3 }), recovered = result.checkpoint;
+  assert.deepEqual(cp, before, 'recovery prepares a new checkpoint without changing saved inputs');
+  assert.deepEqual(recovered.inspectionPolicy, cp.inspectionPolicy);
+  assert.deepEqual(recovered.inspectionGroups[0].selected, cp.inspectionGroups[0].selected);
+  assert.equal(recovered.inspectionGroups[0].total, 9, 'only genuinely new pattern identities expand the recorded group');
+  assert.equal(recovered.inspectionGroups[1].total, 1);
+  assert.equal(recovered.inspectionGroups[1].closed, false, 'new groups are selected by the next crawl, not by recovery');
+  assert.deepEqual(recovered.omitted, [catalog(4)], 'a sitemap-only URL stays individually unrequested');
+  assert.deepEqual(recovered.linkOnlyChecked, [catalog(7)]);
+  assert.deepEqual(recovered.checkedResources, [catalog(7)]);
+  assert.deepEqual(new Set(recovered.linkOnlyPending), new Set([catalog(6), catalog(3), catalog(8), catalog(9), url('/makers/m1.html')]));
+  assert.deepEqual(new Set(recovered.pendingResources), new Set([...recovered.linkOnlyPending, url('/image.png')]));
+  assert.equal(recovered.counts.known, cp.counts.known + 6, 'promoting a known omission does not manufacture another identity');
+  assert.equal(recovered.counts.omitted, 1);
+  assert.deepEqual(recovered.inspection, { ...cp.inspection, groupCount: 2, omitted: 1, activePending: 8 });
+  assert.equal(result.crawlRecovery.counts.addedPages, 5);
+  assert.equal(result.crawlRecovery.counts.addedResources, 1);
+  assert.equal(result.crawlRecovery.counts.promotedPages, 1);
+  assert.deepEqual(validateContinuation(recovered), recovered);
+
+  const db = await openCrawlDatabase(new IDBFactory()); t.after(() => db.close());
+  const save = (value, failSave = false) => storageTransaction(db, ['crawlBatches', ...CHECKPOINT_JOURNAL_STORES], 'readwrite', (tx, controls) => {
+    tx.objectStore('crawlBatches').add({ sessionId: value.sessionId, batch: value.batch, report: { crawlRecovery: value.crawlRecovery } });
+    prepareCheckpointWrite(tx, controls, { checkpoint: value, onStored() { if (failSave) throw new Error('Recovery save failed'); } });
+  });
+  await save(cp);
+  const committed = { ...recovered, batch: cp.batch + 1 };
+  await assert.rejects(save(committed, true), /Recovery save failed/);
+  assert.equal((await readCheckpointHead(db, cp.sessionId)).batch, cp.batch);
+  assert.deepEqual((await readJournalCheckpoint(db, cp.sessionId)).omitted, cp.omitted);
+  await save(committed);
+  const reopened = validateContinuation(await readJournalCheckpoint(db, cp.sessionId));
+  assert.deepEqual(reopened, committed);
+  assert.equal(createLegacyUrlRecovery(reopened).required, false);
+});
+
+test('diagnostic recovery keeps its completion summary aligned when only a sitemap needs rereading', () => {
+  const inspectionPolicy = createInspectionPolicy(url('/blog/'));
+  const cp = checkpoint({ startUrl: url('/blog/'), inspectionPolicy, inspectionGroups: [], omitted: [], linkOnlyPending: [], linkOnlyChecked: [] });
+  assert.equal(cp.inspection.planComplete, true);
+  const builder = createLegacyUrlRecovery(cp);
+  builder.addReport(report(cp, cp.batch, { maps: [{ url: url('/sitemap.xml'), state: 'read' }] }));
+  const result = builder.finish({ historyComplete: true, boundaryBatch: 3 });
+  assert.equal(result.checkpoint.inspection.planComplete, false);
+  assert.equal(result.checkpoint.inspection.activePending, 0);
+  assert.equal(result.checkpoint.canContinue, true);
   assert.deepEqual(validateContinuation(result.checkpoint), result.checkpoint);
 });
 

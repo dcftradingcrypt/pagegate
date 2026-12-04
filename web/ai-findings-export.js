@@ -1,5 +1,6 @@
 // A portable, line-oriented evidence export. Only one saved batch is read at
 // a time; raw page inventories and continuation checkpoints never enter it.
+import { validateInspectionPolicy, validateInspectionGroup, validateInspectionSummary } from './inspection-plan.js';
 export const MAX_AI_EXPORT_BYTES = 100 * 1024 * 1024;
 const WRITE_CHARACTERS = 32 * 1024;
 const MAX_SUMMARY_RULES = 1024;
@@ -23,8 +24,14 @@ function inspectionContext(scan, item, sessionId, availability = 'readable') {
     pendingSitemapCount: validCount(original.pendingSitemapCount) ? original.pendingSitemapCount : null,
     unavailable: validCount(original.unavailable) ? original.unavailable : null,
     nonHtml: validCount(original.nonHtml) ? original.nonHtml : null,
+    ...(original.inspection ? { inspection: validateInspectionSummary(original.inspection) } : {}),
   } : null;
   const recovery = object(scan?.crawlRecovery) ?? object(original?.crawlRecovery);
+  const policy = validateInspectionPolicy(original?.inspectionPolicy ?? scan?.inspectionPolicy);
+  const rawInspection = object(scan?.inspection) ?? object(original?.inspection);
+  const inspection = rawInspection ? { ...validateInspectionSummary(rawInspection),
+    ...(Array.isArray(rawInspection.groups) ? { groupScope: rawInspection.groupScope || 'batch', groups: rawInspection.groups.map(validateInspectionGroup) } : {}),
+  } : null;
   return {
     type: 'inspection-context', sessionId, batch: item.batch, source: item.source, availability,
     toolVersion: typeof scan?.toolVersion === 'string' ? scan.toolVersion : null,
@@ -35,13 +42,16 @@ function inspectionContext(scan, item, sessionId, availability = 'readable') {
     discovery: discovery ? { status: discovery.status ?? null, method: discovery.method ?? null, notes: [...array(discovery.notes)], excludedCount: discovery.excludedCount ?? null, exclusionsTruncated: discovery.exclusionsTruncated ?? null } : null,
     evidence: scan ? { findingSnapshot: scan.evidenceOnly === true, referenceRecords: scan.references.length } : null,
     ...(recovery ? { crawlRecovery: recovery } : {}),
+    inspectionMode: scan?.config?.inspectionMode ?? (inspection ? 'diagnostic' : null),
+    ...(policy ? { inspectionPolicy: policy } : {}),
+    ...(inspection ? { inspection } : {}),
   };
 }
 
 function inspectionComplete(context) {
   if (!context || context.availability !== 'readable') return null;
   const progress = context.progress, coverage = context.coverage;
-  if (progress?.discoveryIssues.length || progress?.canContinue === true || progress?.discoveryComplete === false ||
+  if (context.inspection?.omitted > 0 || context.inspection?.linkChecks > 0 || progress?.inspection?.omitted > 0 || progress?.inspection?.linkChecks > 0 || progress?.discoveryIssues.length || progress?.canContinue === true || progress?.discoveryComplete === false ||
       progress?.counts?.pending > 0 || progress?.pendingSitemapCount > 0 || progress?.unavailable > 0 ||
       coverage?.complete === false || coverage?.cancelled === true) return false;
   if (progress) return progress.discoveryComplete === true && coverage?.complete === true ? true : null;
@@ -139,7 +149,7 @@ export async function exportAiFindings({ sessionId, startUrl, batches, readBatch
     missingBatches: [], corruptBatches: [], countMismatches: [], aggregateMismatches: [], findingsWithMissingEvidence: 0,
     byType: { improvement: 0, error: 0, unverified: 0, other: 0 }, bySeverity: { error: 0, warning: 0, info: 0 },
     byCategory: { seo: 0, accessibility: 0, usability: 0, links: 0, unknown: 0, other: 0 }, byRule: Object.create(null), ruleCountsOmitted: 0,
-    exportComplete: false, crawlComplete: null, complete: false,
+    exportComplete: false, crawlComplete: null, inspectionComplete: null, complete: false,
     inspection: { latestBatch: expected.lastBatch, latestContext: null, contextBatches: 0, incompleteBatches: [], unknownBatches: [], evidenceOnlyBatches: [], discoveryIssueBatches: [] } };
   const compressed = new CompressionStream('gzip'), writer = compressed.writable.getWriter(), reader = compressed.readable.getReader();
   const chunks = [], encoder = new TextEncoder();
@@ -198,7 +208,7 @@ export async function exportAiFindings({ sessionId, startUrl, batches, readBatch
       else if (complete === null) summary.inspection.unknownBatches.push(item.batch);
       if (context.evidence?.findingSnapshot) summary.inspection.evidenceOnlyBatches.push(item.batch);
       if (context.progress?.discoveryIssues.length) summary.inspection.discoveryIssueBatches.push(item.batch);
-      if (item.batch === expected.lastBatch) { summary.inspection.latestContext = context; summary.crawlComplete = complete; }
+      if (item.batch === expected.lastBatch) { summary.inspection.latestContext = context; summary.crawlComplete = complete; summary.inspectionComplete = context.inspection?.planComplete ?? context.progress?.inspection?.planComplete ?? null; }
     };
     if (saved == null) { summary.missingBatches.push(item.batch); await writeContext(null, 'missing'); notify(item.batch); return; }
     const scan = scanFrom(saved, sessionId, item.batch, start.href);
@@ -239,6 +249,7 @@ export async function exportAiFindings({ sessionId, startUrl, batches, readBatch
         exportComplete: 'All selected finding records and their referenced evidence were exported without a recorded gap.',
         crawlComplete: 'Latest recorded crawl scope: true only with explicit completion evidence and no recorded pending work, discovery issues, unavailable pages, or incomplete latest coverage; false when unfinished work is known; null when completion evidence is unavailable. Earlier batch boundaries do not prevent later completion. This does not establish every possible site URL or search-engine indexing.',
         complete: 'True only when exportComplete is true and crawlComplete is true. Export success alone does not mean the crawl finished.',
+        inspectionComplete: 'Whether the latest selected diagnostic plan finished. It can be true while crawlComplete is false because URLs were intentionally not fetched individually. Group representatives do not establish identical content or successful responses for unselected URLs.',
       },
       contents: 'Findings, their original served-HTML/HTTP evidence, and an inspection-context record for each batch. Context includes recorded coverage, discovery limitations, unavailable evidence, and recovery information. Findings in different batches remain separate. Page inventories, resume checkpoint URL arrays, and raw response bodies are not included.' });
     for (const item of metadata) await writeBatch(item);

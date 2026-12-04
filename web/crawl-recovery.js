@@ -1,4 +1,6 @@
 /** Recover identities omitted by the retired lifetime URL limit, never evidence. */
+import { classifyInspectionUrl, newInspectionGroup, updateInspectionGroup } from './inspection-plan.js';
+
 export const LEGACY_URL_LIMIT_WARNING = 'The discovered-URL record limit was reached. Additional URLs were not retained or followed.';
 export const LEGACY_URL_LIMIT_ISSUE = LEGACY_URL_LIMIT_WARNING;
 
@@ -100,6 +102,8 @@ export function createLegacyUrlRecovery(checkpoint, { previousRecovery = null } 
 
   const audited = new Set(checkpoint.audited), processed = new Set(checkpoint.processedOther.map(row => row.url));
   const pending = new Set(checkpoint.pending), pendingResources = new Set(list(checkpoint.pendingResources)), checkedResources = new Set(list(checkpoint.checkedResources));
+  const omitted = new Set(list(checkpoint.omitted)), linkOnlyPending = new Set(list(checkpoint.linkOnlyPending)), linkOnlyChecked = new Set(list(checkpoint.linkOnlyChecked));
+  const inspectionPolicy = checkpoint.inspectionPolicy, inspectionGroups = new Map(list(checkpoint.inspectionGroups).map(group => [group.key, group]));
   const pendingSitemaps = new Set(checkpoint.pendingSitemaps), reviewedSitemaps = new Set(checkpoint.reviewedSitemaps);
   const added = new Map(), seen = new Set(), provenance = new Map();
   const counts = Object.fromEntries(COUNT_FIELDS.map(key => [key, 0])), batches = Object.fromEntries(RANGE_FIELDS.map(key => [key, []]));
@@ -117,6 +121,53 @@ export function createLegacyUrlRecovery(checkpoint, { previousRecovery = null } 
     const url = normalizedUrl(reference.targetUrl);
     if (!url) { counts.invalidReferences++; return; }
     if (!inScope(url) || audited.has(url) || processed.has(url)) return;
+    if (inspectionPolicy) {
+      // A deliberately unrequested sitemap candidate is not a lost identity.
+      // An actual saved HTML reference does justify a response check, while a
+      // completed link-only response must never be fetched again by recovery.
+      if (linkOnlyPending.has(url) || linkOnlyChecked.has(url)) return;
+      const wasKnown = pending.has(url) || checkedResources.has(url) || omitted.has(url);
+      const previous = added.get(url);
+      let asPage = false, asLink = false;
+      if (reference.kind === 'link') {
+        const decision = classifyInspectionUrl(url, inspectionPolicy);
+        if (decision.kind === 'pattern') {
+          // Resource references are not page-pattern discoveries. A newly
+          // recovered resource can acquire that identity from a later link.
+          if (!wasKnown || previous?.role === 'resource') {
+            const group = inspectionGroups.get(decision.groupKey);
+            inspectionGroups.set(decision.groupKey, group ? updateInspectionGroup(group, url) : newInspectionGroup(decision, url));
+          }
+          asPage = Boolean(inspectionGroups.get(decision.groupKey)?.selected.includes(url));
+          asLink = !asPage;
+        } else asPage = decision.kind === 'full';
+      }
+      if (checkedResources.has(url)) {
+        if (asLink) { linkOnlyChecked.add(url); return; }
+        if (!asPage) return;
+        checkedResources.delete(url); pending.add(url); count(row, 'promotedPages');
+      } else if (pending.has(url)) {
+        if (!pendingResources.has(url) || !asPage && !asLink) return;
+        if (asPage) pendingResources.delete(url);
+        if (asLink) linkOnlyPending.add(url);
+        if (previous?.role === 'resource') {
+          count(previous.row, 'addedResources', -1); count(row, 'addedPages'); added.set(url, { role: 'page', row });
+        } else if (asPage) count(row, 'promotedPages');
+      } else {
+        pending.add(url);
+        if (!asPage) pendingResources.add(url);
+        if (asLink) linkOnlyPending.add(url);
+        if (omitted.delete(url)) {
+          // Keep the receipt schema: promotedPages means an already recorded
+          // candidate moved into active inspection, which can be response-only.
+          count(row, 'promotedPages');
+        } else {
+          const role = asPage || asLink ? 'page' : 'resource';
+          added.set(url, { role, row }); count(row, role === 'page' ? 'addedPages' : 'addedResources');
+        }
+      }
+      return;
+    }
     if (reference.kind === 'link') {
       if (pendingResources.has(url)) {
         pendingResources.delete(url);
@@ -182,7 +233,11 @@ export function createLegacyUrlRecovery(checkpoint, { previousRecovery = null } 
     const next = { ...checkpoint, pending: [...pending], pendingResources: [...pendingResources], checkedResources: [...checkedResources],
       pendingSitemaps: [...pendingSitemaps], reviewedSitemaps: [...reviewedSitemaps], discoveryIssues: [...checkpoint.discoveryIssues],
       counts: { audited: checkpoint.audited.length, processedOther: checkpoint.processedOther.length, pending: pending.size,
-        ...(checkedResources.size ? { checkedResources: checkedResources.size } : {}), known: checkpoint.audited.length + checkpoint.processedOther.length + pending.size + checkedResources.size },
+        ...(checkedResources.size ? { checkedResources: checkedResources.size } : {}), ...(omitted.size ? { omitted: omitted.size } : {}),
+        known: checkpoint.audited.length + checkpoint.processedOther.length + pending.size + checkedResources.size + omitted.size },
+      ...(inspectionPolicy ? { inspectionGroups: [...inspectionGroups.values()], omitted: [...omitted], linkOnlyPending: [...linkOnlyPending], linkOnlyChecked: [...linkOnlyChecked],
+        inspection: { ...checkpoint.inspection, groupCount: inspectionGroups.size, omitted: omitted.size, linkChecks: linkOnlyChecked.size,
+          activePending: pending.size, planComplete: !pending.size && !pendingSitemaps.size } } : {}),
       canContinue: Boolean(pending.size || pendingSitemaps.size), discoveryComplete: false, crawlRecovery };
     finished = { checkpoint: next, crawlRecovery, changed: true, required }; return finished;
   };

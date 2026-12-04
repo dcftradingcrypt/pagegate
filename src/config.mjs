@@ -1,4 +1,5 @@
 import { SCAN_DEFAULTS, SCAN_LIMITS } from './limits.mjs';
+import { normalizeInspectionMode } from '../web/inspection-plan.js';
 
 const numbers={maxPages:[1,SCAN_LIMITS.maxPages,SCAN_DEFAULTS.maxPages],maxChecks:[1,SCAN_LIMITS.maxChecks,SCAN_DEFAULTS.maxChecks],concurrency:[1,8,4],timeoutMs:[100,60000,8000],maxHtmlBytes:[1024,5000000,2000000],maxRedirects:[1,12,8]};
 export function httpUrl(value,label='URL') {
@@ -9,6 +10,7 @@ export function httpUrl(value,label='URL') {
 export function validateConfig(input) {
   if(!input||typeof input!=='object') throw new Error('A scan configuration is required.');
   const config={startUrl:httpUrl(input.startUrl,'Site URL')};
+  if(input.inspectionMode!==undefined) config.inspectionMode=normalizeInspectionMode(input.inspectionMode);
   for(const [key,[min,max,defaultValue]] of Object.entries(numbers)) {
     const val=input[key]===undefined?defaultValue:Number(input[key]);
     if(!Number.isInteger(val)||val<min||val>max) throw new Error(`${key} must be between ${min} and ${max}.`);

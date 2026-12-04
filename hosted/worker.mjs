@@ -89,7 +89,7 @@ export function createWorker(assets, { fetchImpl = globalThis.fetch.bind(globalT
     async fetch(request) {
       const local = new URL(request.url);
       if (local.pathname === '/api/status' && request.method === 'GET') {
-        return json({ mode: 'hosted', version: '0.6.12', limits: { maxPages: SCAN_LIMITS.maxPages, maxChecks: SCAN_LIMITS.maxChecks }, capabilities: { allowPrivate: false } });
+        return json({ mode: 'hosted', version: '0.6.13', limits: { maxPages: SCAN_LIMITS.maxPages, maxChecks: SCAN_LIMITS.maxChecks }, capabilities: { allowPrivate: false } });
       }
       if (local.pathname === '/api/fetch') {
         if (request.method !== 'POST') return json({ error: 'Use POST.' }, 405);
@@ -107,7 +107,7 @@ export function createWorker(assets, { fetchImpl = globalThis.fetch.bind(globalT
         try {
           const target = publicTarget(input.url, local.origin);
           const readMode = input.readMode ?? 'html';
-          if (!['html', 'text', 'sitemap'].includes(readMode)) throw networkError('invalid-options');
+          if (!['html', 'headers', 'text', 'sitemap'].includes(readMode)) throw networkError('invalid-options');
           const timeoutMs = integer(input.timeoutMs, 8000, 50, 12000);
           const maxBytes = integer(input.maxBytes, 2000000, 128, readMode === 'text' ? 512000 : readMode === 'sitemap' ? SITEMAP_LIMITS.bytes : 2000000);
           const controller = new AbortController();
@@ -119,7 +119,7 @@ export function createWorker(assets, { fetchImpl = globalThis.fetch.bind(globalT
             const response = await fetchImpl(target.href, {
               method: 'GET',
               redirect: 'manual',
-              headers: { 'User-Agent': 'PageGate/0.6.12', Accept: '*/*', 'Accept-Encoding': 'identity' },
+              headers: { 'User-Agent': 'PageGate/0.6.13', Accept: '*/*', 'Accept-Encoding': 'identity' },
               signal: controller.signal,
             });
             const rawType = response.headers.get('Content-Type') ?? '';
@@ -129,7 +129,7 @@ export function createWorker(assets, { fetchImpl = globalThis.fetch.bind(globalT
               xRobotsTag: response.headers.has('X-Robots-Tag') ? [response.headers.get('X-Robots-Tag')] : [],
               linkHeader: response.headers.has('Link') ? [response.headers.get('Link')] : [],
             };
-            const shouldRead = !REDIRECTS.has(result.status) && (['text', 'sitemap'].includes(readMode) || HTML_TYPES.has(contentType));
+            const shouldRead = !REDIRECTS.has(result.status) && (['text', 'sitemap'].includes(readMode) || readMode === 'html' && HTML_TYPES.has(contentType));
             if (shouldRead) {
               const content = await boundedBytes(response.body, maxBytes, controller.signal);
               result.truncated = content.truncated;

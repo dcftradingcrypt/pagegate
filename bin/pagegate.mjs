@@ -33,6 +33,7 @@ Options:
   --markdown <file>         Repair brief for an issue or developer
   --contracts <file>        JSON array of important link contracts
   --all                    Save bounded batches and continue through the known queue
+  --inspection <mode>      full (default) or diagnostic (section + URL representatives)
   --continue <file>         Resume a saved checkpoint or report; not a comparison
   --max-pages <n>           Per-batch page limit (default 250, max 10000)
   --max-checks <n>          Per-batch URL-check limit (default 2500, max 100000)
@@ -54,7 +55,7 @@ errors; existing errors remain visible. HTTP/served HTML only: no JS rendering,
 logins, form submissions, or purchase verification. No API keys or account.
 `;
 const boolean=['help','version','all','external','allow-private','ignore-robots','no-sitemaps','json','quiet','strictPort','strict-port','open','no-open'];
-const strings=['baseline','continue','out','html','markdown','contracts','max-pages','max-checks','timeout','concurrency','base-path','baseline-base-path','port','host'];
+const strings=['baseline','continue','out','html','markdown','contracts','inspection','max-pages','max-checks','timeout','concurrency','base-path','baseline-base-path','port','host'];
 async function save(file,content){await mkdir(path.dirname(path.resolve(file)),{recursive:true});await writeFile(file,content);}
 async function loadReport(file){return validateReport(JSON.parse(await readFile(file,'utf8')));}
 async function main(){
@@ -79,6 +80,7 @@ async function main(){
   } else if(command==='scan'){
     if(args.length!==1)throw new Error('scan needs one current site URL.');
     const input={startUrl:args[0],checkExternal:!!values.external,allowPrivate:!!values['allow-private'],respectRobots:!values['ignore-robots'],discoverSitemaps:!values['no-sitemaps']};
+    if(values.inspection!==undefined)input.inspectionMode=values.inspection;
     if((values.all||values.continue)&&values.baseline)throw new Error('A continued crawl is not a baseline comparison. Run these separately.');
     let continuation=null;
     if(values.continue){const saved=JSON.parse(await readFile(values.continue,'utf8'));continuation=saved.kind?continuationFromReport(saved):validateContinuation(saved);input.basePath=continuation.basePath;}

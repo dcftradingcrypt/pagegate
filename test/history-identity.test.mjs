@@ -93,6 +93,36 @@ test('delta identities and their summaries change while added and removed URL ar
   assert.equal(delta.summary.sessionId, originalId);
 });
 
+test('restoring diagnostic history retains its policy, individual omissions, and representative records without copying the ledger', () => {
+  const original = portable();
+  const inspectionPolicy = { version: 1, mode: 'diagnostic', focusPath: '/blog/', strategy: 'section-and-url-patterns' };
+  const inspection = { version: 1, mode: 'diagnostic', focusPath: '/blog/', groupCount: 1, omitted: 1, linkChecks: 1, activePending: 1, planComplete: false };
+  const candidates = [1, 2, 3, 4].map(id => `https://example.test/catalog/p${id}.html`), selected = [candidates[0], candidates[1], candidates[3]];
+  const checkedLink = 'https://example.test/navigation/checked';
+  const fields = { inspectionPolicy, inspectionGroups: [{ key: '["default","/catalog/{id}.html"]', pattern: '/catalog/{id}.html', language: 'default', total: 4,
+    first: candidates[0], second: candidates[1], last: candidates[3], selected, closed: true }],
+    audited: [urls[0], ...selected], pendingResources: [urls[1]], checkedResources: [checkedLink], omitted: [candidates[2]],
+    linkOnlyPending: [urls[1]], linkOnlyChecked: [checkedLink], inspection,
+    counts: { audited: 4, processedOther: 0, pending: 1, checkedResources: 1, omitted: 1, known: 7 } };
+  Object.assign(original.continuation, fields);
+  Object.assign(original.savedCrawl.checkpoint, fields);
+  original.inspection = { ...inspection, groups: fields.inspectionGroups, groupScope: 'batch' };
+  original.crawlProgress.inspection = inspection;
+  original.continuationDelta = { kind: 'crawl-checkpoint-delta', ...progress(), summary: { ...progress(), inspection }, omittedAdded: fields.omitted, inspectionGroupsAdded: fields.inspectionGroups };
+  freezeTree(original);
+  const restored = rekeySavedCrawl(original, restoredId);
+  assert.equal(restored.continuation.sessionId, restoredId);
+  assert.equal(restored.continuationDelta.summary.sessionId, restoredId);
+  for (const key of Object.keys(fields)) {
+    assert.equal(restored.continuation[key], original.continuation[key], key);
+    assert.equal(restored.savedCrawl.checkpoint[key], original.savedCrawl.checkpoint[key], key);
+  }
+  assert.equal(restored.crawlProgress.inspection, inspection);
+  assert.equal(restored.inspection, original.inspection);
+  assert.equal(restored.continuationDelta.omittedAdded, fields.omitted);
+  assert.equal(restored.continuationDelta.inspectionGroupsAdded, fields.inspectionGroups);
+});
+
 test('comparison restore keeps an unrelated baseline and its evidence unchanged', () => {
   const portableScan = portable(), baseline = scan(1, 'unrelated-session');
   baseline.continuationDelta = { kind: 'crawl-checkpoint-delta', ...progress(1, 'unrelated-session'), summary: progress(1, 'unrelated-session') };

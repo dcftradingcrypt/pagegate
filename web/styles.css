@@ -242,3 +242,11 @@ body{font-size:16px}
 @media(max-width:650px){.history-toolbar{padding:12px 16px;gap:10px;top:0}.history-toolbar [data-delete-selected]{margin-left:0}.history-delete-scope{padding:0 18px}.history-row .history-site{min-width:0;flex:1}.history-row .history-actions{width:100%}.history-more{margin:14px 18px}}
 
 .crawl-integrity{margin:0 0 1.5rem;padding:1.25rem;border:2px solid #a33b24;border-radius:.75rem;background:#fff8f5;color:#3a211c}.crawl-integrity h2{margin:0 0 .75rem;font-size:1.125rem}.crawl-integrity p{margin:.65rem 0;line-height:1.7}.crawl-integrity details{margin-top:.75rem}.crawl-integrity li{overflow-wrap:anywhere}.history-integrity{color:#9b2f20;font-weight:600}
+
+.inspection-options{margin:1.25rem 0;padding:1rem;border:1px solid var(--line,#d8e0eb);border-radius:.75rem;background:var(--surface,#fff)}
+.inspection-scope-hint{font-size:.9rem;line-height:1.6;margin:.65rem 0 0;color:var(--text,#17243a)}
+.inspection-summary{margin:1rem 0 1.5rem;padding:1.25rem;border:1px solid var(--line,#cdd8e7);border-left:4px solid var(--accent,#3c69d5);border-radius:.75rem;background:var(--surface,#fff)}
+.inspection-summary h2{margin:0 0 .6rem;font-size:1.15rem}.inspection-summary p{line-height:1.65}.inspection-summary details{margin-top:.8rem}.inspection-summary summary{cursor:pointer;font-weight:650}.inspection-counts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1rem;margin:1.1rem 0}.inspection-counts strong{display:block;font-size:1.65rem;font-variant-numeric:tabular-nums}.inspection-counts span{font-size:.875rem;line-height:1.5;display:block;margin-top:.25rem}.inspection-summary .inventory-url{display:inline-block;max-width:100%;overflow-wrap:anywhere}.inspection-summary .session-actions{margin-top:1rem}
+@media(max-width:680px){.inspection-counts{grid-template-columns:repeat(2,minmax(0,1fr))}.inspection-summary{padding:1rem}.inspection-counts strong{font-size:1.4rem}}
+
+.inspection-switch-note{display:block;max-width:42rem;font-size:.82rem;line-height:1.55;color:var(--muted,#526078)}

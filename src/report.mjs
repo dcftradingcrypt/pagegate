@@ -1,9 +1,10 @@
 import { validateContinuation } from './continuation.mjs';
 import { diagnoseCoverage, summarizeCoverage } from '../web/coverage-diagnosis.js';
 import { crawlSettings, inspectCrawlUrl, crawlDetailRows, clearCrawlDetailsCache, validCrawlDiagnostics, CRAWL_DETAILS_EXPORT_LIMIT } from '../web/crawl-details.js';
+import { validateInspectionPolicy, validateInspectionGroup, validateInspectionSummary } from '../web/inspection-plan.js';
 
 const MAX_ITEMS = 1000000;
-export const VERSION = '0.6.12';
+export const VERSION = '0.6.13';
 export const GROUPS = ['added', 'existing', 'resolved', 'notRechecked'];
 const str = value => String(value ?? '');
 const choose = (lang, en, ja) => lang === 'ja' ? ja : en;
@@ -20,6 +21,20 @@ export function validateReport(value) {
     if (r.crawlProgress !== undefined) {
       const progress = r.crawlProgress;
       if (!progress || progress.version !== 1 || typeof progress.sessionId !== 'string' || !Number.isInteger(progress.batch) || progress.batch < 1 || typeof progress.canContinue !== 'boolean' || typeof progress.discoveryComplete !== 'boolean' || !progress.counts || ['audited', 'processedOther', 'pending', 'known'].some(key => !Number.isInteger(progress.counts[key]) || progress.counts[key] < 0)) throw new Error('Invalid saved crawl progress.');
+      if (progress.inspection !== undefined) validateInspectionSummary(progress.inspection);
+    }
+    if (r.inspection !== undefined || r.inspectionPolicy !== undefined) {
+      const policy = validateInspectionPolicy(r.inspectionPolicy), summary = validateInspectionSummary(r.inspection);
+      if (!policy || !summary || policy.focusPath !== summary.focusPath || r.inspection.groupScope !== 'batch' || !Array.isArray(r.inspection.groups)) throw new Error('Invalid saved inspection plan.');
+      const keys = new Set();
+      for (const record of r.inspection.groups) {
+        const group = validateInspectionGroup(record);
+        if (!group || keys.has(group.key)) throw new Error('Invalid saved inspection groups.');
+        keys.add(group.key);
+      }
+      if (keys.size > summary.groupCount || (summary.omitted || summary.linkChecks) && r.coverage.complete) throw new Error('Uninspected URLs cannot have complete HTML coverage.');
+      const progress = r.continuation || r.crawlProgress;
+      if (progress?.inspection && Object.entries(summary).some(([key, value]) => progress.inspection[key] !== value)) throw new Error('Inspection progress does not match the report.');
     }
     for (const page of r.pages) if (!page || typeof page.url !== 'string' || typeof page.parseState !== 'string') throw new Error('Invalid page record.');
     if (!validCrawlDiagnostics(r.crawlDiagnostics)) throw new Error('Invalid saved crawler diagnostics.');
@@ -29,8 +44,8 @@ export function validateReport(value) {
       const discovery = r.discovery;
       if (!discovery || discovery.version !== 1 || !['complete', 'limited', 'cancelled'].includes(discovery.status)) throw new Error('Invalid discovery coverage.');
       for (const key of ['pages', 'sitemaps']) if (!Array.isArray(discovery[key]) || discovery[key].length > MAX_ITEMS) throw new Error(`Invalid discovery array: ${key}`);
-      for (const page of discovery.pages) if (!page || typeof page.url !== 'string' || !['audited', 'unavailable', 'not-html', 'unvisited'].includes(page.state) || !Array.isArray(page.sources) || page.sources.some(source => typeof source !== 'string')) throw new Error('Invalid discovered page.');
-      if (discovery.resources !== undefined && (!Array.isArray(discovery.resources) || discovery.resources.length > MAX_ITEMS || discovery.resources.some(row => !row || typeof row.url !== 'string' || row.role !== 'resource' || !['checked-resource', 'unavailable', 'unvisited'].includes(row.state) || row.reason != null && typeof row.reason !== 'string' || row.finalUrl != null && typeof row.finalUrl !== 'string' || row.sources !== undefined && (!Array.isArray(row.sources) || row.sources.some(source => typeof source !== 'string'))))) throw new Error('Invalid discovered resource.');
+      for (const page of discovery.pages) if (!page || typeof page.url !== 'string' || !['audited', 'unavailable', 'not-html', 'unvisited', 'not-selected'].includes(page.state) || !Array.isArray(page.sources) || page.sources.some(source => typeof source !== 'string')) throw new Error('Invalid discovered page.');
+      if (discovery.resources !== undefined && (!Array.isArray(discovery.resources) || discovery.resources.length > MAX_ITEMS || discovery.resources.some(row => !row || typeof row.url !== 'string' || !['resource', 'link'].includes(row.role) || !['checked-resource', 'unavailable', 'unvisited'].includes(row.state) || row.reason != null && typeof row.reason !== 'string' || row.finalUrl != null && typeof row.finalUrl !== 'string' || row.sources !== undefined && (!Array.isArray(row.sources) || row.sources.some(source => typeof source !== 'string'))))) throw new Error('Invalid discovered resource.');
       for (const sitemap of discovery.sitemaps) if (!sitemap || typeof sitemap.url !== 'string' || typeof sitemap.state !== 'string') throw new Error('Invalid sitemap record.');
       if (discovery.excluded !== undefined && (!Array.isArray(discovery.excluded) || discovery.excluded.length > MAX_ITEMS || discovery.excluded.some(item => !item || typeof item.url !== 'string' || typeof item.reason !== 'string'))) throw new Error('Invalid discovery exclusions.');
     }
@@ -131,18 +146,18 @@ function discoveredSources(sources, lang) {
 function discoverySummary(scan, lang) {
   const pages = scan.discovery.pages;
   const audited = pages.filter(page => page.state === 'audited').length;
-  const remaining = pages.filter(page => ['unvisited', 'unavailable'].includes(page.state)).length;
+  const remaining = pages.filter(page => ['unvisited', 'unavailable', 'not-selected'].includes(page.state)).length;
   const scope = scan.discovery.inventoryScope === 'batch' ? choose(lang, 'This batch: ', '今回分：') : '';
   return scope + choose(lang, `${pages.length} page candidates found · ${audited} HTML + SEO audited · ${remaining} not fully audited`, `見つかったページ候補 ${pages.length}件 · HTML・SEO確認済み ${audited}件 · HTML未確認 ${remaining}件`);
 }
 function progressText(scan, lang) {
   const progress = scan.continuation || scan.crawlProgress;
   if (!progress) return null;
-  const c = progress.counts, t = (en, ja) => choose(lang, en, ja);
+  const c = progress.counts, t = (en, ja) => choose(lang, en, ja), inspection = progress.inspection || scan.inspection;
   return {
     title: t(`Cumulative crawl through batch ${progress.batch}`, `${progress.batch}回目までの巡回の累計`),
-    counts: t(`${c.audited} unique HTML pages audited; ${c.pending} known URLs pending; ${c.processedOther} other processed URLs; ${c.checkedResources?`${c.checkedResources} resource HTTP checks recorded; `:''}${c.known} known URLs.`, `HTML・SEO検査済み ${c.audited}ページ／未処理のURL ${c.pending}件／その他の処理済みURL ${c.processedOther}件／${c.checkedResources?`ファイルの通信確認済み ${c.checkedResources}件／`:''}判明済みURL ${c.known}件。`),
-    state: progress.canContinue ? t('Work remains. Continue from the latest checkpoint; completed pages are skipped.', '続きの検査が残っています。最新の再開用記録から、検査済みのページを飛ばして続けられます。') : progress.discoveryComplete ? t('The discovered queue was processed. This is not proof that every existing URL was found.', '発見できたURLの処理が終わりました。存在するすべてのURLを発見したという意味ではありません。') : t('Some discovery or access could not be completed. Review the coverage notes.', 'ページの発見や取得を完了できない範囲があります。検査範囲の補足を確認してください。'),
+    counts: t(`${c.audited} unique HTML pages audited; ${c.pending} selected URLs pending; ${c.processedOther} other processed URLs; ${c.checkedResources?`${c.checkedResources} response-only checks recorded; `:''}${c.omitted?`${c.omitted} URLs retained without an individual request; `:''}${c.known} known URLs.`, `HTML・SEO検査済み ${c.audited}ページ／${inspection ? '取得対象の残り' : '未処理のURL'} ${c.pending}件／その他の処理済みURL ${c.processedOther}件／${c.checkedResources?`通信結果だけを確認 ${c.checkedResources}件／`:''}${c.omitted?`個別に取得せず記録 ${c.omitted}件／`:''}判明済みURL ${c.known}件。`),
+    state: progress.canContinue ? t('Work remains. Continue from the latest checkpoint; completed pages are skipped.', '続きの検査が残っています。最新の再開用記録から、検査済みのページを飛ばして続けられます。') : inspection?.planComplete ? t('The selected diagnostic work finished. Unfetched URLs and response-only links have not passed an HTML or SEO audit.', '今回の診断で選んだ対象の処理が終わりました。個別に取得していないURLや、通信だけ確認したリンク先のHTML・SEOは未確認です。') : progress.discoveryComplete ? t('The discovered queue was processed. This is not proof that every existing URL was found.', '発見できたURLの処理が終わりました。存在するすべてのURLを発見したという意味ではありません。') : t('Some discovery or access could not be completed. Review the coverage notes.', 'ページの発見や取得を完了できない範囲があります。検査範囲の補足を確認してください。'),
     scope: t('Findings, HTTP evidence, and duplicate metadata checks below belong to this batch. Cross-batch metadata duplication is not checked. Earlier batch reports retain their findings. URL candidates can include redirects, downloads, or deferred asset checks; they are not a count of unique HTML pages.', '以下の指摘・HTTPの根拠・重複判定は今回の検査分です。別の回に分かれたページ同士の重複は判定していません。以前の指摘は各回の報告書に残ります。URL候補には転送・ダウンロード・後回しの画像なども含まれ、HTMLページの実数とは異なります。'),
     inventory: t('The inventory below contains URLs attempted or discovered in this batch. The latest checkpoint contains the full remaining queue; it is stored separately in multi-batch exports.', '下の一覧は今回取得を試みた、または新しく発見したURLです。残りのURL全件は最新の再開用記録にあります。分割保存では各回の報告書と別に保存します。'),
   };

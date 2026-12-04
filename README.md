@@ -29,7 +29,7 @@ Scans run on your computer and send requests to the websites you choose. Results
 
 ![PageGate site discovery and audit coverage](docs/screenshot-crawl-en.jpg)
 
-The app checks the same site's pages automatically, including links found on pages beyond the homepage. It also reads `Sitemap:` declarations in `robots.txt` and sitemap indexes, using `/sitemap.xml` as a fallback, so a page listed only in a sitemap can still receive the same SEO and link checks.
+The app discovers same-site URLs from served HTML, `Sitemap:` declarations in `robots.txt`, and sitemap indexes, with `/sitemap.xml` as a fallback. **Version 0.6.13 separates finding structure/SEO problems from inspecting every individual URL.** The new default inspects the entry section and its language versions in detail. Other repeated URL formats use representatives; real links from inspected pages receive response checks, and files are checked without reading their bodies. Unfetched URLs stay recorded and are never marked healthy. **Inspect every URL individually** remains available. [Selection rules, limits of the evidence, and resuming](docs/inspection-modes.md).
 
 The result shows **page candidates found / HTML and SEO audited / not fully audited**. Open the page inventory to see every discovered URL, how it was found, its status, and any reason it could not be inspected. A homepage redirect into `/home/` no longer narrows an otherwise whole-site scan.
 
@@ -37,7 +37,7 @@ The result shows **page candidates found / HTML and SEO audited / not fully audi
 
 **Inspect the crawler's actual conditions.** The crawl-details view shows recorded scope, limits, timeouts, discovery sources, matched robots.txt rules, redirects, HTML inspection and noindex/nofollow/canonical evidence. PageGate's fetching decisions are distinct from the declared Googlebot rules and actual search indexing. Older missing evidence remains unknown. [Crawl conditions and SEO directives](docs/crawl-details.md)
 
-**The whole-site preset saves bounded batches of up to 250 page records and 2,500 URL checks, then automatically continues.** There is no 5,000-page total cap in this mode. Stop and choose **Resume remaining pages** to continue without fetching already audited HTML pages again. Stop and wait for saving before closing the tab; an unexpected close can resume from the last successfully saved batch.
+**Finish the selected work saves bounded batches of up to 250 page records and 2,500 URL checks, then automatically continues.** The inspection purpose determines which URLs are selected; batching does not impose a cumulative URL cap. Stop and choose **Resume remaining pages** to continue without fetching already audited HTML pages again. Stop and wait for saving before closing the tab; an unexpected close can resume from the last successfully saved batch.
 
 Quick checks run one 500/3,000 batch; custom settings accept up to 10,000/100,000 per batch. Large link inventories can cause an earlier batch boundary. Since v0.6.5, automatic batches reuse one live frontier and save only changed URL identities, the current report, and compact totals. They do not reconstruct or rewrite all completed URLs, waiting URLs, or previous batch metadata each time. Resources retain their HTTP-only role across pauses, even if a file URL returns HTML. Failed saves retain their exact report while browsing earlier results; retry, recovery export, and resume preserve that evidence. See [saving and recovery](docs/resuming.md) and the [storage design](docs/crawl-storage.md).
 

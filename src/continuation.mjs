@@ -1,5 +1,6 @@
 import { normalizeHttpUrl } from './network-core.mjs';
 import { LEGACY_URL_LIMIT_WARNING, validateCrawlRecovery } from '../web/crawl-recovery.js';
+import { validateInspectionPolicy, validateInspectionGroup, validateInspectionSummary } from '../web/inspection-plan.js';
 
 const OTHER_STATES = new Set(['unavailable', 'not-html', 'redirect-alias']);
 const RETRY_REASONS = new Set(['page-limit', 'check-limit', 'cancelled', 'not-visited', 'reference-limit', 'report-size-limit']);
@@ -58,8 +59,34 @@ export function validateContinuation(value, current = null) {
   const pending = urls(value.pending, 'pending', false, url => audited.has(url) || processed.has(url) || checkedResources.has(url));
   const pendingResources = urls(value.pendingResources ?? [], 'pending resource');
   for (const url of pendingResources) if (!pending.has(url)) throw new Error('A pending resource is absent from the continued crawl queue.');
+  const inspectionPolicy = validateInspectionPolicy(value.inspectionPolicy);
+  const omitted = urls(value.omitted ?? [], 'individually uninspected');
+  for (const url of omitted) if (audited.has(url) || processed.has(url) || pending.has(url) || checkedResources.has(url)) throw new Error('An individually uninspected URL has another crawl role.');
+  const linkOnlyPending = urls(value.linkOnlyPending ?? [], 'pending link check');
+  const linkOnlyChecked = urls(value.linkOnlyChecked ?? [], 'completed link check');
+  for (const url of linkOnlyPending) if (!pendingResources.has(url)) throw new Error('A pending link check is absent from the pending resource queue.');
+  for (const url of linkOnlyChecked) if (!checkedResources.has(url)) throw new Error('A completed link check is absent from the checked resource record.');
+  if (value.inspectionGroups !== undefined && !Array.isArray(value.inspectionGroups)) throw new Error('Invalid inspection groups in the continuation.');
+  const inspectionGroups = [], inspectionKeys = new Set();
+  for (const item of value.inspectionGroups ?? []) {
+    const group = validateInspectionGroup(item);
+    if (!group || inspectionKeys.has(group.key)) throw new Error('Invalid or duplicate inspection group in the continuation.');
+    for (const target of [group.first, group.second, group.last, ...group.selected]) {
+      if (target == null) continue;
+      if (!inScope(parsedUrl(target, 'inspection representative'))) throw new Error('An inspection representative is outside the continued crawl scope.');
+    }
+    inspectionKeys.add(group.key); inspectionGroups.push(group);
+  }
+  const savedInspection = validateInspectionSummary(value.inspection);
+  if (!inspectionPolicy && (omitted.size || linkOnlyPending.size || linkOnlyChecked.size || inspectionGroups.length || savedInspection)) throw new Error('Inspection classification requires its saved policy.');
   const reviewedSitemaps = urls(value.reviewedSitemaps, 'reviewed sitemap', true);
   const pendingSitemaps = urls(value.pendingSitemaps, 'pending sitemap', true, url => reviewedSitemaps.has(url));
+  const inspection = inspectionPolicy ? {
+    version: 1, mode: 'diagnostic', focusPath: inspectionPolicy.focusPath,
+    groupCount: inspectionGroups.length, omitted: omitted.size, linkChecks: linkOnlyChecked.size,
+    activePending: pending.size, planComplete: !pending.size && !pendingSitemaps.size,
+  } : null;
+  if (savedInspection && Object.keys(inspection).some(key => savedInspection[key] !== inspection[key])) throw new Error('The saved inspection summary does not match its URL records.');
   if (!Array.isArray(value.discoveryIssues) || value.discoveryIssues.length > 10000 || value.discoveryIssues.some(issue => typeof issue !== 'string' || issue.length > 32768)) throw new Error('Invalid discovery limitations in the continuation.');
   if (typeof value.discoveryComplete !== 'boolean' || typeof value.canContinue !== 'boolean') throw new Error('Invalid continuation state.');
   if (current) {
@@ -73,10 +100,11 @@ export function validateContinuation(value, current = null) {
   return {
     version: 1, sessionId: value.sessionId, batch: value.batch, startUrl, origin, basePath,
     audited: [...audited], processedOther: [...processed.values()], pending: [...pending], pendingResources: [...pendingResources], checkedResources: [...checkedResources], pendingSitemaps: [...pendingSitemaps], reviewedSitemaps: [...reviewedSitemaps],
-    discoveryComplete: value.discoveryComplete && !pending.size && !pendingSitemaps.size && !discoveryIssues.length && !crawlRecovery,
+    discoveryComplete: value.discoveryComplete && !pending.size && !pendingSitemaps.size && !omitted.size && !linkOnlyChecked.size && !discoveryIssues.length && !crawlRecovery,
     discoveryIssues,
     ...(crawlRecovery ? { crawlRecovery } : {}),
-    counts: { audited: audited.size, processedOther: processed.size, pending: pending.size, ...(checkedResources.size ? { checkedResources: checkedResources.size } : {}), known: audited.size + processed.size + pending.size + checkedResources.size },
+    ...(inspectionPolicy ? { inspectionPolicy, inspectionGroups, inspection, omitted: [...omitted], linkOnlyPending: [...linkOnlyPending], linkOnlyChecked: [...linkOnlyChecked] } : {}),
+    counts: { audited: audited.size, processedOther: processed.size, pending: pending.size, ...(checkedResources.size ? { checkedResources: checkedResources.size } : {}), ...(omitted.size ? { omitted: omitted.size } : {}), known: audited.size + processed.size + pending.size + checkedResources.size + omitted.size },
     // A saved queue remains manually resumable. Automatic runners separately
     // compare progress and stop after a batch that did not advance.
     canContinue: Boolean(pending.size || pendingSitemaps.size),
