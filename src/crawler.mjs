@@ -243,7 +243,6 @@ function checkpointDelta(state, baseBatch) {
 }
 
 function validateChangedIdentities(state, delta) {
-  if (delta.summary.counts.known > SCAN_LIMITS.knownUrls) throw new Error('The continuation contains too many page URLs.');
   // Imported identities were already validated. Keep the same URL, scope and
   // string-size safeguards for newly discovered identities without walking
   // every old URL again. A resource-role addition may refer to an existing
@@ -325,10 +324,10 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
   const releasedBodies = new WeakSet();
   const robotsCache = new Map();
   const crawlTrace = {
-    version: 1, product: 'PageGate', userAgent: 'PageGate/0.6.10', robots: [], robotsOmitted: 0, decisionsOmitted: 0,
+    version: 1, product: 'PageGate', userAgent: 'PageGate/0.6.11', robots: [], robotsOmitted: 0, decisionsOmitted: 0,
     limits: { ...ROBOTS_TRACE_LIMITS },
     crawlLimits: {
-      references: SCAN_LIMITS.references, knownUrls: SCAN_LIMITS.knownUrls, evidenceBytes: BATCH_LIMITS.evidenceBytes,
+      references: SCAN_LIMITS.references, evidenceBytes: BATCH_LIMITS.evidenceBytes,
       sitemapDocuments: SITEMAP_LIMITS.documents, sitemapLocations: SITEMAP_LIMITS.locations, sitemapBytes: SITEMAP_LIMITS.bytes,
     },
   };
@@ -337,7 +336,6 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
   const auditedUrls = state.audited, processedOther = state.processedOther, pendingPageUrls = state.pending;
   const pendingResources = state.pendingResources, checkedResources = state.checkedResources;
   const pendingSitemaps = state.pendingSitemaps, reviewedSitemaps = state.reviewedSitemaps, discoveryIssues = state.discoveryIssues;
-  const batchOutsideUrls = new Set();
   // Set iterators are lazy. A batch with a 300,000-URL saved queue creates
   // tasks only for URLs it attempts, not 300,000 temporary task objects.
   const previousFrontier = pendingPageUrls.values();
@@ -530,14 +528,9 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
     let url;
     try { url = normalizeHttpUrl(value); } catch { return; }
     const scoped = withinScope(url);
-    const alreadyKnown = auditedUrls.has(url) || processedOther.has(url) || pendingPageUrls.has(url) || checkedResources.has(url) || batchOutsideUrls.has(url);
-    if (!alreadyKnown) {
-      if (auditedUrls.size + processedOther.size + pendingPageUrls.size + checkedResources.size + batchOutsideUrls.size >= SCAN_LIMITS.knownUrls) {
-        discoveryIssue('The discovered-URL record limit was reached. Additional URLs were not retained or followed.');
-        return;
-      }
-      if (!scoped) batchOutsideUrls.add(url);
-    }
+    // Producers already bound this batch's seeds, links and sitemap entries.
+    // Completed history must not prevent any of those new identities from
+    // reaching the saved frontier, including redirect destinations.
     if (new URL(url).origin !== effectiveOrigin && !config.checkExternal) { recordExternal(url); return; }
     asPage = scoped && (asPage || (pendingPageUrls.has(url) && !pendingResources.has(url)));
     if (wasProcessed(url, asPage)) return;
@@ -989,7 +982,7 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
   const delta = checkpointDelta(state, previous.batch);
   if (!scopeTransition) validateChangedIdentities(state, delta);
   const report = {
-    schemaVersion: 1, kind: 'scan', toolVersion: '0.6.10',
+    schemaVersion: 1, kind: 'scan', toolVersion: '0.6.11',
     startUrl: config.startUrl, effectiveOrigin, startedAt, finishedAt: new Date().toISOString(), config,
     pages: [...pages.values()].sort((a, b) => a.url.localeCompare(b.url)),
     checks: [...checks.values()].sort((a, b) => a.requestedUrl.localeCompare(b.requestedUrl)),

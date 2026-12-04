@@ -1,5 +1,15 @@
 # Large-crawl state and storage
 
+## Cumulative URL limit removed in v0.6.11
+
+The old implementation treated all audited, processed, pending, and checked-resource identities as a single one-million-entry budget. A redirect could turn one pending identity into both a completed destination and a redirect alias, crossing that budget after the network work had finished. The crawler then threw before returning the report. Separately, discovery discarded new identities at the same boundary, and the checkpoint journal rejected cumulative counts or a full identity array above it.
+
+The crawler and journal now retain the entire cumulative ledger without a fixed URL-count cap. Each batch still bounds requests, retained references, sitemap input, and report evidence. Automatic saves append the changed identities and update small counts; they do not rewrite the full ledger. Full checkpoints are validated once on explicit import or resume, and cumulative counts must be non-negative safe integers.
+
+Existing saved reports and pending identities remain available. If an old report already says that additional URLs were not retained, that warning remains an incomplete-discovery record: removing the cap cannot reconstruct destinations that the old version never saved. The update does not falsely mark that crawl complete.
+
+Regression coverage includes a checkpoint with more than one million audited URLs, legacy storage with more than one million checked resources, and the shipped hosted UI/Worker/storage path crossing the old boundary after a redirect. The UI regression saves the new report, reloads the exact journal, invokes Resume, and checks that completed pages are not fetched again and newly discovered links are retained. It fails against v0.6.10 with the reported error.
+
 ## Defects addressed in v0.6.5
 
 The previous web runner accepted and returned a full continuation for every batch. It rebuilt cumulative identity sets, allocated tasks for the entire pending frontier, serialized completed and pending URLs again, and replaced the full IndexedDB checkpoint. Session metadata also appended to and rewrote the complete batch index. These operations grew with all earlier work even when a batch inspected only a few pages. Separating historical report rendering from saving did not remove these costs.
@@ -60,4 +70,4 @@ The tests exercise the shipped implementations, including the hosted browser bun
 - `test/ui-delta-recovery.test.mjs` covers browsing after a failed save, retry, portable recovery export while storage is unavailable, and preserving pending evidence before resume or a new scan.
 - `test/ui-integration-review.test.mjs` verifies concurrent-tab conflicts, exact retry identities, same-batch evidence imports, and complete session identity after importing a legacy full report.
 
-The structural performance guarantee applies to automatic batches in the hosted and local web apps. CLI `--all` continues writing full portable checkpoint files. All runners share the corrected resource/page semantics. Existing URL, per-batch evidence, import/export, and available-storage limits still apply.
+The structural performance guarantee applies to automatic batches in the hosted and local web apps. CLI `--all` continues writing full portable checkpoint files. All runners share the corrected resource/page semantics. URL validity and scope checks, per-batch work/evidence limits, import/export byte bounds, and available memory/storage still apply. Cumulative checkpoint arrays and counts have no fixed URL-count cap.

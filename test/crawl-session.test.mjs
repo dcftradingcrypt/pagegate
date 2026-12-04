@@ -181,6 +181,66 @@ test('a 272726-URL imported frontier is validated once; each live batch emits on
   assert.equal(exported.batch, 9);
 });
 
+test('a saved crawl above one million identities retains new links, redirect aliases and every pending role', async t => {
+  const site = await fixture(t, (req, res) => {
+    if (req.url === '/redirect') { res.writeHead(301, { Location: '/final' }); res.end(); return; }
+    if (req.url === '/final') return html(res, '<a href="/old/0">Already audited</a><a href="/next">New page</a><img src="/asset.png" alt="New resource">');
+    if (req.url.endsWith('.png')) { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end('image'); return; }
+    html(res);
+  });
+  const auditedCount = 1_000_001;
+  const current = { ...settings(site.origin), maxPages: 1, maxChecks: 4 };
+  const checkpoint = {
+    version: 1, sessionId: 'beyond-old-lifetime-limit', batch: 4000, startUrl: `${site.origin}/`, origin: site.origin, basePath: '/',
+    audited: Array.from({ length: auditedCount }, (_, i) => `${site.origin}/old/${i}`),
+    processedOther: [{ url: `${site.origin}/old-missing`, state: 'unavailable', reason: 'http-404' }],
+    pending: [`${site.origin}/redirect`, `${site.origin}/waiting`, `${site.origin}/pending.png`],
+    pendingResources: [`${site.origin}/pending.png`], checkedResources: [`${site.origin}/checked.png`],
+    pendingSitemaps: [], reviewedSitemaps: [], discoveryComplete: false, discoveryIssues: [], canContinue: true,
+  };
+  const session = createCrawlSession(current, checkpoint);
+  const originalKnown = auditedCount + 5;
+  assert.equal(getCrawlSessionProgress(session).counts.known, originalKnown);
+  const first = await scanSite(current, { session, checkpointMode: 'delta' });
+  validateReport(first);
+  assert.equal(first.crawlProgress.counts.known, originalKnown + 3, 'the new redirect destination and both newly linked URLs are retained');
+  assert.deepEqual(first.continuationDelta.auditedAdded, [`${site.origin}/final`]);
+  assert.deepEqual(first.continuationDelta.processedOtherAdded, [{ url: `${site.origin}/redirect`, state: 'redirect-alias', reason: `Audited as ${site.origin}/final` }]);
+  assert.deepEqual(first.continuationDelta.pendingAdded, [`${site.origin}/next`, `${site.origin}/asset.png`]);
+  assert.deepEqual(first.continuationDelta.pendingRemoved, [`${site.origin}/redirect`]);
+  assert.deepEqual(first.continuationDelta.pendingResourcesAdded, [`${site.origin}/asset.png`]);
+  assert.equal(first.coverage.pageLimitReached, true);
+  assert.equal(first.pages.length, 1);
+  assert.ok(JSON.stringify(first.continuationDelta).length < 5000, 'saving a bounded batch does not copy the million completed identities');
+  assert.equal(first.crawlProgress.discoveryIssues.length, 0, 'cumulative history must not discard additional discoveries');
+
+  const second = await scanSite(current, { session });
+  assert.equal(second.continuation.audited.length, auditedCount + 2, 'full checkpoints also retain every audited identity');
+  assert.deepEqual(second.continuation.pending, [`${site.origin}/pending.png`, `${site.origin}/next`, `${site.origin}/asset.png`]);
+  assert.deepEqual(second.continuation.pendingResources, [`${site.origin}/pending.png`, `${site.origin}/asset.png`]);
+  const resumed = createCrawlSession(current, second.continuation);
+  for (let batch = 0; batch < 2; batch++) {
+    const report = await scanSite(current, { session: resumed, checkpointMode: 'delta' });
+    assert.ok(report.pages.length <= current.maxPages);
+    assert.ok(report.coverage.checksPerformed <= current.maxChecks);
+  }
+  const final = exportCrawlCheckpoint(resumed);
+  assert.equal(final.audited.length, auditedCount + 3);
+  for (let index = 0; index < auditedCount; index++) assert.equal(final.audited[index], checkpoint.audited[index]);
+  assert.deepEqual(final.processedOther, [checkpoint.processedOther[0], { url: `${site.origin}/redirect`, state: 'redirect-alias', reason: `Audited as ${site.origin}/final` }]);
+  assert.deepEqual(final.checkedResources, [`${site.origin}/checked.png`, `${site.origin}/pending.png`, `${site.origin}/asset.png`]);
+  assert.deepEqual(final.pending, []);
+  assert.deepEqual(final.pendingResources, []);
+  assert.equal(final.counts.known, originalKnown + 3);
+  assert.equal(final.discoveryComplete, true);
+  assert.equal(final.canContinue, false);
+  assert.equal(final.batch, 4004);
+  assert.equal(site.hits.get('/old/0'), undefined, 'an already audited URL is never fetched again');
+  assert.equal(site.hits.get('/checked.png'), undefined, 'an already checked resource is never fetched again');
+  assert.equal([...site.hits.values()].reduce((sum, hits) => sum + hits, 0), 6);
+  for (const hits of site.hits.values()) assert.equal(hits, 1);
+});
+
 test('live session handles reject concurrent use and exported objects cannot mutate saved state', async t => {
   let releaseEntry;
   const gate = new Promise(resolve => { releaseEntry = resolve; });

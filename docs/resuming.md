@@ -82,7 +82,7 @@ The new run downloads progress only. Older findings stay in their earlier run's 
 
 ## Limits that still apply
 
-Each batch bounds retained link evidence to 25,000 references and about 20 MiB. A page that cannot fit by itself is recorded as unavailable with a reason, rather than retried forever or silently called complete. At most one million known URL identities are retained in a session. Available browser storage or disk space can impose a smaller practical limit.
+Each batch bounds retained link evidence to 25,000 references and about 20 MiB. A page that cannot fit by itself is recorded as unavailable with a reason, rather than retried forever or silently called complete. Completed identities and the pending queue have no fixed cumulative URL-count cap. Available browser memory, storage, and disk space still set practical limits. Portable JSON imports and local HTTP resume requests retain their separate 100 MiB byte limit.
 
 Sitemap discovery reads up to 200 documents and 50,000 previously unknown eligible locations per batch, with a 10 MB decoded-document limit. Unfinished sitemap URLs remain in the checkpoint. Later batches revisit them, filter already known entries before counting the new-location budget, and continue discovering beyond the initial 50,000. Invalid XML, access failures, and out-of-scope sitemap entries do not become successful audits.
 

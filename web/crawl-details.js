@@ -146,7 +146,12 @@ export function crawlSettings(scan = {}, { lang = 'en' } = {}) {
     sitemapLocations: ['New sitemap locations per batch', '1回にサイトマップから追加するURL数の上限'],
     sitemapBytes: ['Decoded sitemap document size', '展開後のサイトマップ1件のサイズ上限'],
   };
-  for (const [key, label] of Object.entries(limitLabels)) settings.push(setting(key, label, recordedLimits && own(recordedLimits, key) ? text(recordedLimits[key]) + (key.endsWith('Bytes') ? ' bytes' : '') : t('Not recorded', '記録なし'), ['A runtime bound recorded by this scan. Reaching it may leave work or evidence incomplete; it is not a count of website defects.', 'この検査が記録した処理上の上限です。達すると検査や根拠が未完了になる場合があります。サイトの不具合の件数ではありません。'], 'crawlTrace.crawlLimits.' + key, lang));
+  for (const [key, label] of Object.entries(limitLabels)) {
+    // Preserve the actual cap in old reports, without suggesting that current
+    // crawls still have a lifetime URL budget or are missing a required setting.
+    if (key === 'knownUrls' && (!recordedLimits || !own(recordedLimits, key))) continue;
+    settings.push(setting(key, label, recordedLimits && own(recordedLimits, key) ? text(recordedLimits[key]) + (key.endsWith('Bytes') ? ' bytes' : '') : t('Not recorded', '記録なし'), ['A runtime bound recorded by this scan. Reaching it may leave work or evidence incomplete; it is not a count of website defects.', 'この検査が記録した処理上の上限です。達すると検査や根拠が未完了になる場合があります。サイトの不具合の件数ではありません。'], 'crawlTrace.crawlLimits.' + key, lang));
+  }
   const progress = scan.continuation || scan.crawlProgress;
   const stopReasons = [];
   if (scan.coverage?.cancelled) stopReasons.push(t('Inspection was stopped', '検査を中断'));

@@ -42,7 +42,10 @@ test('settings use actual recorded values and leave missing legacy defaults unkn
   assert.equal(current.get('timeoutMs').value, '1234 ms');
   assert.equal(current.get('userAgent').value, 'PageGate/0.6.3');
   assert.equal(current.get('sitemapLocations').value, '50000');
+  assert.equal(current.get('knownUrls').value, '1000000', 'old reports preserve the limit that actually applied');
   assert.match(current.get('maxPages').detail, /per-batch/);
+  delete report.crawlTrace.crawlLimits.knownUrls;
+  assert.equal(crawlSettings(report).settings.some(row => row.key === 'knownUrls'), false, 'new reports do not imply a lifetime URL cap');
   const legacy = scan(); legacy.config = { basePath: '/' };
   const old = new Map(crawlSettings(legacy).settings.map(row => [row.key, row.value]));
   assert.equal(old.get('maxPages'), 'Not recorded');

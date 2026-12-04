@@ -6,7 +6,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { validateContinuation } from '../src/continuation.mjs';
 import { createCrawlSession, exportCrawlCheckpoint, scanSite } from '../src/crawler.mjs';
 import { openCrawlDatabase, readCrawlRecord, storageTransaction } from '../web/session-store.js';
-import { CHECKPOINT_JOURNAL_STORES, prepareCheckpointWrite, readCheckpointHead, readJournalCheckpoint } from '../web/checkpoint-journal.js';
+import { CHECKPOINT_JOURNAL_STORES, prepareCheckpointWrite, readCheckpointHead, readJournalCheckpoint, validateCheckpointDelta } from '../web/checkpoint-journal.js';
 
 const origin = 'https://catalog.example';
 const url = path => `${origin}/${path}`;
@@ -129,6 +129,57 @@ test('100000 queued URLs migrate once; subsequent 250-page saves serialize only 
   assert.deepEqual((await readCrawlRecord(db, 'crawlCheckpoints', 'journal')).checkpoint, initial);
   assert.equal((await readCrawlRecord(db, 'crawlBatches', ['journal', 7])).report, 'original legacy evidence');
   t.diagnostic(`100000-URL fixture: ${fullBytes} full checkpoint bytes versus ${bytesWritten} committed delta/head bytes for 250 changes.`);
+});
+
+test('a legacy crawl with over one million checked resources retains every URL and saves only each new batch', async t => {
+  const db = await openCrawlDatabase(new IDBFactory()); t.after(() => db.close());
+  const asset = url('asset/new.svg');
+  const initial = checkpoint({
+    batch: 7, audited: [url('old')],
+    pending: [...Array.from({ length: 500 }, (_, index) => url(`next/${index}`)), asset],
+    pendingResources: [asset],
+    checkedResources: Array.from({ length: 1_000_001 }, (_, index) => url(`asset/${index}`)),
+  });
+  await legacy(db, initial);
+  const events = instrument(db), firstPages = initial.pending.slice(0, 250);
+  const first = checkpoint({
+    batch: 8, audited: [...initial.audited, ...firstPages], pending: initial.pending.slice(250),
+    pendingResources: [asset], checkedResources: initial.checkedResources,
+  });
+  await commit(db, { delta: delta(first, { auditedAdded: firstPages, pendingRemoved: firstPages }) });
+  assert.equal(events.filter(item => item.store === 'crawlCheckpoints' && item.method === 'get').length, 1, 'migration reads the full legacy baseline once');
+  assert.ok(events.every(item => !['crawlCheckpoints', 'crawlCheckpointBases'].includes(item.store) || !['put', 'add'].includes(item.method)), 'migration must not copy or rewrite the million stored identities');
+
+  events.length = 0;
+  const nextPages = first.pending.slice(0, 250);
+  const next = checkpoint({
+    batch: 9, audited: [...first.audited, ...nextPages],
+    checkedResources: [...initial.checkedResources, asset],
+  });
+  await commit(db, { delta: delta(next, { auditedAdded: nextPages, pendingRemoved: first.pending, pendingResourcesRemoved: [asset], checkedResourcesAdded: [asset] }) });
+  assert.deepEqual(events.filter(item => item.method === 'get').map(item => item.store), ['crawlCheckpointHeads'], 'subsequent saves do not read cumulative URL arrays');
+  const writes = events.filter(item => item.store.startsWith('crawlCheckpoint') && ['put', 'add'].includes(item.method));
+  assert.equal(writes.length, 2);
+  const bytes = writes.reduce((total, item) => total + item.bytes, 0);
+  assert.ok(bytes < 40000, `a 250-page save wrote ${bytes} bytes despite a million-resource history`);
+  const resumed = await readJournalCheckpoint(db, 'journal');
+  equalCheckpoint(resumed, next);
+  assert.equal(resumed.checkedResources.length, 1_000_002);
+  assert.equal(resumed.counts.known, 1_000_503);
+  assert.equal((await readCrawlRecord(db, 'crawlBatches', ['journal', 7])).report, 'original legacy evidence');
+  t.diagnostic(`1,000,001-resource legacy fixture: ${bytes} committed delta/head bytes for the next 250 pages and one resource.`);
+});
+
+test('journal summaries reject unsafe or malformed counts without limiting valid cumulative totals', () => {
+  const complete = checkpoint({ audited: [url('page')] });
+  const changes = delta(complete, { auditedAdded: complete.audited });
+  for (const count of [-1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => validateCheckpointDelta({ ...changes, summary: { ...changes.summary, counts: { ...changes.summary.counts, audited: count, known: count } } }), /invalid progress counts/);
+    assert.throws(() => validateCheckpointDelta({ ...changes, summary: { ...changes.summary, pendingResourceCount: count } }), /invalid pendingResourceCount/);
+  }
+  const overMillion = { ...changes, summary: { ...changes.summary, counts: { ...changes.summary.counts, checkedResources: 1_000_001, known: 1_000_002 }, checkedResourceCount: 1_000_001 } };
+  assert.deepEqual(validateCheckpointDelta(overMillion).summary.counts, overMillion.summary.counts);
+  assert.throws(() => validateCheckpointDelta({ ...changes, auditedAdded: new Array(1_000_001) }), /invalid auditedAdded/, 'a single journal record still has a bounded change payload');
 });
 
 test('failed first migration rolls back report, metadata, head, and delta while retaining the legacy checkpoint', async t => {

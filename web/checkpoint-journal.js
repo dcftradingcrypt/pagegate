@@ -3,7 +3,9 @@ import { readCrawlRecord, storageTransaction } from './session-store.js';
 export const CHECKPOINT_JOURNAL_STORES = Object.freeze([
   'crawlCheckpoints', 'crawlCheckpointHeads', 'crawlCheckpointBases', 'crawlCheckpointDeltas',
 ]);
-const URL_LIMIT = 1_000_000;
+// A journal entry contains one bounded batch of changes. Its cumulative
+// summary and immutable baseline may describe a much larger saved crawl.
+const DELTA_URL_LIMIT = 1_000_000;
 const URL_FIELDS = [
   'auditedAdded', 'auditedRemoved', 'processedOtherRemoved',
   'pendingAdded', 'pendingRemoved', 'pendingResourcesAdded', 'pendingResourcesRemoved',
@@ -37,14 +39,14 @@ function checkedSummary(value, source) {
   const counts = {};
   for (const key of ['audited', 'processedOther', 'pending', 'checkedResources', 'known']) {
     const count = key === 'checkedResources' ? value.counts[key] ?? 0 : value.counts[key];
-    if (!Number.isInteger(count) || count < 0 || count > URL_LIMIT) fail('invalid progress counts.');
+    if (!Number.isSafeInteger(count) || count < 0) fail('invalid progress counts.');
     counts[key] = count;
   }
   if (counts.known !== counts.audited + counts.processedOther + counts.pending + counts.checkedResources) fail('progress totals do not match.');
   const summary = { version: 1, ...identity(source), batch: source.batch, counts, canContinue: value.canContinue, discoveryComplete: value.discoveryComplete };
   for (const key of ['unavailable', 'nonHtml', 'pendingSitemapCount', 'reviewedSitemapCount', 'pendingResourceCount', 'checkedResourceCount']) {
     if (value[key] === undefined) continue;
-    if (!Number.isInteger(value[key]) || value[key] < 0 || value[key] > URL_LIMIT) fail(`invalid ${key}.`);
+    if (!Number.isSafeInteger(value[key]) || value[key] < 0) fail(`invalid ${key}.`);
     summary[key] = value[key];
   }
   return summary;
@@ -52,8 +54,8 @@ function checkedSummary(value, source) {
 
 function validateBaseline(checkpoint) {
   validHeader(checkpoint);
-  if (checkpoint.version !== 1 || !['audited', 'processedOther', 'pending', 'pendingSitemaps', 'reviewedSitemaps', 'discoveryIssues'].every(key => Array.isArray(checkpoint[key]) && checkpoint[key].length <= URL_LIMIT) ||
-      ['pendingResources', 'checkedResources'].some(key => checkpoint[key] != null && (!Array.isArray(checkpoint[key]) || checkpoint[key].length > URL_LIMIT))) fail('a full baseline checkpoint is required.');
+  if (checkpoint.version !== 1 || !['audited', 'processedOther', 'pending', 'pendingSitemaps', 'reviewedSitemaps', 'discoveryIssues'].every(key => Array.isArray(checkpoint[key])) ||
+      ['pendingResources', 'checkedResources'].some(key => checkpoint[key] != null && !Array.isArray(checkpoint[key]))) fail('a full baseline checkpoint is required.');
   checkedSummary(checkpoint, checkpoint);
 }
 
@@ -63,12 +65,12 @@ export function validateCheckpointDelta(delta) {
   if (delta.version !== 1 || delta.kind !== 'crawl-checkpoint-delta' || !Number.isSafeInteger(delta.baseBatch) || delta.baseBatch < 0 || delta.batch !== delta.baseBatch + 1) fail('invalid journal sequence.');
   const result = { kind: delta.kind, version: 1, ...identity(delta), baseBatch: delta.baseBatch, batch: delta.batch };
   for (const field of URL_FIELDS) {
-    if (delta[field] != null && (!Array.isArray(delta[field]) || delta[field].length > URL_LIMIT)) fail(`invalid ${field}.`);
+    if (delta[field] != null && (!Array.isArray(delta[field]) || delta[field].length > DELTA_URL_LIMIT)) fail(`invalid ${field}.`);
     if (new Set(list(delta[field])).size !== list(delta[field]).length) fail(`duplicate ${field}.`);
     for (const value of list(delta[field])) checkUrl(value, delta, { sitemap: field.includes('Sitemaps'), originalEntry: field === 'processedOtherRemoved' });
     if (delta[field] !== undefined) result[field] = delta[field];
   }
-  if (delta.processedOtherAdded != null && (!Array.isArray(delta.processedOtherAdded) || delta.processedOtherAdded.length > URL_LIMIT)) fail('invalid processed URL changes.');
+  if (delta.processedOtherAdded != null && (!Array.isArray(delta.processedOtherAdded) || delta.processedOtherAdded.length > DELTA_URL_LIMIT)) fail('invalid processed URL changes.');
   for (const item of list(delta.processedOtherAdded)) {
     if (!item || !OTHER_STATES.has(item.state) || typeof item.reason !== 'string' || item.reason.length > 32768) fail('invalid processed URL change.');
     checkUrl(item.url, delta, { originalEntry: true });

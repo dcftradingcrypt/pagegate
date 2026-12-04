@@ -1,5 +1,4 @@
 import { normalizeHttpUrl } from './network-core.mjs';
-import { SCAN_LIMITS } from './limits.mjs';
 
 const OTHER_STATES = new Set(['unavailable', 'not-html', 'redirect-alias']);
 const RETRY_REASONS = new Set(['page-limit', 'check-limit', 'cancelled', 'not-visited', 'reference-limit', 'report-size-limit']);
@@ -18,7 +17,7 @@ export function validateContinuation(value, current = null) {
   if (typeof value.sessionId !== 'string' || !/^[A-Za-z\d_-]{1,100}$/u.test(value.sessionId) || !Number.isInteger(value.batch) || value.batch < 1) throw new Error('The continuation session or batch is invalid.');
   const startUrl = normalizeHttpUrl(value.startUrl), origin = new URL(normalizeHttpUrl(value.origin)).origin, basePath = scopePath(value.basePath);
   const inScope = url => url.origin === origin && (url.pathname.startsWith(basePath) || url.pathname === basePath.slice(0, -1));
-  // Large saved crawls can contain hundreds of thousands of URLs. Normalize
+  // Large saved crawls can contain millions of URLs. Normalize
   // and check each URL with one parse, without map/filter copies of the queue.
   // Always validate again on input: callers can modify a returned checkpoint.
   const parsedUrl = (value, label) => {
@@ -30,7 +29,7 @@ export function validateContinuation(value, current = null) {
     return url;
   };
   const urls = (input, label, sitemap = false, omit = null) => {
-    if (!Array.isArray(input) || input.length > SCAN_LIMITS.knownUrls) throw new Error(`Invalid ${label} in the continuation.`);
+    if (!Array.isArray(input)) throw new Error(`Invalid ${label} in the continuation.`);
     const result = new Set();
     for (const value of input) {
       const url = parsedUrl(value, label);
@@ -40,7 +39,7 @@ export function validateContinuation(value, current = null) {
     return result;
   };
   const audited = urls(value.audited, 'audited');
-  if (!Array.isArray(value.processedOther) || value.processedOther.length > SCAN_LIMITS.knownUrls) throw new Error('Invalid processed URLs in the continuation.');
+  if (!Array.isArray(value.processedOther)) throw new Error('Invalid processed URLs in the continuation.');
   const processed = new Map();
   for (const item of value.processedOther) {
     if (!item || !OTHER_STATES.has(item.state) || typeof item.url !== 'string' || typeof item.reason !== 'string' || item.reason.length > 32768) throw new Error('Invalid processed URL in the continuation.');
@@ -61,7 +60,6 @@ export function validateContinuation(value, current = null) {
   const pendingSitemaps = urls(value.pendingSitemaps, 'pending sitemap', true, url => reviewedSitemaps.has(url));
   if (!Array.isArray(value.discoveryIssues) || value.discoveryIssues.length > 10000 || value.discoveryIssues.some(issue => typeof issue !== 'string' || issue.length > 32768)) throw new Error('Invalid discovery limitations in the continuation.');
   if (typeof value.discoveryComplete !== 'boolean' || typeof value.canContinue !== 'boolean') throw new Error('Invalid continuation state.');
-  if (audited.size + processed.size + pending.size + checkedResources.size > SCAN_LIMITS.knownUrls) throw new Error('The continuation contains too many page URLs.');
   if (current) {
     if (normalizeHttpUrl(current.startUrl) !== startUrl || (current.basePath !== undefined && scopePath(current.basePath) !== basePath)) throw new Error('Continue with the same starting URL and crawl path, or start a new scan.');
   }
