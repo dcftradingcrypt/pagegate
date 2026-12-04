@@ -1,6 +1,6 @@
 import { diagnoseCoverage, summarizeCoverage } from './coverage-diagnosis.js';
 import { crawlSettings, inspectCrawlUrl, crawlDetailRows, compactCrawlDetails, validCrawlDiagnostics } from './crawl-details.js';
-import { openCrawlDatabase, storageTransaction, readCrawlRecord, deleteCrawlSession, deleteLegacyReport, assertCrawlSessionAvailable } from './session-store.js';
+import { openCrawlDatabase, storageTransaction, readCrawlRecord, deleteSavedHistory, assertCrawlSessionAvailable } from './session-store.js';
 import { rekeySavedCrawl } from './history-identity.js';
 import { CHECKPOINT_JOURNAL_STORES, prepareCheckpointWrite, readJournalCheckpoint, readCheckpointHead } from './checkpoint-journal.js';
 import { querySessionFindings } from './session-findings.js';
@@ -221,22 +221,20 @@ Object.assign(dictionary.ja, {
 Object.assign(dictionary.ja,{refreshImprovements:'最新の保存分を読み直す',improvementIndexIncomplete:'保存回の一覧が一部不足しています。読み取れた候補は表示できますが、全件がそろったことを確認できないため、AI用の全結果は書き出せません。'});
 Object.assign(dictionary.en,{refreshImprovements:'Refresh saved results',improvementIndexIncomplete:'The saved-batch index is incomplete. Available findings can be shown, but the complete AI export is unavailable because not all saved batches can be accounted for.'});
 Object.assign(dictionary.ja,{
-  deleteSession:'この巡回を削除',deleteLegacy:'この保存結果を削除',deleteSessionTitle:'この巡回を削除しますか？',deleteLegacyTitle:'この保存結果を削除しますか？',
-  deleteSessionExplanation:'この巡回の全回の検査結果・指摘・再開用データを、このブラウザーから削除します。削除後は元に戻せません。',deleteLegacyExplanation:'この1件の保存結果を、このブラウザーから削除します。削除後は元に戻せません。',
-  deleteSavedAt:'最終保存：{date}',deleteLegacySavedAt:'保存日時：{date}',deleteBatchCount:'保存した検査：{n}回分',deletePages:'検査ページ数：{n}ページ',deleteCancel:'キャンセル',deletingHistory:'削除しています…',historyDeleted:'選んだ保存を削除しました。',
-  historyDeleteBusy:'この巡回は検査・保存・書き出し中です。処理が終わってから削除してください。未保存の結果がある場合は、先に保存をやり直してください。',historyDeleteChanged:'確認中に保存内容が更新されました。キャンセルして、日時と保存回数を確認し直してください。',historyDeleteFailed:'削除できませんでした。保存は残っています。もう一度お試しください。',sessionDeleted:'この巡回は削除されています。履歴から別の巡回を選んでください。',historyDeleting:'この保存を削除しています。完了するまでお待ちください。',
-  moreSessions:'以前の巡回をさらに10件表示',moreLegacyReports:'以前の保存結果をさらに10件表示',historyMoreFailed:'以前の保存を読み込めませんでした。もう一度お試しください。',sessionHistoryHint:'最近の巡回を10件ずつ表示します。不要な巡回は「この巡回を削除」から、全回の結果と再開記録をまとめて削除できます。',
+  deleteSession:'削除',deleteLegacy:'削除',deletingHistory:'削除中…',historyDeleted:'選んだ保存を削除しました。',historyDeletedRefresh:'削除は完了しました。表示が更新されない場合は、ページを再読み込みしてください。',
+  historyDeleteBusy:'検査・保存・書き出し中の履歴は、処理が終わってから削除できます。保存待ちの場合は、先に保存をやり直してください。',historyDeleteChanged:'別のタブで保存内容が更新されました。更新後の履歴を確認して、もう一度「削除」を押してください。',historyDeleteFailed:'削除できませんでした。選んだ保存はすべて残っています。もう一度お試しください。',sessionDeleted:'この巡回は削除されています。履歴から別の巡回を選んでください。',historyDeleting:'この保存を削除しています。完了するまでお待ちください。',
+  moreSessions:'以前の巡回をさらに10件表示',moreLegacyReports:'以前の保存結果をさらに10件表示',historyMoreFailed:'以前の保存を読み込めませんでした。もう一度お試しください。',sessionHistoryHint:'1件なら右の「削除」。まとめて消す場合は、チェックして「選択した件数を削除」を押してください。',
+  historyDeleteScope:'削除すると、その履歴の全回の結果・改善候補・再開記録が消えます。',historySelectVisible:'表示中を選択',historyClearSelection:'選択を解除',historyDeleteSelected:'選択した{n}件を削除',historySelectEntry:'削除する履歴を選択：{url}・{date}',historyBusyLabel:'処理中のため削除できません',historySelectionGroup:'保存履歴の選択と削除',
   deletedBackupRestored:'削除前のバックアップを、別の巡回として読み込みました。'
 });
 Object.assign(dictionary.en,{
-  deleteSession:'Delete this crawl',deleteLegacy:'Delete this saved report',deleteSessionTitle:'Delete this crawl?',deleteLegacyTitle:'Delete this saved report?',
-  deleteSessionExplanation:'This removes every saved batch, finding and resume record for this crawl from this browser. This cannot be undone.',deleteLegacyExplanation:'This removes this one saved report from this browser. This cannot be undone.',
-  deleteSavedAt:'Last saved: {date}',deleteLegacySavedAt:'Saved: {date}',deleteBatchCount:'Saved batches: {n}',deletePages:'Pages checked: {n}',deleteCancel:'Cancel',deletingHistory:'Deleting…',historyDeleted:'The selected saved history was deleted.',
-  historyDeleteBusy:'This crawl is being checked, saved or exported. Wait for that work to finish. If a result is unsaved, retry saving it first.',historyDeleteChanged:'The saved history changed while this confirmation was open. Cancel and review its date and batch count again.',historyDeleteFailed:'Deletion failed. The saved history is still available. Please try again.',sessionDeleted:'This crawl has been deleted. Choose another crawl from history.',historyDeleting:'This saved history is being deleted. Please wait until it finishes.',
-  moreSessions:'Show 10 earlier crawls',moreLegacyReports:'Show 10 earlier saved reports',historyMoreFailed:'Earlier history could not be loaded. Please try again.',sessionHistoryHint:'Show recent crawls in groups of ten. Use “Delete this crawl” to remove all its saved batches and resume records.',
+  deleteSession:'Delete',deleteLegacy:'Delete',deletingHistory:'Deleting…',historyDeleted:'The selected saved history was deleted.',historyDeletedRefresh:'Deletion is complete. Reload the page if the display has not updated.',
+  historyDeleteBusy:'History being checked, saved or exported can be deleted after that work finishes. Retry any pending save first.',historyDeleteChanged:'Another tab updated this history. Review the updated entry and press Delete again.',historyDeleteFailed:'Deletion failed. All selected history is still saved. Please try again.',sessionDeleted:'This crawl has been deleted. Choose another crawl from history.',historyDeleting:'This saved history is being deleted. Please wait until it finishes.',
+  moreSessions:'Show 10 earlier crawls',moreLegacyReports:'Show 10 earlier saved reports',historyMoreFailed:'Earlier history could not be loaded. Please try again.',sessionHistoryHint:'Press Delete beside one entry, or check several entries and delete the selection together.',
+  historyDeleteScope:'Deleting an entry removes all its batches, findings and resume records.',historySelectVisible:'Select displayed entries',historyClearSelection:'Clear selection',historyDeleteSelected:'Delete {n} selected',historySelectEntry:'Select saved history to delete: {url}, {date}',historyBusyLabel:'Cannot delete while work is in progress',historySelectionGroup:'Select and delete saved history',
   deletedBackupRestored:'The deleted crawl’s backup was imported as a separate crawl.'
 });
-const state = { historyLimit:10,legacyHistoryLimit:10,historyHasMore:false,legacyHistoryHasMore:false,historyGeneration:0,historyDeletion:null,deletedSessionIds:new Set(),deletedLegacyIds:new Set(),openedLegacyId:null,improvements:null,improvementsGeneration:0,improvementsController:null,improvementsRequest:null,improvementsSearchTimer:null,aiExport:null,sessions:[],legacyHistory:[],checkpoint:null,activeConfig:null,autoRun:false,stopRequested:false,persistenceError:false,pauseReason:'',sessionFindings:null,coverageCheckpoint:null,coverageModelCache:null,coverageFilter:'all',crawlModelCache:null,crawlUrl:null,crawlFilter:'all',findingsGeneration:0,reportScope:'batch',lang:initialLanguage, mode:'static', token:null, report:null, label:'', isDemo:false, view:'scan', history:[], historyPersistent:true, forcedBaseline:null, inheritedBasePath:null, hostedController:null, explorer:'issues', filter:'added', category:'all', pageFilter:'all', query:'', tablePage:1, selectedKey:null, jobId:null, exportJobId:null, job:null, running:false, cancelling:false, pollGeneration:0, toastTimer:null };
+const state = { historyLimit:10,legacyHistoryLimit:10,historyHasMore:false,legacyHistoryHasMore:false,historyGeneration:0,historyDeletion:null,historySelection:new Set(),historyDeleteError:'',deletedSessionIds:new Set(),deletedLegacyIds:new Set(),openedLegacyId:null,improvements:null,improvementsGeneration:0,improvementsController:null,improvementsRequest:null,improvementsSearchTimer:null,aiExport:null,sessions:[],legacyHistory:[],checkpoint:null,activeConfig:null,autoRun:false,stopRequested:false,persistenceError:false,pauseReason:'',sessionFindings:null,coverageCheckpoint:null,coverageModelCache:null,coverageFilter:'all',crawlModelCache:null,crawlUrl:null,crawlFilter:'all',findingsGeneration:0,reportScope:'batch',lang:initialLanguage, mode:'static', token:null, report:null, label:'', isDemo:false, view:'scan', history:[], historyPersistent:true, forcedBaseline:null, inheritedBasePath:null, hostedController:null, explorer:'issues', filter:'added', category:'all', pageFilter:'all', query:'', tablePage:1, selectedKey:null, jobId:null, exportJobId:null, job:null, running:false, cancelling:false, pollGeneration:0, toastTimer:null };
 const t = (key, values = {}) => {const name=String(key??''),local=dictionary[state.lang]||dictionary.en,text=Object.hasOwn(local,name)?local[name]:Object.hasOwn(dictionary.en,name)?dictionary.en[name]:name;return String(text).replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? ''));};
 const pluralValues = n => ({n:number(n),plural:Number(n) === 1 ? '' : 's'});
 const scanOf = report => report?.kind === 'comparison' ? report.current : report;
@@ -310,7 +308,7 @@ function historyError(code,key){return Object.assign(new Error(t(key)),{code});}
 function assertSessionReadable(record,id=record?.id){
   try{assertCrawlSessionAvailable(state.deletedSessionIds.has(id)?{deleted:true}:record);}
   catch(error){if(error.code==='PAGEGATE_SESSION_DELETED')error.message=t('sessionDeleted');throw error;}
-  if(id&&state.historyDeletion?.working&&state.historyDeletion.kind==='session'&&state.historyDeletion.id===id)throw historyError('PAGEGATE_HISTORY_DELETING','historyDeleting');
+  if(historyTargetBeingDeleted('session',id))throw historyError('PAGEGATE_HISTORY_DELETING','historyDeleting');
   return record;
 }
 async function availableSession(id){
@@ -320,7 +318,7 @@ async function availableSession(id){
 function assertLegacyReadable(id){
   if(!id)return;
   if(state.deletedLegacyIds.has(id))throw historyError('PAGEGATE_SESSION_DELETED','sessionDeleted');
-  if(state.historyDeletion?.working&&state.historyDeletion.kind==='legacy'&&state.historyDeletion.id===id)throw historyError('PAGEGATE_HISTORY_DELETING','historyDeleting');
+  if(historyTargetBeingDeleted('legacy',id))throw historyError('PAGEGATE_HISTORY_DELETING','historyDeleting');
 }
 function progressOf(scan){const value=scan?.continuation||scan?.crawlProgress;return value?.version===1&&typeof value.sessionId==='string'&&Number.isInteger(value.batch)?value:null;}
 function progressSummary(checkpoint){return {version:1,sessionId:checkpoint.sessionId,batch:checkpoint.batch,startUrl:checkpoint.startUrl,origin:checkpoint.origin,basePath:checkpoint.basePath,counts:{...checkpoint.counts},canContinue:checkpoint.canContinue,discoveryComplete:checkpoint.discoveryComplete,discoveryIssues:[...(checkpoint.discoveryIssues||[])],pendingSitemapCount:checkpoint.pendingSitemapCount??checkpoint.pendingSitemaps?.length??0,unavailable:checkpoint.unavailable??checkpoint.processedOther?.filter(item=>item.state==='unavailable').length??0,nonHtml:checkpoint.nonHtml??checkpoint.processedOther?.filter(item=>item.state==='not-html').length??0};}
@@ -369,7 +367,6 @@ async function loadHistory(){
 async function showMoreHistory(kind){
   const key=kind==='legacy'?'legacyHistoryLimit':'historyLimit',previous=state[key];state[key]+=10;
   if(!await loadHistory()){state[key]=previous;throw new Error(t('historyMoreFailed'));}
-  if(kind==='legacy')$('#history-panel .legacy-history').open=true;
 }
 async function saveCrawlBatch(report,config,autoContinue,{baseCheckpoint=state.runtimeBaseCheckpoint}={}){
   const scan=scanOf(report),checkpoint=progressOf(scan);if(!hasBatchCheckpoint(scan))throw new Error('No resume checkpoint was returned.');
@@ -535,36 +532,38 @@ function historyTargetBusy(kind,id){
 }
 function requireHistoryTargetIdle(kind,id){if(historyTargetBusy(kind,id))throw historyError('PAGEGATE_HISTORY_BUSY','historyDeleteBusy');}
 function historyDateLabel(value){const d=new Date(value);return Number.isFinite(d.getTime())?new Intl.DateTimeFormat(state.lang==='ja'?'ja-JP':'en-US',{year:'numeric',month:'long',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).format(d):'—';}
-function renderHistoryDeletion(){
-  const selection=state.historyDeletion;if(!selection)return;
-  const session=selection.kind==='session';
-  $('#history-delete-title').textContent=t(session?'deleteSessionTitle':'deleteLegacyTitle');
-  $('#history-delete-details').innerHTML=`<p class="history-delete-url">${escapeHtml(selection.url)}</p><p>${escapeHtml(t(session?'deleteSavedAt':'deleteLegacySavedAt',{date:historyDateLabel(selection.updatedAt||selection.createdAt)}))}</p><p>${escapeHtml(t(session?'deleteBatchCount':'deletePages',{n:number(session?selection.savedBatchCount:selection.pages)}))}</p>`;
-  $('#history-delete-explanation').textContent=t(session?'deleteSessionExplanation':'deleteLegacyExplanation');
-  $('#confirm-history-delete').textContent=t(selection.working?'deletingHistory':session?'deleteSession':'deleteLegacy');
-  $('#confirm-history-delete').disabled=!!selection.working;$('#cancel-history-delete').disabled=!!selection.working;
-  $('#history-delete-dialog').setAttribute('aria-busy',String(!!selection.working));
+function historySelectionKey(kind,id){return JSON.stringify([kind,id]);}
+function selectedHistoryEntries(){return [...state.historySelection].map(key=>{const [kind,id]=JSON.parse(key);return {kind,id};});}
+function historyTargetBeingDeleted(kind,id){return !!(id&&state.historyDeletion?.working&&state.historyDeletion.entries.some(entry=>entry.kind===kind&&entry.id===id));}
+function visibleHistoryEntries(){return [...state.sessions.map(item=>({kind:'session',id:item.id})),...state.legacyHistory.map(item=>({kind:'legacy',id:item.id}))];}
+function toggleHistorySelection(kind,id,checked){
+  if(state.historyDeletion?.working||!['session','legacy'].includes(kind)||typeof id!=='string'||!id)return;
+  const key=historySelectionKey(kind,id);
+  if(checked){if(!visibleHistoryEntries().some(entry=>entry.kind===kind&&entry.id===id)||historyTargetBusy(kind,id))return;state.historySelection.add(key);}
+  else state.historySelection.delete(key);
+  renderHistorySelection();
 }
-async function prepareHistoryDeletion(kind,id){
-  if(!['session','legacy'].includes(kind)||typeof id!=='string'||!id)return;
-  if(state.historyDeletion?.working)throw historyError('PAGEGATE_HISTORY_DELETING','historyDeleting');
-  const generation=state.historyDeletionSelection=(state.historyDeletionSelection||0)+1;
-  requireHistoryTargetIdle(kind,id);
-  const saved=kind==='session'?await availableSession(id):await databaseGet('checks',id);
-  if(generation!==state.historyDeletionSelection)return;
-  if(!saved)throw new Error(t('resumeUnavailable'));
-  requireHistoryTargetIdle(kind,id);
-  state.historyDeletion=kind==='session'
-    ?{kind,id,url:saved.startUrl,updatedAt:saved.updatedAt,latestBatch:saved.latestBatch,savedBatchCount:sessionBatchCount(saved),working:false}
-    :{kind,id,url:scanOf(saved.report)?.startUrl,createdAt:saved.createdAt,pages:scanOf(saved.report)?.coverage?.pagesFetched||0,working:false};
-  showInlineError('#history-delete-error','');renderHistoryDeletion();
-  if(!$('#history-delete-dialog').open)$('#history-delete-dialog').showModal();
-  $('#cancel-history-delete').focus();
+function selectVisibleHistory(checked=true){
+  if(state.historyDeletion?.working)return;
+  for(const {kind,id} of visibleHistoryEntries()){
+    const key=historySelectionKey(kind,id);
+    if(checked&&!historyTargetBusy(kind,id))state.historySelection.add(key);
+    else if(!checked)state.historySelection.delete(key);
+  }
+  renderHistorySelection();
 }
-function cancelHistoryDeletion(){
-  if(state.historyDeletion?.working)return false;
-  state.historyDeletionSelection=(state.historyDeletionSelection||0)+1;state.historyDeletion=null;$('#history-delete-dialog').close();return true;
+function clearHistorySelection(){if(state.historyDeletion?.working)return;state.historySelection.clear();renderHistorySelection();}
+function renderHistorySelection(){
+  const working=!!state.historyDeletion?.working,selected=selectedHistoryEntries(),busy=selected.some(entry=>historyTargetBusy(entry.kind,entry.id));
+  const canSelect=visibleHistoryEntries().some(entry=>!historyTargetBusy(entry.kind,entry.id));
+  const toolbar=$('#history-toolbar');
+  if(toolbar)toolbar.innerHTML=`<button class="button secondary small" type="button" data-select-visible ${working||!canSelect?'disabled':''}>${escapeHtml(t('historySelectVisible'))}</button><button class="text-button" type="button" data-clear-history-selection ${working||!selected.length?'disabled':''}>${escapeHtml(t('historyClearSelection'))}</button><button class="button danger small" type="button" data-delete-selected ${working||busy||!selected.length?'disabled':''}>${escapeHtml(t(working?'deletingHistory':'historyDeleteSelected',{n:number(selected.length)}))}</button>`;
+  for(const checkbox of $$('[data-select-history]')){
+    const {selectHistory:kind,historyId:id}=checkbox.dataset,checked=state.historySelection.has(historySelectionKey(kind,id));
+    checkbox.checked=checked;checkbox.disabled=working||!checked&&historyTargetBusy(kind,id);checkbox.closest('.history-row')?.classList.toggle('selected',checked);
+  }
 }
+async function deleteSelectedHistory(){return deleteHistoryEntries(selectedHistoryEntries());}
 function clearDeletedHistory(kind,id){
   state.historyGeneration++;state.findingsGeneration++;
   const currentMatches=kind==='legacy'?state.openedLegacyId===id:progressOf(currentScan())?.sessionId===id;
@@ -572,7 +571,7 @@ function clearDeletedHistory(kind,id){
   if(kind==='session'){
     state.deletedSessionIds.add(id);state.sessions=state.sessions.filter(item=>item.id!==id);
     for(const key of ['checkpoint','lastSavedCheckpoint','coverageCheckpoint','pendingCheckpoint','runtimeProgress','runtimeBaseCheckpoint'])if(state[key]?.sessionId===id)state[key]=null;
-    if(state.importedCheckpoint?.checkpoint?.sessionId===id){state.importedCheckpoint=null;$('#checkpoint-import-panel').hidden=true;}
+    if(state.importedCheckpoint?.checkpoint?.sessionId===id){state.importedCheckpoint=null;}
     if(state.resumeConnectionSession===id)state.resumeConnectionSession=null;
     if(state.pauseSessionId===id){state.pauseSessionId=null;state.pauseReason='';state.persistenceError=false;state.activeConfig=null;state.crawlRuntime=null;state.runtimeExport=null;}
     if(state.sessionFindings?.id===id)state.sessionFindings=null;
@@ -585,35 +584,73 @@ function clearDeletedHistory(kind,id){
     if(state.job?.report&&legacyReportIds.get(state.job.report)===id&&!state.running){state.job=null;state.jobId=null;}
   }
   if(improvementMatches)cancelImprovements({clear:true});
-  if(kind==='session'&&state.aiExport?.sessionId===id||kind==='legacy'&&state.aiExport?.legacyId===id){state.aiExport.controller?.abort();state.aiExport=null;renderAiExportStatus();}
+  if(kind==='session'&&state.aiExport?.sessionId===id||kind==='legacy'&&state.aiExport?.legacyId===id){state.aiExport.controller?.abort();state.aiExport=null;}
   if(currentMatches){
     state.report=null;state.openedLegacyId=null;state.label='';state.isDemo=false;state.exportJobId=null;state.reportScope='batch';state.sessionFindings=null;state.coverageModelCache=null;state.crawlModelCache=null;state.crawlUrl=null;state.selectedKey=null;state.query='';state.tablePage=1;state.explorer='issues';state.reportNeedsRender=false;
-    $('#report-label').hidden=true;$$('[data-recheck-current],[data-recheck-whole]').forEach(button=>{button.hidden=true;});renderEmptyReport(t('historyDeleted'));setView('scan');
-  }else if(improvementMatches){state.explorer='issues';if(state.report)renderReport();else{renderEmptyReport(t('historyDeleted'));setView('scan');}}
-  updateBaselineControl();renderHistory();renderProgress();
+    state.view='scan';
+  }else if(improvementMatches){state.explorer='issues';if(!state.report)state.view='scan';}
+  state.historySelection.delete(historySelectionKey(kind,id));
+  return currentMatches||improvementMatches;
 }
-async function confirmHistoryDeletion(){
-  const selection=state.historyDeletion;if(!selection||selection.working)return false;
-  try{
-    requireHistoryTargetIdle(selection.kind,selection.id);
-    selection.working=true;showInlineError('#history-delete-error','');renderHistoryDeletion();
-    const db=await openHistoryDb();requireHistoryTargetIdle(selection.kind,selection.id);
-    if(selection.kind==='session')await deleteCrawlSession(db,{sessionId:selection.id,expectedUpdatedAt:selection.updatedAt,expectedLatestBatch:selection.latestBatch,expectedSavedBatchCount:selection.savedBatchCount},{...state.storageOptions,keyRange:IDBKeyRange});
-    else await deleteLegacyReport(db,{id:selection.id,expectedCreatedAt:selection.createdAt},state.storageOptions);
-  }catch(error){
-    selection.working=false;renderHistoryDeletion();
-    const message=error.code==='PAGEGATE_HISTORY_CHANGED'?t('historyDeleteChanged'):error.code==='PAGEGATE_HISTORY_BUSY'?t('historyDeleteBusy'):error.code==='PAGEGATE_STORAGE_TIMEOUT'?t('storageTimeout'):t('historyDeleteFailed');
-    error.message=message;showInlineError('#history-delete-error',message);throw error;
+function renderAfterHistoryDeletion(viewChanged,previousView){
+  if(!state.importedCheckpoint)$('#checkpoint-import-panel').hidden=true;
+  if(!state.report){$('#report-label').hidden=true;$$('[data-recheck-current],[data-recheck-whole]').forEach(button=>{button.hidden=true;});renderEmptyReport(t('historyDeleted'));}
+  else if(viewChanged)renderReport();
+  if(viewChanged&&previousView!==state.view)setView(state.view);
+  renderAiExportStatus();updateBaselineControl();renderHistory();renderProgress();
+}
+async function deleteHistoryEntries(requested){
+  if(state.historyDeletion?.working)throw historyError('PAGEGATE_HISTORY_DELETING','historyDeleting');
+  const unique=new Map();
+  for(const entry of asArray(requested)){
+    if(!['session','legacy'].includes(entry?.kind)||typeof entry.id!=='string'||!entry.id)throw new TypeError('A saved history identity is required.');
+    unique.set(historySelectionKey(entry.kind,entry.id),{kind:entry.kind,id:entry.id});
   }
-  // Only a committed deletion clears memory or changes the visible report.
-  state.historyDeletion=null;$('#history-delete-dialog').close();clearDeletedHistory(selection.kind,selection.id);
-  await loadHistory();notify(t('historyDeleted'));return true;
+  const entries=[...unique.values()];if(!entries.length)return false;
+  // Lock every selected identity before yielding. Resume/export/save paths use
+  // this same membership check; metadata reads below do not re-enter that lock.
+  state.historyDeletion={entries,working:true};state.historyDeleteError='';
+  try{
+    for(const entry of entries)requireHistoryTargetIdle(entry.kind,entry.id);
+    renderHistory();
+    const selection={sessions:[],legacy:[]};
+    for(const {kind,id} of entries){
+      const saved=await databaseGet(kind==='session'?'crawlSessions':'checks',id);
+      if(kind==='session')selection.sessions.push(saved&&!saved.deleted?{sessionId:id,expectedUpdatedAt:saved.updatedAt,expectedLatestBatch:saved.latestBatch,expectedSavedBatchCount:sessionBatchCount(saved)}:{sessionId:id});
+      else selection.legacy.push(saved?{id,expectedCreatedAt:saved.createdAt}:{id});
+    }
+    const db=await openHistoryDb();
+    for(const entry of entries)requireHistoryTargetIdle(entry.kind,entry.id);
+    await deleteSavedHistory(db,selection,{...state.storageOptions,keyRange:IDBKeyRange});
+  }catch(error){
+    state.historyDeletion=null;
+    const message=error.code==='PAGEGATE_HISTORY_CHANGED'?t('historyDeleteChanged'):error.code==='PAGEGATE_HISTORY_BUSY'?t('historyDeleteBusy'):error.code==='PAGEGATE_STORAGE_TIMEOUT'?t('storageTimeout'):t('historyDeleteFailed');
+    error.message=message;state.historyDeleteError=message;
+    try{renderHistory();showInlineError('#history-delete-error',message);}catch{}
+    throw error;
+  }
+  // The write has committed. Clear all requested identities, including stale
+  // entries already deleted by another tab, before doing any DOM work.
+  state.historyDeletion=null;const previousView=state.view;let viewChanged=false;
+  for(const {kind,id} of entries)viewChanged=clearDeletedHistory(kind,id)||viewChanged;
+  try{renderAfterHistoryDeletion(viewChanged,previousView);await loadHistory();}
+  catch{notify(t('historyDeletedRefresh'),true);return true;}
+  notify(t('historyDeleted'));return true;
+}
+function historyRowSelection(kind,id,url,date){
+  const selected=state.historySelection.has(historySelectionKey(kind,id)),disabled=!!state.historyDeletion?.working||!selected&&historyTargetBusy(kind,id);
+  return `<label class="history-select"><input type="checkbox" data-select-history="${kind}" data-history-id="${escapeHtml(id)}" ${selected?'checked':''} ${disabled?'disabled':''} aria-label="${escapeHtml(t('historySelectEntry',{url,date:historyDateLabel(date)}))}"></label>`;
+}
+function historyDeleteButton(kind,id){
+  const busy=historyTargetBusy(kind,id),working=historyTargetBeingDeleted(kind,id);
+  return `<button class="button danger small history-delete-button" type="button" data-delete-${kind}="${escapeHtml(id)}" ${busy||state.historyDeletion?.working?'disabled':''}>${escapeHtml(t(working?'deletingHistory':kind==='session'?'deleteSession':'deleteLegacy'))}</button>${busy?`<small class="history-delete-busy">${escapeHtml(t('historyBusyLabel'))}</small>`:''}`;
 }
 function renderHistory(){
   const panel=$('#history-panel');panel.hidden=state.mode==='static'&&!state.sessions.length&&!state.legacyHistory.length;
-  const sessions=state.sessions.map(session=>`<article class="history-row"><div class="history-site"><strong>${escapeHtml(displaySite(session.startUrl))}</strong><span>${escapeHtml(dateLabel(session.updatedAt))} · ${escapeHtml(t('sessionBatchCount',{n:number(sessionBatchCount(session))}))}</span><span>${escapeHtml(t('cumulativeAudited'))}: ${number(session.counts?.audited||0)} · ${escapeHtml(t('cumulativePending'))}: ${number(session.counts?.pending||0)}</span>${renderSavedFindings(session,{compact:true})}</div><div class="history-actions"><button class="button primary small" type="button" data-session-all="${escapeHtml(session.id)}" ${state.running?'disabled':''}>${escapeHtml(t('sessionAllResults'))}</button>${hasRemaining(session)?`<button class="button secondary small" type="button" data-session-resume="${escapeHtml(session.id)}" ${state.running?'disabled':''}>${escapeHtml(t('resumeSession'))}</button>`:''}<details><summary>${escapeHtml(t('sessionChooseBatch'))}</summary><label class="sr-only" for="session-batch-${escapeHtml(session.id)}">${escapeHtml(t('openBatch'))}</label>${renderBatchPicker(session.batches,`session-batch-${session.id}`,{total:sessionBatchCount(session),max:session.latestBatch})}<button class="button secondary small" type="button" data-session-open="${escapeHtml(session.id)}">${escapeHtml(t('openBatch'))}</button></details><button class="text-button history-delete-button" type="button" data-delete-session="${escapeHtml(session.id)}">${escapeHtml(t('deleteSession'))}</button></div></article>`).join('');
-  const legacy=state.legacyHistory.map(entry=>`<article class="history-row"><div class="history-site"><strong>${escapeHtml(displaySite(entry.startUrl))}</strong><span>${escapeHtml(dateLabel(entry.createdAt))} · ${number(entry.pages)} ${escapeHtml(t('pages'))}</span></div><div class="history-actions"><button class="button secondary small" type="button" data-history-open="${escapeHtml(entry.id)}">${escapeHtml(t('historyOpen'))}</button>${state.mode!=='static'?`<button class="button secondary small" type="button" data-history-whole="${escapeHtml(entry.id)}">${escapeHtml(t('recheckWhole'))}</button><button class="button subtle small" type="button" data-history-recheck="${escapeHtml(entry.id)}">${escapeHtml(t('historyRecheck'))}</button>`:''}<button class="text-button history-delete-button" type="button" data-delete-legacy="${escapeHtml(entry.id)}">${escapeHtml(t('deleteLegacy'))}</button></div></article>`).join('');
-  panel.innerHTML=`<div class="history-heading"><div><h2 id="history-title">${icon('clock')}${escapeHtml(t('sessionHistory'))}</h2><p>${escapeHtml(t(state.historyPersistent?'sessionHistoryHint':'historyTemporary'))}</p></div></div>${sessions?`<div class="history-list">${sessions}</div>`:`<p class="history-empty">${escapeHtml(t('historyEmpty'))}</p>`}${state.historyHasMore?`<button class="button secondary small history-more" type="button" data-history-more="session">${escapeHtml(t('moreSessions'))}</button>`:''}${legacy?`<details class="legacy-history"><summary>${escapeHtml(t('olderReports'))}</summary>${legacy}${state.legacyHistoryHasMore?`<button class="button secondary small history-more" type="button" data-history-more="legacy">${escapeHtml(t('moreLegacyReports'))}</button>`:''}</details>`:''}`;
+  const sessions=state.sessions.map(session=>`<article class="history-row ${state.historySelection.has(historySelectionKey('session',session.id))?'selected':''}">${historyRowSelection('session',session.id,session.startUrl,session.updatedAt)}<div class="history-site"><strong class="history-url">${escapeHtml(session.startUrl)}</strong><span>${escapeHtml(historyDateLabel(session.updatedAt))} · ${escapeHtml(t('sessionBatchCount',{n:number(sessionBatchCount(session))}))}</span><span>${escapeHtml(t('cumulativeAudited'))}: ${number(session.counts?.audited||0)} · ${escapeHtml(t('cumulativePending'))}: ${number(session.counts?.pending||0)}</span>${renderSavedFindings(session,{compact:true})}</div><div class="history-actions"><button class="button primary small" type="button" data-session-all="${escapeHtml(session.id)}" ${state.running?'disabled':''}>${escapeHtml(t('sessionAllResults'))}</button>${hasRemaining(session)?`<button class="button secondary small" type="button" data-session-resume="${escapeHtml(session.id)}" ${state.running?'disabled':''}>${escapeHtml(t('resumeSession'))}</button>`:''}<details><summary>${escapeHtml(t('sessionChooseBatch'))}</summary><label class="sr-only" for="session-batch-${escapeHtml(session.id)}">${escapeHtml(t('openBatch'))}</label>${renderBatchPicker(session.batches,`session-batch-${session.id}`,{total:sessionBatchCount(session),max:session.latestBatch})}<button class="button secondary small" type="button" data-session-open="${escapeHtml(session.id)}">${escapeHtml(t('openBatch'))}</button></details>${historyDeleteButton('session',session.id)}</div></article>`).join('');
+  const legacy=state.legacyHistory.map(entry=>`<article class="history-row ${state.historySelection.has(historySelectionKey('legacy',entry.id))?'selected':''}">${historyRowSelection('legacy',entry.id,entry.startUrl,entry.createdAt)}<div class="history-site"><strong class="history-url">${escapeHtml(entry.startUrl)}</strong><span>${escapeHtml(historyDateLabel(entry.createdAt))} · ${number(entry.pages)} ${escapeHtml(t('pages'))}</span></div><div class="history-actions"><button class="button secondary small" type="button" data-history-open="${escapeHtml(entry.id)}">${escapeHtml(t('historyOpen'))}</button>${state.mode!=='static'?`<button class="button secondary small" type="button" data-history-whole="${escapeHtml(entry.id)}">${escapeHtml(t('recheckWhole'))}</button><button class="button subtle small" type="button" data-history-recheck="${escapeHtml(entry.id)}">${escapeHtml(t('historyRecheck'))}</button>`:''}${historyDeleteButton('legacy',entry.id)}</div></article>`).join('');
+  panel.innerHTML=`<div class="history-heading"><div><h2 id="history-title">${icon('clock')}${escapeHtml(t('sessionHistory'))}</h2><p>${escapeHtml(t(state.historyPersistent?'sessionHistoryHint':'historyTemporary'))}</p></div></div>${sessions||legacy?`<div id="history-toolbar" class="history-toolbar" role="group" aria-label="${escapeHtml(t('historySelectionGroup'))}"></div><p class="history-delete-scope">${escapeHtml(t('historyDeleteScope'))}</p>`:''}<div id="history-delete-error" class="inline-error" role="alert" hidden></div>${sessions?`<div class="history-list">${sessions}</div>`:`<p class="history-empty">${escapeHtml(t('historyEmpty'))}</p>`}${state.historyHasMore?`<button class="button secondary small history-more" type="button" data-history-more="session">${escapeHtml(t('moreSessions'))}</button>`:''}${legacy?`<section class="legacy-history"><h3>${escapeHtml(t('olderReports'))}</h3>${legacy}${state.legacyHistoryHasMore?`<button class="button secondary small history-more" type="button" data-history-more="legacy">${escapeHtml(t('moreLegacyReports'))}</button>`:''}</section>`:''}`;
+  renderHistorySelection();showInlineError('#history-delete-error',state.historyDeleteError);
 }
 
 function presetBudget(name){
@@ -2016,8 +2053,10 @@ async function exportReport(format){
 document.addEventListener('click',async event=>{
   const button=event.target.closest('button,[data-view]');
   if(!button)return;
-  if(button.hasAttribute('data-delete-session')||button.hasAttribute('data-delete-legacy')){try{await prepareHistoryDeletion(button.hasAttribute('data-delete-session')?'session':'legacy',button.dataset.deleteSession||button.dataset.deleteLegacy);}catch(error){notify(error.message,true);}return;}
-  if(button.hasAttribute('data-history-delete')){if(button.dataset.historyDelete==='cancel')cancelHistoryDeletion();else if(button.dataset.historyDelete==='confirm')try{await confirmHistoryDeletion();}catch{}return;}
+  if(button.hasAttribute('data-delete-session')||button.hasAttribute('data-delete-legacy')){try{await deleteHistoryEntries([{kind:button.hasAttribute('data-delete-session')?'session':'legacy',id:button.dataset.deleteSession||button.dataset.deleteLegacy}]);}catch(error){notify(error.message,true);}return;}
+  if(button.hasAttribute('data-delete-selected')){try{await deleteSelectedHistory();}catch(error){notify(error.message,true);}return;}
+  if(button.hasAttribute('data-select-visible')){selectVisibleHistory(true);return;}
+  if(button.hasAttribute('data-clear-history-selection')){clearHistorySelection();return;}
   if(button.hasAttribute('data-history-more')){try{await showMoreHistory(button.dataset.historyMore);}catch(error){notify(error.message,true);}return;}
   if(state.running&&['data-session-all','data-session-window','data-session-jump','data-problem-session','data-session-open','data-session-view-batch','data-history-open','data-load-example','data-reload-example','data-import'].some(name=>button.hasAttribute(name))){notify(t('sessionOpenDuringScan'));return;}
   if(button.hasAttribute('data-open-improvements')){await openImprovements(button.dataset.openImprovements||null);return;}
@@ -2081,6 +2120,7 @@ document.addEventListener('input',event=>{
   if(event.target.id==='baseline-url'){if(event.target.value.trim())$('#auto-continue').checked=false;updatePreviousBaseline();updateScanBudget();}
 });
 document.addEventListener('change',event=>{
+  if(event.target.hasAttribute?.('data-select-history')){toggleHistorySelection(event.target.dataset.selectHistory,event.target.dataset.historyId,event.target.checked);return;}
   if(event.target.name==='scan-preset')selectScanPreset(event.target.value);
   if(event.target.id==='discover-sitemaps')selectScanPreset('custom');
   if(event.target.id==='auto-continue'){if(event.target.checked){$('#baseline-url').value='';$('#use-loaded-baseline').checked=false;$('#use-previous-baseline').checked=false;updateBaselineControl();}updateScanBudget();}
@@ -2093,7 +2133,6 @@ document.addEventListener('keydown',event=>{
   const selector=tabs[next].dataset.filter?`[data-filter="${tabs[next].dataset.filter}"]`:`[data-explorer="${tabs[next].dataset.explorer}"]`;$(selector)?.focus();
 });
 $('#language-button').addEventListener('click',()=>{state.lang=state.lang==='en'?'ja':'en';try{localStorage.setItem('pagegate-language',state.lang);}catch{}translateStatic();if(state.report)renderReport();else renderEmptyReport();renderProgress();});
-$('#history-delete-dialog').addEventListener('cancel',event=>{event.preventDefault();cancelHistoryDeletion();});
 $('#close-import').addEventListener('click',closeImport);
 $('#import-dialog').addEventListener('click',event=>{if(event.target===$('#import-dialog')){const r=event.target.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)closeImport();}});
 $('#report-file').addEventListener('change',event=>importFile(event.target.files?.[0]));
@@ -2121,7 +2160,7 @@ async function detectLocalMode(){
         if(response.ok&&response.headers.get('content-type')?.includes('application/json')){
           const result=await response.json();
           if(result.mode==='hosted'||result.mode==='local'&&typeof result.token==='string'){
-            state.mode=result.mode;state.token=result.token||null;$('#version-label').textContent=result.version||'0.6.8';
+            state.mode=result.mode;state.token=result.token||null;$('#version-label').textContent=result.version||'0.6.9';
             for(const [key,id] of [['maxPages','max-pages'],['maxChecks','max-checks']]){const limit=result.limits?.[key];if(Number.isInteger(limit)&&limit>0){$(`#${id}`).max=String(limit);$(`#${id}`).value=String(Math.min(Number($(`#${id}`).value),limit));}}
             connected=true;break;
           }

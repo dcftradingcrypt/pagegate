@@ -225,12 +225,18 @@ body{font-size:16px}
 
 .ai-export-status{padding:16px 20px;margin:0 0 18px;border:1px solid var(--line);border-radius:10px;background:#f5f6ff;overflow-wrap:anywhere}.ai-export-status[hidden]{display:none}.ai-export-status p{margin:4px 0 10px;line-height:1.7}.ai-export-status p:last-child{margin-bottom:0}
 
-/* History deletion is a separate, explicit action beside the saved result. */
-.history-delete-button{color:var(--red);min-height:40px;padding:8px 2px}
-.history-more{margin:14px 0 4px}
-.history-delete-dialog{max-width:560px}
-.history-delete-details{padding:14px 16px;border:1px solid #e0e4ed;border-radius:9px;background:#f7f8fc;margin:16px 0}
-.history-delete-details p{margin:6px 0;font-size:14px;line-height:1.65}
-.history-delete-details .history-delete-url{font-size:16px;font-weight:600;overflow-wrap:anywhere;color:var(--ink)}
-.history-delete-dialog .dialog-footer{justify-content:flex-end}
-.history-delete-dialog .dialog-footer .button{min-height:44px}
+/* Selection and deletion stay beside the saved history. */
+.history-toolbar{position:sticky;top:12px;z-index:4;display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:#fff;padding:14px 24px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);box-shadow:0 3px 8px #14213d08}
+.history-toolbar [data-delete-selected]{margin-left:auto}
+.history-delete-scope{padding:0 24px;margin:12px 0;font-size:14px;line-height:1.65;color:#69778f}
+.history-select{align-self:flex-start;display:flex;align-items:center;justify-content:center;flex:0 0 32px;min-height:36px;cursor:pointer}
+.history-select input{width:20px;height:20px;accent-color:var(--accent,#6366f1);cursor:pointer}
+.history-row.selected{background:#f3f3ff}
+.history-row .history-site{flex:1;min-width:200px}
+.history-site .history-url{white-space:normal;overflow-wrap:anywhere}
+.history-delete-button{min-height:40px}
+.history-delete-busy{font-size:13px;line-height:1.6;color:#69778f;max-width:160px}
+.history-more{margin:14px 24px}
+.legacy-history>h3{font-size:16px;color:#52617a;padding:18px 24px;margin:10px 0 0;border-top:1px solid var(--line)}
+#history-delete-error{margin:12px 24px}
+@media(max-width:650px){.history-toolbar{padding:12px 16px;gap:10px;top:0}.history-toolbar [data-delete-selected]{margin-left:0}.history-delete-scope{padding:0 18px}.history-row .history-site{min-width:0;flex:1}.history-row .history-actions{width:100%}.history-more{margin:14px 18px}}

@@ -155,49 +155,94 @@ function checkExpectation(selection, key, actual) {
   }
 }
 
+function captureHistorySelections(selections, idKey, expectationKeys) {
+  if (!Array.isArray(selections)) throw new TypeError('Saved history selections must be an array.');
+  const byId = new Map();
+  for (const selection of selections) {
+    requireHistoryId(selection?.[idKey]);
+    const id = selection[idKey], captured = byId.get(id) || { [idKey]: id };
+    for (const key of expectationKeys) {
+      if (!Object.hasOwn(selection, key)) continue;
+      if (Object.hasOwn(captured, key) && captured[key] !== selection[key]) {
+        throw new TypeError('Conflicting expectations for the same saved history entry.');
+      }
+      captured[key] = selection[key];
+    }
+    byId.set(id, captured);
+  }
+  return [...byId.values()];
+}
+
 /**
- * Delete one crawl atomically without reading its report bodies or URL ledger.
- * Expected values describe the result the user selected, and are checked after
- * this transaction acquires its write lock. A tiny tombstone prevents later
- * saves/imports of the same session from recreating the removed history.
+ * Delete a selected set as one atomic operation, without reading crawl report
+ * bodies or URL ledgers. Snapshot the selection before awaiting IndexedDB, then
+ * check every live target under the same write lock before issuing any delete.
+ * A stale target, failed request, cancellation or timeout rolls back the whole
+ * set. Tiny session tombstones prevent a late writer from restoring old data.
  */
-export async function deleteCrawlSession(db, selection, options = {}) {
-  requireHistoryId(selection?.sessionId);
-  const expected = { ...selection }, { sessionId } = expected;
+export async function deleteSavedHistory(db, selection = {}, options = {}) {
+  const sessions = captureHistorySelections(selection.sessions ?? [], 'sessionId', ['expectedUpdatedAt', 'expectedLatestBatch', 'expectedSavedBatchCount']);
+  const legacy = captureHistorySelections(selection.legacy ?? [], 'id', ['expectedCreatedAt']);
+  if (!sessions.length && !legacy.length) return { deletedSessions: [], deletedLegacy: [] };
   const keyRange = options.keyRange ?? globalThis.IDBKeyRange;
-  if (typeof keyRange?.bound !== 'function') throw new TypeError('IndexedDB key ranges are unavailable.');
-  const range = keyRange.bound([sessionId, 0], [sessionId, Number.MAX_SAFE_INTEGER]);
-  return storageTransaction(db, SESSION_DELETE_STORES, 'readwrite', (tx, { setResult, guard }) => {
-    const sessions = tx.objectStore('crawlSessions'), request = sessions.get(sessionId);
-    request.onsuccess = guard(() => {
-      const current = request.result;
-      if (!current || current.deleted) { setResult({ deleted: false }); return; }
-      checkExpectation(expected, 'expectedUpdatedAt', current.updatedAt);
-      checkExpectation(expected, 'expectedLatestBatch', current.latestBatch);
-      checkExpectation(expected, 'expectedSavedBatchCount', current.savedBatchCount ?? (Array.isArray(current.batches) ? current.batches.length : 0));
-      for (const store of SESSION_RANGE_STORES) tx.objectStore(store).delete(range);
-      tx.objectStore('crawlCheckpoints').delete(sessionId);
-      tx.objectStore('crawlCheckpointHeads').delete(sessionId);
-      // Deliberately omit updatedAt: the recent-history index must not show
-      // this marker, and no URLs, findings or checkpoint data need to remain.
-      sessions.put({ id: sessionId, deleted: true, deletedAt: new Date().toISOString() });
-      setResult({ deleted: true });
-    });
+  if (sessions.length && typeof keyRange?.bound !== 'function') throw new TypeError('IndexedDB key ranges are unavailable.');
+  const ranges = new Map(sessions.map(item => [item.sessionId, keyRange.bound([item.sessionId, 0], [item.sessionId, Number.MAX_SAFE_INTEGER])]));
+  const stores = [...(sessions.length ? SESSION_DELETE_STORES : []), ...(legacy.length ? ['checks'] : [])];
+  return storageTransaction(db, stores, 'readwrite', (tx, { setResult, guard }) => {
+    const liveSessions = new Set(), liveLegacy = new Set();
+    let remaining = sessions.length + legacy.length;
+    const finishRead = () => {
+      if (--remaining) return;
+      const deletedAt = new Date().toISOString();
+      for (const { sessionId } of sessions) {
+        if (!liveSessions.has(sessionId)) continue;
+        for (const store of SESSION_RANGE_STORES) tx.objectStore(store).delete(ranges.get(sessionId));
+        for (const store of ['crawlCheckpoints', 'crawlCheckpointHeads']) tx.objectStore(store).delete(sessionId);
+        // No updatedAt, URL or inventory remains in this marker. The recent
+        // history index hides it, and late saves still recognize deletion.
+        tx.objectStore('crawlSessions').put({ id: sessionId, deleted: true, deletedAt });
+      }
+      for (const { id } of legacy) if (liveLegacy.has(id)) tx.objectStore('checks').delete(id);
+      setResult({
+        deletedSessions: sessions.filter(item => liveSessions.has(item.sessionId)).map(item => item.sessionId),
+        deletedLegacy: legacy.filter(item => liveLegacy.has(item.id)).map(item => item.id),
+      });
+    };
+    for (const expected of sessions) {
+      const request = tx.objectStore('crawlSessions').get(expected.sessionId);
+      request.onsuccess = guard(() => {
+        const current = request.result;
+        if (current && !current.deleted) {
+          checkExpectation(expected, 'expectedUpdatedAt', current.updatedAt);
+          checkExpectation(expected, 'expectedLatestBatch', current.latestBatch);
+          checkExpectation(expected, 'expectedSavedBatchCount', current.savedBatchCount ?? (Array.isArray(current.batches) ? current.batches.length : 0));
+          liveSessions.add(expected.sessionId);
+        }
+        finishRead();
+      });
+    }
+    for (const expected of legacy) {
+      const request = tx.objectStore('checks').get(expected.id);
+      request.onsuccess = guard(() => {
+        const current = request.result;
+        if (current) {
+          checkExpectation(expected, 'expectedCreatedAt', current.createdAt);
+          liveLegacy.add(expected.id);
+        }
+        finishRead();
+      });
+    }
   }, options);
+}
+
+/** Delete one crawl; the bulk operation provides the same atomic guarantees. */
+export async function deleteCrawlSession(db, selection, options = {}) {
+  const result = await deleteSavedHistory(db, { sessions: [selection] }, options);
+  return { deleted: result.deletedSessions.length > 0 };
 }
 
 /** Delete one legacy standalone report; crawl sessions are a separate scope. */
 export async function deleteLegacyReport(db, selection, options = {}) {
-  requireHistoryId(selection?.id);
-  const expected = { ...selection }, { id } = expected;
-  return storageTransaction(db, 'checks', 'readwrite', (tx, { setResult, guard }) => {
-    const reports = tx.objectStore('checks'), request = reports.get(id);
-    request.onsuccess = guard(() => {
-      const current = request.result;
-      if (!current) { setResult({ deleted: false }); return; }
-      checkExpectation(expected, 'expectedCreatedAt', current.createdAt);
-      reports.delete(id);
-      setResult({ deleted: true });
-    });
-  }, options);
+  const result = await deleteSavedHistory(db, { legacy: [selection] }, options);
+  return { deleted: result.deletedLegacy.length > 0 };
 }

@@ -36,11 +36,11 @@ Legacy batch metadata is migrated once when a session is first saved with the ne
 
 ## Deleting one saved crawl
 
-Deletion checks the displayed `updatedAt`, `latestBatch`, and saved batch count inside one write transaction. If another tab has appended a result, confirmation fails and the user must review the updated target. Native key-range deletes remove this session’s batch reports, batch metadata, bases, and deltas; scalar deletes remove its legacy checkpoint and journal head. No report bodies or large URL inventories are loaded to perform deletion. Transaction failure rolls back the whole operation.
+Direct deletion locks the selected IDs before its first asynchronous read, captures fresh `updatedAt`, `latestBatch`, and saved batch counts, and checks those values inside one write transaction. A bulk selection can contain crawl sessions and standalone reports; every live target is checked before any delete is queued. If another tab has appended a result or storage fails, the entire selection remains saved. Native key-range deletes remove this session’s batch reports, batch metadata, bases, and deltas; scalar deletes remove its legacy checkpoint and journal head. No crawl report bodies or large URL inventories are loaded to perform deletion. Transaction failure rolls back the whole operation.
 
 The session record becomes a tiny `{id, deleted, deletedAt}` marker without a URL or `updatedAt`, so it no longer appears in history. Saves and imports check that marker in their write transactions. Checkpoint readers do not replace a deleted record with a cached runtime or imported fallback. Deliberately reopening a backup that was deleted before import began creates a new session ID while preserving its evidence and checkpoint. A deletion that wins against an in-flight import aborts that import. Legacy `checks` entries are deleted independently by record ID, never by matching site URL.
 
-The confirmation is blocked for a matching active scan, pending save, or AI export. After commit, only the deleted target’s report, resume pointers, and findings views are cleared. History can reveal earlier entries ten at a time without loading historical crawl report bodies.
+Direct row buttons and the selected-entry toolbar are blocked for a matching active scan, pending save, or AI export. After commit, all selected targets’ cached reports, resume pointers, and findings views are cleared before any UI render. A post-commit display error cannot report the committed deletion as a storage failure. History can reveal earlier entries ten at a time without loading historical crawl report bodies. Visible-only selection never loads or deletes unseen older IDs, and selection is stable when more rows are revealed.
 
 ## Recovery
 

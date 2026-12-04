@@ -80,7 +80,15 @@ export function app(database = new IDBFactory(), options = {}) {
     const event = { target: { id, value } };
     for (const handler of listeners.get('input') || []) await handler(event);
   };
-  return { state, run, call, node, downloads, context, database, document, click, input };
+  const change = async (attributes = {}, checked = false) => {
+    const dataset = Object.fromEntries(Object.entries(attributes)
+      .filter(([key]) => key.startsWith('data-'))
+      .map(([key, value]) => [key.slice(5).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase()), String(value)]));
+    const target = { dataset, checked, id: attributes.id || '', name: attributes.name || '',
+      hasAttribute: name => Object.hasOwn(attributes, name), getAttribute: name => attributes[name] };
+    for (const handler of listeners.get('change') || []) await handler({ target });
+  };
+  return { state, run, call, node, downloads, context, database, document, click, input, change };
 }
 
 export const config = {

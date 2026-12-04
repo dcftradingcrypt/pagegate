@@ -51,35 +51,28 @@ function holdRead(ui, predicate) {
   return { ready, release, restore() { release(); ui.context.readCrawlRecord = original; } };
 }
 
-test('deletion confirmation uses fresh target metadata and cancelling preserves the whole session', async () => {
-  const ui = app(), selected = 'confirm-old', other = 'confirm-new';
+test('a row delete reads the current saved target and removes it directly without opening a dialog', async () => {
+  const ui = app(), selected = 'direct-old', other = 'direct-new';
   await saveSession(ui, selected, 2, '2025-01-02');
   await saveSession(ui, other, 1, '2026-12-01');
-  const before = await ui.call('databaseGet', 'crawlSessions', selected);
+  const otherSaved = await ui.call('databaseGet', 'crawlSessions', other);
   const stale = ui.state.sessions.find(item => item.id === selected);
   stale.latestBatch = 999; stale.savedBatchCount = 999; stale.updatedAt = '2000-01-01T00:00:00Z';
+  let dialogsOpened = 0;
+  ui.node('#history-delete-dialog').showModal = () => { dialogsOpened++; };
 
   await ui.click({ 'data-delete-session': selected });
-  assert.equal(ui.state.historyDeletion.kind, 'session');
-  assert.equal(ui.state.historyDeletion.id, selected);
-  assert.equal(ui.state.historyDeletion.url, config.startUrl);
-  assert.equal(ui.state.historyDeletion.latestBatch, 2);
-  assert.equal(ui.state.historyDeletion.savedBatchCount, 2);
-  assert.equal(ui.state.historyDeletion.updatedAt, before.updatedAt);
-  assert.match(displayed(ui, '#history-delete-details'), /https:\/\/example\.com\//);
-  assert.match(displayed(ui, '#history-delete-details'), /2025/);
-  assert.ok(!displayed(ui, '#history-delete-details').includes('999'));
-  assert.deepEqual(await ui.call('databaseGet', 'crawlSessions', selected), before, 'preparing the dialog must not modify saved records');
-  assert.ok(await ui.call('databaseGet', 'crawlBatches', [selected, 2]));
-
-  await ui.click({ 'data-history-delete': 'cancel' });
+  assert.equal(dialogsOpened, 0, 'the row action must finish without a confirmation screen');
   assert.equal(ui.state.historyDeletion, null);
-  assert.deepEqual(await ui.call('databaseGet', 'crawlSessions', selected), before);
-  assert.equal((await readJournalCheckpoint(await ui.call('openHistoryDb'), selected)).batch, 2);
-  assert.ok(await ui.call('databaseGet', 'crawlSessions', other));
+  assert.equal((await ui.call('databaseGet', 'crawlSessions', selected)).deleted, true);
+  assert.equal(await ui.call('databaseGet', 'crawlBatches', [selected, 1]), undefined);
+  assert.equal(await ui.call('databaseGet', 'crawlBatches', [selected, 2]), undefined);
+  assert.equal(await readJournalCheckpoint(await ui.call('openHistoryDb'), selected), undefined);
+  assert.deepEqual(await ui.call('databaseGet', 'crawlSessions', other), otherSaved);
+  assert.ok(!ui.node('#history-panel').innerHTML.includes(`data-delete-session="${selected}"`));
 });
 
-test('confirming a whole-session deletion clears its open result and keeps another same-URL session resumable', async () => {
+test('a direct whole-session deletion clears its open result and keeps another same-URL session resumable', async () => {
   const ui = app(), selected = 'delete-open', other = 'keep-other';
   await saveSession(ui, selected, 2);
   await saveSession(ui, other, 1);
@@ -92,7 +85,6 @@ test('confirming a whole-session deletion clears its open result and keeps anoth
   assert.equal(ui.call('progressOf', ui.state.report).sessionId, selected);
 
   await ui.click({ 'data-delete-session': selected });
-  await ui.click({ 'data-history-delete': 'confirm' });
   assert.equal(ui.state.historyDeletion, null);
   assert.equal(ui.state.report, null);
   assert.equal(ui.state.view, 'scan');
@@ -126,8 +118,7 @@ test('deleting an older session preserves an unrelated open and running session'
   ui.state.running = true;
   ui.state.runtimeProgress = { version: 1, sessionId: active, batch: 1 };
   ui.state.checkpoint = checkpoint(active, 1);
-  await ui.call('prepareHistoryDeletion', 'session', selected);
-  await ui.call('confirmHistoryDeletion');
+  await ui.call('deleteHistoryEntries', [{ kind: 'session', id: selected }]);
   assert.equal((await ui.call('databaseGet', 'crawlSessions', selected)).deleted, true);
   assert.ok(await ui.call('databaseGet', 'crawlSessions', active));
   assert.equal(ui.state.report, openReport);
@@ -146,17 +137,12 @@ test('legacy deletion identifies the exact saved entry even when URL and timesta
   assert.equal(ui.state.openedLegacyId, other);
 
   await ui.click({ 'data-delete-legacy': selected });
-  assert.equal(ui.state.historyDeletion.kind, 'legacy');
-  assert.equal(ui.state.historyDeletion.id, selected);
-  assert.match(displayed(ui, '#history-delete-details'), /2025/);
-  await ui.click({ 'data-history-delete': 'confirm' });
   assert.equal(await ui.call('databaseGet', 'checks', selected), undefined);
   assert.ok(await ui.call('databaseGet', 'checks', other));
   assert.equal(ui.state.report, otherReport);
   assert.equal(ui.state.openedLegacyId, other);
 
-  await ui.call('prepareHistoryDeletion', 'legacy', other);
-  await ui.call('confirmHistoryDeletion');
+  await ui.call('deleteHistoryEntries', [{ kind: 'legacy', id: other }]);
   assert.equal(await ui.call('databaseGet', 'checks', other), undefined);
   assert.equal(ui.state.report, null);
   assert.equal(ui.state.openedLegacyId, null);
@@ -185,8 +171,7 @@ test('deleting a legacy comparison clears its child baseline and retained idle j
   ui.state.jobId = 'retained-legacy-comparison-job';
   assert.equal(ui.call('matchingPrevious'), child, 'recheckScan retains the current scan child as its comparison baseline');
 
-  await ui.call('prepareHistoryDeletion', 'legacy', selected);
-  await ui.call('confirmHistoryDeletion');
+  await ui.call('deleteHistoryEntries', [{ kind: 'legacy', id: selected }]);
   assert.equal(ui.state.report, null);
   assert.equal(ui.state.forcedBaseline, null);
   assert.equal(ui.state.job, null);
@@ -222,36 +207,42 @@ test('older sessions and legacy reports beyond the first ten remain reachable fo
 
   await ui.call('openSession', 'older-session-1');
   assert.equal(ui.state.sessions.length, 12, 'opening an older session must not truncate the expanded list');
-  await ui.call('prepareHistoryDeletion', 'session', 'older-session-1');
-  await ui.call('confirmHistoryDeletion');
+  await ui.call('deleteHistoryEntries', [{ kind: 'session', id: 'older-session-1' }]);
   assert.equal(ui.state.sessions.length, 11);
   assert.ok(ui.state.sessions.some(item => item.id === 'older-session-2'));
-  await ui.call('prepareHistoryDeletion', 'legacy', 'older-legacy-1');
-  await ui.call('confirmHistoryDeletion');
+  await ui.call('deleteHistoryEntries', [{ kind: 'legacy', id: 'older-legacy-1' }]);
   assert.equal(ui.state.legacyHistory.length, 11);
   assert.ok(ui.state.legacyHistory.some(item => item.id === 'older-legacy-2'));
   await ui.call('loadHistory');
   assert.equal(ui.state.sessions.length, 11); assert.equal(ui.state.legacyHistory.length, 11);
 });
 
-test('a changed session requires a fresh confirmation instead of deleting newly saved results', async () => {
-  const ui = app(), id = 'changed-before-confirm';
+test('a save that wins after deletion preflight leaves the target intact until an explicit retry', async () => {
+  const ui = app(), id = 'changed-during-direct-delete';
   await saveSession(ui, id);
-  await ui.call('prepareHistoryDeletion', 'session', id);
-  const otherTab = app(ui.database);
-  await otherTab.call('saveCrawlBatch', report(id, 2, 2), config, true);
-
-  await assert.rejects(ui.call('confirmHistoryDeletion'), hasCode('PAGEGATE_HISTORY_CHANGED'));
+  await ui.call('loadHistory');
+  ui.call('toggleHistorySelection', 'session', id, true);
+  const otherTab = app(ui.database), originalDelete = ui.context.deleteSavedHistory;
+  let changed = false;
+  ui.context.deleteSavedHistory = async (...args) => {
+    if (!changed) { changed = true; await otherTab.call('saveCrawlBatch', report(id, 2, 2), config, true); }
+    return originalDelete(...args);
+  };
+  try {
+    await assert.rejects(ui.call('deleteSelectedHistory'), hasCode('PAGEGATE_HISTORY_CHANGED'));
+  } finally { ui.context.deleteSavedHistory = originalDelete; }
   assert.equal((await ui.call('databaseGet', 'crawlSessions', id)).latestBatch, 2);
   assert.ok(await ui.call('databaseGet', 'crawlBatches', [id, 2]));
-  assert.equal(ui.state.historyDeletion.working, false);
+  assert.equal(ui.state.historyDeletion, null);
+  assert.equal(ui.state.historySelection.size, 1, 'a failed deletion preserves the selection for retry');
   assert.ok(displayed(ui, '#history-delete-error').trim());
-  await ui.call('prepareHistoryDeletion', 'session', id);
-  assert.equal(ui.state.historyDeletion.latestBatch, 2);
-  await ui.call('cancelHistoryDeletion');
+
+  await ui.call('deleteSelectedHistory');
+  assert.equal((await ui.call('databaseGet', 'crawlSessions', id)).deleted, true);
+  assert.equal(ui.state.historySelection.size, 0);
 });
 
-test('active scanning, pending saves, and active AI exports block a matching deletion at confirmation', async () => {
+test('active scanning, pending saves, and active AI exports block deletion before and during preflight', async t => {
   const cases = [
     { name: 'active scan', activate: (ui, id) => { ui.state.running = true; ui.state.runtimeProgress = { version: 1, sessionId: id, batch: 1 }; ui.state.checkpoint = checkpoint(id, 1); } },
     { name: 'pending save', activate: (ui, id) => { ui.state.pendingSave = { report: report(id, 2, 1), config, automatic: true }; } },
@@ -260,17 +251,147 @@ test('active scanning, pending saves, and active AI exports block a matching del
   for (const { name, activate } of cases) {
     const ui = app(), id = `busy-${name.replaceAll(' ', '-')}`;
     await saveSession(ui, id);
-    await ui.call('prepareHistoryDeletion', 'session', id);
-    activate(ui, id);
-    await assert.rejects(ui.call('confirmHistoryDeletion'), hasCode('PAGEGATE_HISTORY_BUSY'), name);
+    const hold = holdRead(ui, (_db, store, key) => store === 'crawlSessions' && key === id);
+    t.after(() => hold.restore());
+    const deleting = ui.call('deleteHistoryEntries', [{ kind: 'session', id }]);
+    const rejected = assert.rejects(deleting, hasCode('PAGEGATE_HISTORY_BUSY'), name);
+    await hold.ready;
+    activate(ui, id); hold.release();
+    await rejected;
+    hold.restore();
     assert.ok(await ui.call('databaseGet', 'crawlSessions', id), name);
     assert.ok(await ui.call('databaseGet', 'crawlBatches', [id, 1]), name);
-    assert.equal(ui.state.historyDeletion.working, false, name);
+    assert.equal(ui.state.historyDeletion, null, name);
     assert.ok(displayed(ui, '#history-delete-error').trim(), name);
-    await ui.call('cancelHistoryDeletion');
-    await assert.rejects(ui.call('prepareHistoryDeletion', 'session', id), hasCode('PAGEGATE_HISTORY_BUSY'), name);
+    await assert.rejects(ui.call('deleteHistoryEntries', [{ kind: 'session', id }]), hasCode('PAGEGATE_HISTORY_BUSY'), name);
     assert.equal(ui.state.historyDeletion, null, name);
   }
+});
+
+test('checkbox selection survives rendering and one toolbar action deletes exactly the selected session and legacy IDs', async () => {
+  const ui = app(), sessionId = 'shared-session-id', legacyId = 'shared-legacy-id', extra = 'another-selected-crawl';
+  await saveSession(ui, sessionId, 2);
+  await saveSession(ui, legacyId);
+  await saveSession(ui, extra);
+  await saveLegacy(ui, sessionId);
+  await saveLegacy(ui, legacyId);
+  await ui.call('loadHistory');
+  await ui.call('openSession', legacyId);
+  const openReport = ui.state.report;
+  const preservedSession = await ui.call('databaseGet', 'crawlSessions', legacyId);
+  const preservedLegacy = await ui.call('databaseGet', 'checks', sessionId);
+  await ui.change({ 'data-select-history': 'session', 'data-history-id': sessionId }, true);
+  await ui.change({ 'data-select-history': 'legacy', 'data-history-id': legacyId }, true);
+  await ui.change({ 'data-select-history': 'session', 'data-history-id': extra }, true);
+  assert.equal(ui.state.historySelection.size, 3);
+  ui.call('renderHistory');
+  await ui.call('loadHistory');
+  assert.equal(ui.state.historySelection.size, 3, 'history refresh must keep the user selection');
+
+  await ui.click({ 'data-clear-history-selection': '' });
+  assert.equal(ui.state.historySelection.size, 0, 'clearing selection must not delete its records');
+  assert.equal((await ui.call('databaseGet', 'crawlSessions', sessionId)).latestBatch, 2);
+  assert.ok(await ui.call('databaseGet', 'checks', legacyId));
+  await ui.change({ 'data-select-history': 'session', 'data-history-id': sessionId }, true);
+  await ui.change({ 'data-select-history': 'legacy', 'data-history-id': legacyId }, true);
+  await ui.change({ 'data-select-history': 'session', 'data-history-id': extra }, true);
+  let dialogsOpened = 0;
+  ui.node('#history-delete-dialog').showModal = () => { dialogsOpened++; };
+  await ui.click({ 'data-delete-selected': '' });
+
+  assert.equal(dialogsOpened, 0);
+  assert.equal(ui.state.historySelection.size, 0);
+  assert.equal(ui.state.historyDeletion, null);
+  assert.equal((await ui.call('databaseGet', 'crawlSessions', sessionId)).deleted, true);
+  assert.equal((await ui.call('databaseGet', 'crawlSessions', extra)).deleted, true);
+  assert.equal(await ui.call('databaseGet', 'checks', legacyId), undefined);
+  assert.equal(await ui.call('databaseGet', 'crawlBatches', [sessionId, 1]), undefined);
+  assert.equal(await ui.call('databaseGet', 'crawlBatches', [sessionId, 2]), undefined);
+  assert.equal(await readJournalCheckpoint(await ui.call('openHistoryDb'), sessionId), undefined);
+  assert.deepEqual(await ui.call('databaseGet', 'crawlSessions', legacyId), preservedSession, 'a same-ID legacy selection must not select a crawl');
+  assert.deepEqual(await ui.call('databaseGet', 'checks', sessionId), preservedLegacy, 'a same-ID crawl selection must not select a legacy report');
+  assert.equal(ui.state.report, openReport);
+});
+
+test('selecting displayed history never selects earlier unloaded records or newly revealed rows', async () => {
+  const ui = app();
+  for (let index = 1; index <= 12; index++) await saveSession(ui, `visible-${index}`, 1, `2026-01-${String(index).padStart(2, '0')}`);
+  await ui.call('loadHistory');
+  const visible = ui.state.sessions.map(item => item.id);
+  assert.equal(visible.length, 10);
+  await ui.click({ 'data-select-visible': '' });
+  assert.equal(ui.state.historySelection.size, 10);
+  await ui.call('showMoreHistory', 'session');
+  assert.equal(ui.state.sessions.length, 12);
+  assert.equal(ui.state.historySelection.size, 10, 'revealing more rows must not add new deletion targets');
+  await ui.call('deleteSelectedHistory');
+  for (const id of visible) assert.equal((await ui.call('databaseGet', 'crawlSessions', id)).deleted, true);
+  for (const id of ['visible-1', 'visible-2']) {
+    assert.equal((await ui.call('databaseGet', 'crawlSessions', id)).deleted, undefined);
+    assert.ok(await ui.call('databaseGet', 'crawlBatches', [id, 1]));
+  }
+  assert.equal(ui.state.sessions.length, 2);
+});
+
+test('one changed member aborts a selected mixed deletion and preserves every selected record and checkbox', async () => {
+  const ui = app(), first = 'atomic-first', changed = 'atomic-changed', legacy = 'atomic-legacy';
+  await saveSession(ui, first, 2);
+  await saveSession(ui, changed);
+  await saveLegacy(ui, legacy);
+  await ui.call('loadHistory');
+  await ui.call('openSession', first);
+  const openReport = ui.state.report, savedFirst = await ui.call('databaseGet', 'crawlSessions', first);
+  const savedLegacy = await ui.call('databaseGet', 'checks', legacy);
+  for (const [kind, id] of [['session', first], ['session', changed], ['legacy', legacy]]) ui.call('toggleHistorySelection', kind, id, true);
+  const otherTab = app(ui.database), originalDelete = ui.context.deleteSavedHistory;
+  ui.context.deleteSavedHistory = async (...args) => {
+    await otherTab.call('saveCrawlBatch', report(changed, 2, 2), config, true);
+    return originalDelete(...args);
+  };
+  try {
+    await assert.rejects(ui.call('deleteSelectedHistory'), hasCode('PAGEGATE_HISTORY_CHANGED'));
+  } finally { ui.context.deleteSavedHistory = originalDelete; }
+  assert.deepEqual(await ui.call('databaseGet', 'crawlSessions', first), savedFirst);
+  assert.equal((await ui.call('databaseGet', 'crawlSessions', changed)).latestBatch, 2);
+  assert.deepEqual(await ui.call('databaseGet', 'checks', legacy), savedLegacy);
+  assert.ok(await ui.call('databaseGet', 'crawlBatches', [first, 2]));
+  assert.ok(await ui.call('databaseGet', 'crawlBatches', [changed, 2]));
+  assert.equal(ui.state.report, openReport);
+  assert.equal(ui.state.historySelection.size, 3);
+  assert.equal(ui.state.historyDeletion, null);
+  assert.ok(displayed(ui, '#history-delete-error').trim());
+
+  await ui.call('deleteSelectedHistory');
+  assert.equal((await ui.call('databaseGet', 'crawlSessions', first)).deleted, true);
+  assert.equal((await ui.call('databaseGet', 'crawlSessions', changed)).deleted, true);
+  assert.equal(await ui.call('databaseGet', 'checks', legacy), undefined);
+  assert.equal(ui.state.report, null);
+  assert.equal(ui.state.historySelection.size, 0);
+});
+
+test('a selected crawl becoming busy prevents the entire group from being deleted', async () => {
+  const ui = app(), first = 'group-idle', active = 'group-active';
+  await saveSession(ui, first);
+  await saveSession(ui, active);
+  await ui.call('loadHistory');
+  ui.call('toggleHistorySelection', 'session', first, true);
+  ui.call('toggleHistorySelection', 'session', active, true);
+  ui.state.running = true; ui.state.checkpoint = checkpoint(active, 1);
+  ui.state.runtimeProgress = { version: 1, sessionId: active, batch: 1 };
+  await assert.rejects(ui.call('deleteSelectedHistory'), hasCode('PAGEGATE_HISTORY_BUSY'));
+  assert.equal(ui.state.historySelection.size, 2);
+  assert.equal(ui.state.running, true);
+  for (const id of [first, active]) {
+    assert.equal((await ui.call('databaseGet', 'crawlSessions', id)).deleted, undefined);
+    assert.ok(await ui.call('databaseGet', 'crawlBatches', [id, 1]));
+  }
+  await ui.change({ 'data-select-history': 'session', 'data-history-id': active }, false);
+  assert.equal(ui.state.historySelection.size, 1, 'a busy selected crawl can be unchecked without clearing every other selection');
+  await ui.call('deleteSelectedHistory');
+  assert.equal((await ui.call('databaseGet', 'crawlSessions', first)).deleted, true);
+  assert.equal((await ui.call('databaseGet', 'crawlSessions', active)).deleted, undefined);
+  assert.equal(ui.state.running, true);
+  assert.equal(ui.state.checkpoint.sessionId, active);
 });
 
 test('a stale second tab cannot save, resume, export, or use an in-memory checkpoint after deletion', async () => {
@@ -286,8 +407,7 @@ test('a stale second tab cannot save, resume, export, or use an in-memory checkp
   stale.state.runtimeExport = async () => { runtimeExports++; return memory.continuation; };
   stale.run('beginScan = async payload => { globalThis.__unexpectedDeletedResume = payload; };');
 
-  await owner.call('prepareHistoryDeletion', 'session', id);
-  await owner.call('confirmHistoryDeletion');
+  await owner.call('deleteHistoryEntries', [{ kind: 'session', id: id }]);
   assert.equal(stale.state.deletedSessionIds.has(id), false, 'this tab must detect the durable marker without relying on another tab\'s memory');
   await assert.rejects(stale.call('saveCrawlBatch', report(id, 2, 1), config, true), hasCode('PAGEGATE_SESSION_DELETED'));
   await assert.rejects(stale.call('latestCheckpoint', id, memory.continuation), hasCode('PAGEGATE_SESSION_DELETED'));
@@ -332,14 +452,12 @@ test('an aborted delete transaction leaves the report, history, and checkpoint i
     return tx;
   };
   try {
-    await ui.call('prepareHistoryDeletion', 'session', id);
-    await assert.rejects(ui.call('confirmHistoryDeletion'));
+    await assert.rejects(ui.call('deleteHistoryEntries', [{ kind: 'session', id }]));
   } finally { db.transaction = originalTransaction; }
   assert.equal(aborted, true, 'the transaction must fail after the deletion operations ran, not before they were attempted');
   assert.equal(ui.state.report, openReport); assert.equal(ui.state.view, view);
   assert.equal(ui.state.deletedSessionIds.has(id), false);
-  assert.equal(ui.state.historyDeletion.id, id); assert.equal(ui.state.historyDeletion.working, false);
-  assert.equal(ui.node('#confirm-history-delete').disabled, false);
+  assert.equal(ui.state.historyDeletion, null);
   assert.ok(displayed(ui, '#history-delete-error').trim());
   assert.deepEqual(await ui.call('databaseGet', 'crawlSessions', id), metadata);
   assert.ok(await ui.call('databaseGet', 'crawlBatches', [id, 1]));
@@ -347,7 +465,7 @@ test('an aborted delete transaction leaves the report, history, and checkpoint i
   assert.deepEqual(await readJournalCheckpoint(db, id), savedCheckpoint);
   assert.match(ui.node('#history-panel').innerHTML, /data-delete-session="delete-rollback"/);
 
-  await ui.call('confirmHistoryDeletion');
+  await ui.call('deleteHistoryEntries', [{ kind: 'session', id }]);
   assert.equal((await ui.call('databaseGet', 'crawlSessions', id)).deleted, true);
   assert.equal(ui.state.report, null);
 });
@@ -363,8 +481,7 @@ for (const openingFunction of ['openSession', 'openImprovements']) {
     t.after(() => hold.restore());
     const pending = ui.call(openingFunction, selected).then(() => null, error => error);
     await hold.ready;
-    await ui.call('prepareHistoryDeletion', 'session', selected);
-    await ui.call('confirmHistoryDeletion');
+    await ui.call('deleteHistoryEntries', [{ kind: 'session', id: selected }]);
     const afterDeletion = ui.node('#report-content').innerHTML;
     assert.equal(ui.state.report, otherReport);
     hold.release();

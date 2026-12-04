@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import {
-  assertCrawlSessionAvailable, deleteCrawlSession, deleteLegacyReport,
+  assertCrawlSessionAvailable, deleteCrawlSession, deleteLegacyReport, deleteSavedHistory,
   openCrawlDatabase, readCrawlRecord, storageTransaction,
 } from '../web/session-store.js';
 
@@ -12,10 +12,10 @@ const stores = ['crawlSessions', ...rangeStores, ...scalarStores, 'checks'];
 const options = { keyRange: IDBKeyRange };
 const selection = { sessionId: 'saved', expectedUpdatedAt: '2026-12-03T01:00:00Z', expectedLatestBatch: 3, expectedSavedBatchCount: 3 };
 
-async function fixture() {
+async function fixture(ids = ['saved', 'saved-extra']) {
   const db = await openCrawlDatabase(new IDBFactory());
   await storageTransaction(db, stores, 'readwrite', tx => {
-    for (const id of ['saved', 'saved-extra']) {
+    for (const id of ids) {
       tx.objectStore('crawlSessions').put({ id, updatedAt: selection.expectedUpdatedAt, latestBatch: 3, savedBatchCount: 3, startUrl: `https://example.test/${id}/` });
       for (const name of scalarStores) tx.objectStore(name).put({ id, payload: `${name}:${id}` });
       // Include a zero-number baseline and an orphan at the upper key boundary:
@@ -170,5 +170,138 @@ test('legacy deletion checks the selected timestamp and never changes another re
   assert.deepEqual(after.checks, before.checks.filter(item => item.id !== 'saved'));
   assert.deepEqual(await deleteLegacyReport(db, { id: 'saved' }), { deleted: false });
   assert.deepEqual(await deleteLegacyReport(db, { id: 'absent' }), { deleted: false });
+  db.close();
+});
+
+test('bulk deletion commits selected crawls and legacy entries together while preserving unselected histories', async () => {
+  const db = await fixture(['saved', 'saved-extra', 'keep']), before = await snapshot(db), transactions = [], reads = [];
+  const tracked = {
+    transaction(names, mode) {
+      transactions.push({ names: [...names], mode });
+      const tx = db.transaction(names, mode), objectStore = tx.objectStore.bind(tx), wrapped = new Map();
+      tx.objectStore = name => {
+        if (wrapped.has(name)) return wrapped.get(name);
+        const store = objectStore(name);
+        for (const method of ['get', 'getAll', 'openCursor', 'openKeyCursor']) {
+          const original = store[method].bind(store);
+          store[method] = (...args) => { reads.push({ name, method }); return original(...args); };
+        }
+        wrapped.set(name, store); return store;
+      };
+      return tx;
+    },
+  };
+  const result = await deleteSavedHistory(tracked, {
+    sessions: [selection, { sessionId: 'saved-extra', expectedLatestBatch: 3 }, { ...selection }],
+    legacy: [{ id: 'saved-extra', expectedCreatedAt: selection.expectedUpdatedAt }],
+  }, options);
+  assert.deepEqual(result, { deletedSessions: ['saved', 'saved-extra'], deletedLegacy: ['saved-extra'] });
+  assert.equal(transactions.length, 1, 'the complete selection uses one transaction');
+  assert.equal(transactions[0].mode, 'readwrite');
+  assert.deepEqual(new Set(transactions[0].names), new Set(stores));
+  assert.deepEqual(reads, [
+    { name: 'crawlSessions', method: 'get' }, { name: 'crawlSessions', method: 'get' }, { name: 'checks', method: 'get' },
+  ], 'only unique selected headers are read; no crawl report or URL ledger is loaded');
+
+  const after = await snapshot(db);
+  for (const name of rangeStores) assert.deepEqual(after[name], before[name].filter(item => item.sessionId === 'keep'));
+  for (const name of scalarStores) assert.deepEqual(after[name], before[name].filter(item => item.id === 'keep'));
+  assert.deepEqual(after.checks, before.checks.filter(item => item.id !== 'saved-extra'), 'the independently saved legacy result named saved remains');
+  assert.deepEqual(after.crawlSessions.find(item => item.id === 'keep'), before.crawlSessions.find(item => item.id === 'keep'));
+  for (const id of result.deletedSessions) assert.equal(after.crawlSessions.find(item => item.id === id).deleted, true);
+  assert.deepEqual(await deleteSavedHistory(db, {
+    sessions: [{ sessionId: 'saved' }, { sessionId: 'missing' }], legacy: [{ id: 'saved-extra' }, { id: 'missing' }],
+  }, options), { deletedSessions: [], deletedLegacy: [] });
+  assert.deepEqual(await snapshot(db), after);
+  db.close();
+});
+
+test('one stale target prevents all selected deletions before any write is queued', async () => {
+  for (const changedKind of ['session', 'legacy']) {
+    const db = await fixture(), before = await snapshot(db), writes = [];
+    const tracked = {
+      transaction(names, mode) {
+        const tx = db.transaction(names, mode), objectStore = tx.objectStore.bind(tx), wrapped = new Map();
+        tx.objectStore = name => {
+          if (wrapped.has(name)) return wrapped.get(name);
+          const store = objectStore(name);
+          for (const method of ['put', 'add', 'delete']) {
+            const original = store[method].bind(store);
+            store[method] = (...args) => { writes.push({ name, method }); return original(...args); };
+          }
+          wrapped.set(name, store); return store;
+        };
+        return tx;
+      },
+    };
+    await assert.rejects(deleteSavedHistory(tracked, {
+      sessions: [selection, { sessionId: 'saved-extra', expectedLatestBatch: changedKind === 'session' ? 2 : 3 }],
+      legacy: [{ id: 'saved', expectedCreatedAt: changedKind === 'legacy' ? 'older' : selection.expectedUpdatedAt }],
+    }, options), error => error.code === 'PAGEGATE_HISTORY_CHANGED', changedKind);
+    assert.deepEqual(writes, [], 'every live target is checked before the first deletion request');
+    assert.deepEqual(await snapshot(db), before);
+    db.close();
+  }
+});
+
+test('an IndexedDB abort after bulk delete requests rolls back all selected stores', async () => {
+  const db = await fixture(['saved', 'saved-extra', 'keep']), before = await snapshot(db);
+  let abortedAfterDelete = false;
+  const failing = {
+    transaction(names, mode) {
+      const tx = db.transaction(names, mode), objectStore = tx.objectStore.bind(tx), wrapped = new Map();
+      tx.objectStore = name => {
+        if (wrapped.has(name)) return wrapped.get(name);
+        const store = objectStore(name);
+        if (name === 'checks') {
+          const remove = store.delete.bind(store);
+          store.delete = key => {
+            const request = remove(key);
+            request.onsuccess = () => { abortedAfterDelete = true; tx.abort(); };
+            return request;
+          };
+        }
+        wrapped.set(name, store); return store;
+      };
+      return tx;
+    },
+  };
+  await assert.rejects(deleteSavedHistory(failing, {
+    sessions: [selection, { sessionId: 'saved-extra' }], legacy: [{ id: 'saved' }],
+  }, options), error => error.name === 'AbortError');
+  assert.equal(abortedAfterDelete, true, 'the abort follows a successful delete request, not preflight');
+  assert.deepEqual(await snapshot(db), before);
+  db.close();
+});
+
+test('bulk target IDs, expectation fields and selection arrays are captured before IndexedDB yields', async () => {
+  const db = await fixture(['saved', 'saved-extra', 'keep']), before = await snapshot(db);
+  const session = { ...selection }, legacy = { id: 'saved-extra', expectedCreatedAt: selection.expectedUpdatedAt };
+  const chosen = { sessions: [session], legacy: [legacy] };
+  const deletion = deleteSavedHistory(db, chosen, options);
+  session.sessionId = 'keep'; session.expectedUpdatedAt = 'changed';
+  legacy.id = 'keep'; legacy.expectedCreatedAt = 'changed';
+  chosen.sessions.push({ sessionId: 'saved-extra' }); chosen.legacy.length = 0;
+  assert.deepEqual(await deletion, { deletedSessions: ['saved'], deletedLegacy: ['saved-extra'] });
+  const after = await snapshot(db);
+  for (const name of rangeStores) assert.deepEqual(after[name], before[name].filter(item => item.sessionId !== 'saved'));
+  for (const name of scalarStores) assert.deepEqual(after[name], before[name].filter(item => item.id !== 'saved'));
+  assert.deepEqual(after.checks, before.checks.filter(item => item.id !== 'saved-extra'));
+  assert.deepEqual(after.crawlSessions.find(item => item.id === 'keep'), before.crawlSessions.find(item => item.id === 'keep'));
+  assert.deepEqual(after.crawlSessions.find(item => item.id === 'saved-extra'), before.crawlSessions.find(item => item.id === 'saved-extra'));
+  db.close();
+});
+
+test('deduplication never drops an expectation and an empty selection opens no transaction', async () => {
+  const db = await fixture(), before = await snapshot(db);
+  await assert.rejects(deleteSavedHistory(db, {
+    sessions: [{ sessionId: 'saved' }, { ...selection, expectedLatestBatch: 2 }],
+  }, options), error => error.code === 'PAGEGATE_HISTORY_CHANGED');
+  await assert.rejects(deleteSavedHistory(db, {
+    sessions: [selection, { ...selection, expectedLatestBatch: 2 }],
+  }, options), /Conflicting expectations/);
+  await assert.rejects(deleteSavedHistory(db, { legacy: [{ id: 'saved' }, { id: '' }] }), /history ID/);
+  assert.deepEqual(await snapshot(db), before);
+  assert.deepEqual(await deleteSavedHistory({ transaction() { throw new Error('Unexpected empty transaction'); } }), { deletedSessions: [], deletedLegacy: [] });
   db.close();
 });

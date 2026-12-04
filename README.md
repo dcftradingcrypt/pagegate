@@ -49,7 +49,7 @@ Opening an old result does not recheck its missing pages. Use **Rescan the whole
 
 ## Remove unwanted saved history
 
-In v0.6.8, open **Check a website → Recent crawls → Delete this crawl**. Review the full URL, last saved date, and batch count, then confirm. This removes that crawl’s reports, findings, and resume records together. Other crawls remain available. Use **Show 10 earlier crawls** for older entries, or **Earlier saved reports → Delete this saved report** for a standalone result. A crawl being checked, saved, or exported cannot be deleted. An explicitly imported backup of a deleted crawl receives a new identity, so an old running tab cannot recreate the deleted history.
+In v0.6.9, press **Delete** beside an entry in **Recent crawls** to remove it immediately. To remove several entries, check them and press **Delete N selected**. There is no confirmation dialog. Full URLs, year-inclusive dates and saved batch counts stay visible in the list; older standalone reports are also shown directly. A selection is deleted atomically: all selected reports and resume records are removed together, or all remain if storage fails. Checking, saving and AI-export work protects the affected history until it finishes. **Select displayed entries** selects only the loaded rows, never unseen older records.
 
 ## Find every saved improvement
 

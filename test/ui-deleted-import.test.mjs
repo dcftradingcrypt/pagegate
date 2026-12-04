@@ -27,8 +27,7 @@ async function backupSession(ui, id) {
   return JSON.parse(await blob.text());
 }
 async function removeSession(ui, id) {
-  await ui.call('prepareHistoryDeletion', 'session', id);
-  await ui.call('confirmHistoryDeletion');
+  await ui.call('deleteHistoryEntries', [{ kind: 'session', id }]);
 }
 async function sessionRecords(ui) {
   return storageTransaction(await ui.call('openHistoryDb'), 'crawlSessions', 'readonly', (tx, { guard, setResult }) => {

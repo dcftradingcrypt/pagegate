@@ -109,14 +109,18 @@ v0.6.5では、Web版・PC版の画面で自動継続するとき、検査済み
 「AI用に全結果を保存」は、ボタンを押した時点の最新の保存結果を読み直します。改善候補の欄を開いた時点の古い一覧や、表示している50件だけを使いません。検査が終わって保存待ちの今回分も含め、ファイル内で保存済みと区別します。指摘が記録されているのに中身を読み出せないときは、空のファイルを作らず説明を表示します。保存済みの記録や閲覧中の検索条件は変更しません。
 
 
-## Remove old saved results (v0.6.8)
+## Remove old saved results (v0.6.9)
 
-Open **Check a website → Recent crawls** and choose **Delete this crawl** on the unwanted entry. The confirmation shows the full site URL, last saved date including the year, and saved batch count. Confirming removes every saved batch and its resume records for that one crawl. **Show 10 earlier crawls** reveals older entries. Standalone/comparison snapshots have **Delete this saved report** inside **Earlier saved reports**.
+In **Recent crawls**, press **Delete** on the unwanted row. For several entries, check them and press **Delete N selected**. There is no confirmation dialog. Each row shows its full URL, date including the year, and saved batch count. All batches, findings and resume records belonging to a selected crawl are deleted together. Earlier standalone results are shown directly in the same history area.
 
-Stop a matching active crawl and let its current result finish saving before deleting it. A pending save or active AI export also blocks deletion. If the saved data changes while confirmation is open, cancel and review the latest entry. Deletion cannot be undone in the UI; a JSON backup intentionally opened later restores a separate crawl. AI JSONL is for analysis and is not a resume backup.
+**Select displayed entries** selects the loaded rows only. **Show 10 earlier crawls** and the corresponding earlier-report button reveal more entries; newly revealed entries are not automatically selected. **Clear selection** unchecks selected entries without removing any data.
+
+An entry being checked, saved or exported cannot be deleted until that work finishes. A changed target or storage failure rolls back the entire selected deletion, keeping both its data and UI selection available. After success, the remaining history stays on the same page. There is no undo in the UI; an intentionally reopened JSON backup restores a separate crawl. AI JSONL is for analysis and is not a resume backup.
 
 ### 不要な保存の削除
 
-「サイトを検査 → 最近の巡回」で、消したい履歴の**「この巡回を削除」**を押します。URL・年を含む最終保存日時・保存回数を確認し、同じ名前の削除ボタンで確定します。その巡回の全回の検査結果・指摘・再開記録をまとめて削除します。古いものは**「以前の巡回をさらに10件表示」**で探せます。以前の単発結果は**「以前に保存した結果 → この保存結果を削除」**です。
+**1件なら、履歴の「削除」を押すだけです。複数なら、チェックして「選択した○件を削除」を押します。** 確認画面はありません。URL・年を含む保存日時・保存回数は履歴の各行に表示します。選んだ巡回の全回の結果・改善候補・再開記録がまとめて消えます。以前の単発結果も、同じ画面に並びます。
 
-その巡回が検査中なら、中断して保存完了を待ってください。保存待ちやAI用書き出し中も削除できません。確認中に新しい結果が保存された場合は、日時と回数を確認し直します。画面に元に戻す機能はありません。削除前に書き出したJSONを後から開くと、別の巡回として復元できます。AI用JSONLは分析用で、再開用のバックアップではありません。
+「表示中を選択」は、いま表示している行だけを選びます。「以前の巡回をさらに10件表示」で追加した行は、自動では選びません。「選択を解除」はチェックを外すだけです。
+
+検査・保存・AI用書き出し中の履歴は、処理が終わってから削除できます。別のタブで保存内容が更新された場合や、保存先で処理に失敗した場合は、選んだ履歴をすべて残します。削除済みの履歴を画面で元に戻す機能はありません。削除前に書き出したJSONを後から開くと、別の巡回として復元できます。
