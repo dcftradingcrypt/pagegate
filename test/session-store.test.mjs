@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { IDBFactory } from 'fake-indexeddb';
-import { HISTORY_DATABASE_VERSION, openCrawlDatabase, readCrawlRecord, storageTransaction } from '../web/session-store.js';
+import { HISTORY_DATABASE_VERSION, openCrawlDatabase, readCrawlRecord, readLegacyHistory, readLegacyHistoryIdentity, storageTransaction } from '../web/session-store.js';
 
 const deadline = { timeoutMs: 20 };
 
@@ -201,4 +201,93 @@ test('a cancelled read never hangs waiting for a successful request', async () =
   controller.abort();
   await assert.rejects(read, error => error.name === 'AbortError');
   assert.equal(aborted, 1);
+});
+
+function trackLegacyReads(db, reads) {
+  return { transaction(names, mode) {
+    const tx = db.transaction(names, mode), objectStore = tx.objectStore.bind(tx);
+    tx.objectStore = name => {
+      const store = objectStore(name), get = store.get.bind(store), index = store.index.bind(store);
+      store.get = key => { reads.push(key); return get(key); };
+      store.index = indexName => {
+        const indexed = index(indexName);
+        indexed.openCursor = () => assert.fail('history lists use index keys, never value cursors');
+        return indexed;
+      };
+      return store;
+    };
+    return tx;
+  } };
+}
+
+function legacy(id, createdAt, startUrl = `https://example.test/${id}`, pages = 250) {
+  return { id, createdAt, report: { kind: 'scan', startUrl, coverage: { pagesFetched: pages }, findings: ['x'.repeat(100000)] } };
+}
+
+test('reopening legacy history reads only live date/id keys after caching small metadata', async () => {
+  const db = await openCrawlDatabase(new IDBFactory()), cache = new Map(), reads = [];
+  const saved = [legacy('a', '2026-12-01'), legacy('b', '2026-12-02'), legacy('c', '2026-12-03')];
+  await storageTransaction(db, 'checks', 'readwrite', tx => { for (const entry of saved) tx.objectStore('checks').put(entry); });
+  const tracked = trackLegacyReads(db, reads);
+  const first = await readLegacyHistory(tracked, { limit: 2, cache });
+  assert.deepEqual(first.map(item => item.id), ['c', 'b']);
+  assert.deepEqual(reads, ['c', 'b'], 'only visible uncached report bodies are decoded');
+  assert.ok(JSON.stringify([...cache]).length < 1000, 'metadata cache has no saved finding/report payloads');
+  reads.length = 0;
+  assert.deepEqual(await readLegacyHistory(tracked, { limit: 2, cache }), first);
+  assert.deepEqual(reads, [], 'history reopening does not clone either 100 KB report body again');
+  reads.length = 0;
+  const more = await readLegacyHistory(tracked, { limit: 3, cache });
+  assert.deepEqual(more.map(item => item.id), ['c', 'b', 'a']);
+  assert.deepEqual(reads, ['a'], 'show more reads only newly visible reports');
+  db.close();
+});
+
+test('legacy metadata cache follows live deletes, updates, excluded IDs, invalid reports, and comparison snapshots', async () => {
+  const db = await openCrawlDatabase(new IDBFactory()), cache = new Map(), reads = [], tracked = trackLegacyReads(db, reads);
+  await storageTransaction(db, 'checks', 'readwrite', tx => {
+    const store = tx.objectStore('checks');
+    store.put(legacy('a', '2026-12-01'));
+    store.put(legacy('b', '2026-12-02'));
+    store.put({ id: 'invalid', createdAt: '2026-12-04', report: { kind: 'scan' } });
+    store.put({ id: 'comparison', createdAt: '2026-12-03', report: { kind: 'comparison', current: legacy('current', 'unused').report } });
+  });
+  const first = await readLegacyHistory(tracked, { limit: 3, cache });
+  assert.deepEqual(first.map(item => item.id), ['comparison', 'b', 'a']);
+  assert.equal(first[0].startUrl, 'https://example.test/current');
+  await storageTransaction(db, 'checks', 'readwrite', tx => {
+    const store = tx.objectStore('checks');
+    store.delete('b'); store.put(legacy('a', '2026-12-05', 'https://example.test/new', 13));
+  });
+  reads.length = 0;
+  const next = await readLegacyHistory(tracked, { limit: 3, cache, excludeIds: new Set(['comparison']) });
+  assert.deepEqual(next, [{ id: 'a', createdAt: '2026-12-05', startUrl: 'https://example.test/new', pages: 13 }]);
+  assert.deepEqual(reads, ['a'], 'changed date invalidates metadata; invalid/excluded/deleted entries need no body read');
+  db.close();
+});
+
+test('legacy deletion preflight finds fresh identities by keys even when the timestamp hint is stale', async () => {
+  const db = await openCrawlDatabase(new IDBFactory()), reads = [], tracked = trackLegacyReads(db, reads);
+  await storageTransaction(db, 'checks', 'readwrite', tx => {
+    const store = tx.objectStore('checks');
+    store.put(legacy('a', '2026-12-01')); store.put(legacy('b', '2026-12-01')); store.put(legacy('c', '2026-12-03'));
+    store.put({ id: 'undated', report: legacy('undated', '').report });
+  });
+  assert.deepEqual(await readLegacyHistoryIdentity(tracked, 'a', { createdAtHint: '2026-12-01' }), { id: 'a', createdAt: '2026-12-01' });
+  assert.deepEqual(await readLegacyHistoryIdentity(tracked, 'c', { createdAtHint: '2026-12-01' }), { id: 'c', createdAt: '2026-12-03' });
+  assert.deepEqual(await readLegacyHistoryIdentity(tracked, 'b'), { id: 'b', createdAt: '2026-12-01' });
+  assert.equal(await readLegacyHistoryIdentity(tracked, 'missing'), undefined);
+  assert.deepEqual(await readLegacyHistoryIdentity(tracked, 'undated'), { id: 'undated', createdAt: undefined });
+  assert.deepEqual(reads, [], 'preflight never reads a report body, including changed/missing entries');
+  db.close();
+});
+
+test('cancelled legacy metadata loading publishes no partial cache or result', async () => {
+  const db = await openCrawlDatabase(new IDBFactory()), cache = new Map(), controller = new AbortController();
+  await storageTransaction(db, 'checks', 'readwrite', tx => tx.objectStore('checks').put(legacy('a', '2026-12-01')));
+  const reading = readLegacyHistory(db, { cache }, { signal: controller.signal });
+  controller.abort();
+  await assert.rejects(reading, { name: 'AbortError' });
+  assert.equal(cache.size, 0);
+  db.close();
 });

@@ -6,6 +6,37 @@ const MAX_PAGE_SIZE = 200;
 const list = value => Array.isArray(value) ? value : [];
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
 const stripHash = value => typeof value === 'string' ? value.split('#')[0] : '';
+const SEARCH_POSITION_LIMIT = 32;
+const searchCaches = new WeakMap();
+
+/** Keep small search positions between pages, never report bodies or findings. */
+export function createSessionFindingsCache() {
+  const cache = Object.freeze({});
+  searchCaches.set(cache, null);
+  return cache;
+}
+
+function searchCacheFor(cache, { batches, query, category, matches, matchKey }) {
+  if (cache == null) return null;
+  if (!searchCaches.has(cache)) throw new TypeError('Invalid finding search cache.');
+  // A caller that recreates its matcher per render can name the matching
+  // context (for example its display language). Otherwise function identity
+  // ensures that a different custom matcher cannot reuse old positions.
+  const matcher = matchKey === undefined ? matches : matchKey;
+  let current = searchCaches.get(cache);
+  if (!current || current.batches !== batches || current.query !== query || current.category !== category || current.matcher !== matcher) {
+    current = { batches, query, category, matcher, positions: new Map(), metadataCountsReliable: true };
+    searchCaches.set(cache, current);
+  }
+  return current;
+}
+
+function rememberSearchPosition(cache, position) {
+  if (!cache) return;
+  cache.positions.delete(position.matched);
+  cache.positions.set(position.matched, position);
+  while (cache.positions.size > SEARCH_POSITION_LIMIT) cache.positions.delete(cache.positions.keys().next().value);
+}
 
 export function isImprovementFinding(finding) {
   return !!finding && (CATEGORIES.has(finding.category) || typeof finding.rule === 'string' && finding.rule.startsWith('seo-'));
@@ -138,10 +169,17 @@ function retainPageEvidence(scan, rows) {
  * ignoreMetadataCounts: true on later pages. That keeps all pages in the same
  * coordinate system after a mismatch, including when earlier batches are
  * skipped by a later offset.
+ *
+ * cache from createSessionFindingsCache() can be reused while the supplied
+ * batches array is one immutable saved-history snapshot. It remembers at most
+ * 32 positions for filtered/streaming pagination, so advancing does not reread
+ * all earlier reports. Changing the snapshot, query, category, or matching
+ * context clears those positions. matchKey identifies a custom matcher's
+ * context when the caller recreates the function on every render.
  */
 export async function querySessionFindings({
   batches, readBatch, offset = 0, limit = 50, query = '', category = 'all',
-  signal, onProgress, matches, ignoreMetadataCounts = false,
+  signal, onProgress, matches, ignoreMetadataCounts = false, cache, matchKey,
 } = {}) {
   if (typeof readBatch !== 'function') throw new TypeError('A saved-report reader is required.');
   if (!Number.isSafeInteger(offset) || offset < 0) throw new RangeError('Invalid finding offset.');
@@ -151,10 +189,11 @@ export async function querySessionFindings({
   if (matches != null && typeof matches !== 'function') throw new TypeError('Invalid finding matcher.');
   if (typeof ignoreMetadataCounts !== 'boolean') throw new TypeError('Invalid metadata count policy.');
   const index = metadataIndex(batches), textQuery = String(query ?? '').trim().toLowerCase();
+  const searchCache = searchCacheFor(cache, { batches, query: textQuery, category, matches, matchKey });
   const plain = !textQuery && category === 'all';
   const metadataTotal = index.every(item => item.improvements !== null)
     ? index.reduce((sum, item) => sum + item.improvements, 0) : null;
-  let metadataCountsReliable = !ignoreMetadataCounts && metadataTotal !== null && Number.isSafeInteger(metadataTotal);
+  let metadataCountsReliable = !ignoreMetadataCounts && metadataTotal !== null && Number.isSafeInteger(metadataTotal) && searchCache?.metadataCountsReliable !== false;
   const expectedCounts = new Map(index.map(item => [item.batch, item.improvements]));
   let scannedBatches = 0;
   const scanned = new Set(), missing = new Set();
@@ -177,7 +216,11 @@ export async function querySessionFindings({
     if (scan && expectedCounts.get(batch) !== null && scan.findings.reduce((sum, finding) => sum + Number(isImprovementFinding(finding)), 0) !== expectedCounts.get(batch)) metadataCountsReliable = false;
     return scan;
   };
-  const yieldBatch = async () => { await new Promise(resolve => setTimeout(resolve, 0)); checkAbort(signal); };
+  let yieldedAt = Date.now();
+  const yieldBatch = async (force = true) => {
+    if (!force && Date.now() - yieldedAt < 8) return;
+    await new Promise(resolve => setTimeout(resolve, 0)); checkAbort(signal); yieldedAt = Date.now();
+  };
 
   if (plain && metadataCountsReliable) {
     let position = 0, fallback = false;
@@ -187,7 +230,10 @@ export async function querySessionFindings({
       checkAbort(signal);
       if (position + item.improvements <= offset) {
         position += item.improvements;
-        if (itemIndex % 128 === 127) await yieldBatch();
+        // Skipping tiny metadata rows does not need a timer per 128 batches.
+        // Repeated forced timers made deep pages slow even when
+        // only one report actually needed to be read.
+        if (itemIndex % 128 === 127) await yieldBatch(false);
         continue;
       }
       if (position >= offset + limit) break;
@@ -221,8 +267,15 @@ export async function querySessionFindings({
   }
 
   const entries = [];
-  let matched = 0, exhausted = true;
-  for (let itemIndex = 0; itemIndex < index.length; itemIndex++) {
+  let start = null;
+  if (searchCache) {
+    for (const position of searchCache.positions.values()) {
+      if (position.matched <= offset && (!start || position.matched > start.matched)) start = position;
+    }
+    for (const batch of start?.missingBatches ?? []) missing.add(batch);
+  }
+  let matched = start?.matched ?? 0, exhausted = true, nextPosition = null;
+  for (let itemIndex = start?.itemIndex ?? 0; itemIndex < index.length; itemIndex++) {
     const item = index[itemIndex];
     checkAbort(signal);
     // When counts are not fully trustworthy, do not treat a zero as proof
@@ -231,20 +284,32 @@ export async function querySessionFindings({
     if (!scan) { notify(item.batch, matched, false); await yieldBatch(); continue; }
     const rows = [];
     let stoppedInsideBatch = false;
-    for (let findingIndex = 0; findingIndex < scan.findings.length; findingIndex++) {
+    for (let findingIndex = itemIndex === start?.itemIndex ? start.findingIndex : 0; findingIndex < scan.findings.length; findingIndex++) {
       if (findingIndex % 1024 === 1023) await yieldBatch();
       const finding = scan.findings[findingIndex];
       if (!isImprovementFinding(finding) || category !== 'all' && findingCategory(finding) !== category) continue;
       if (textQuery && !(matches ? matches(finding, scan) : defaultMatches(finding, textQuery))) continue;
       matched++;
       if (matched > offset && entries.length + rows.length < limit) rows.push({ batch: item.batch, index: findingIndex, finding });
-      if (matched > offset + limit) { stoppedInsideBatch = findingIndex + 1 < scan.findings.length; break; }
+      if (matched > offset + limit) {
+        stoppedInsideBatch = findingIndex + 1 < scan.findings.length;
+        // The lookahead match is the first row of the next page. Resume just
+        // before it, preserving counts and missing-report evidence, without
+        // retaining this report (or any earlier report) in memory.
+        nextPosition = { matched: matched - 1, itemIndex, findingIndex, missingBatches: [...missing] };
+        break;
+      }
     }
     retainPageEvidence(scan, rows); entries.push(...rows);
     if (matched > offset + limit) exhausted = !stoppedInsideBatch && itemIndex + 1 === index.length;
     notify(item.batch, matched, exhausted && itemIndex + 1 === index.length && !missing.size);
     await yieldBatch();
     if (matched > offset + limit) break;
+  }
+  checkAbort(signal);
+  if (searchCache) {
+    searchCache.metadataCountsReliable &&= metadataCountsReliable;
+    if (nextPosition) rememberSearchPosition(searchCache, nextPosition);
   }
   const hasMore = matched > offset + entries.length;
   return { entries, total: matched, totalExact: exhausted && !missing.size, hasMore,

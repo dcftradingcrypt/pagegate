@@ -26,26 +26,51 @@ function mergeRecords(primary, saved, key) {
   }
   return rows;
 }
-function checkpointIndex(continuation) {
+function checkpointCache(continuation) {
   const checkpoint = continuation && typeof continuation === 'object' ? continuation : EMPTY;
+  const sources = [checkpoint.pending, checkpoint.audited, checkpoint.processedOther, checkpoint.pendingResources, checkpoint.checkedResources];
   const cached = checkpointIndexes.get(checkpoint);
-  if (cached && cached.pendingSource === checkpoint.pending && cached.auditedSource === checkpoint.audited && cached.processedSource === checkpoint.processedOther && cached.pendingResourcesSource === checkpoint.pendingResources && cached.checkedResourcesSource === checkpoint.checkedResources) return cached;
+  if (cached && sources.every((source, i) => source === cached.sources[i] && list(source).length === cached.lengths[i])) return cached;
   const value = {
-    pending: new Set(list(checkpoint.pending).map(urlKey)),
-    pendingResources: new Set(list(checkpoint.pendingResources).map(urlKey)),
-    checkedResources: new Set(list(checkpoint.checkedResources).map(urlKey)),
-    audited: new Set(list(checkpoint.audited).map(urlKey)),
-    processed: new Map(objects(checkpoint.processedOther).map(row => [urlKey(row.url), row])),
-    pendingSource: checkpoint.pending, auditedSource: checkpoint.audited, processedSource: checkpoint.processedOther,
-    pendingResourcesSource: checkpoint.pendingResources, checkedResourcesSource: checkpoint.checkedResources,
+    sources, lengths: sources.map(value => list(value).length),
+    targets: new Map(), all: null,
   };
   checkpointIndexes.set(checkpoint, value);
+  return value;
+}
+// A single detail should not create several million-entry Sets. Look up its
+// membership directly and retain only that answer. Bulk exports can amortize
+// their repeated lookups after the first few distinct URLs.
+function checkpointFacts(continuation, url) {
+  const checkpoint = continuation && typeof continuation === 'object' ? continuation : EMPTY;
+  const cache = checkpointCache(checkpoint);
+  if (cache.targets.has(url)) return cache.targets.get(url);
+  if (!cache.all && cache.targets.size >= 16) {
+    cache.all = {
+      pending: new Set(list(checkpoint.pending).map(urlKey)),
+      pendingResources: new Set(list(checkpoint.pendingResources).map(urlKey)),
+      checkedResources: new Set(list(checkpoint.checkedResources).map(urlKey)),
+      audited: new Set(list(checkpoint.audited).map(urlKey)),
+      processed: new Map(objects(checkpoint.processedOther).map(row => [urlKey(row.url), row])),
+    };
+    cache.targets.clear();
+  }
+  const has = (field, set) => cache.all ? cache.all[set].has(url) : list(checkpoint[field]).some(value => value === url || typeof value === 'string' && value.includes('#') && urlKey(value) === url);
+  const audited = has('audited', 'audited');
+  let processed = cache.all?.processed.get(url);
+  if (!cache.all) {
+    const rows = list(checkpoint.processedOther);
+    for (let i = rows.length - 1; i >= 0; i--) if (rows[i] && urlKey(rows[i].url) === url) { processed = rows[i]; break; }
+  }
+  const pending = has('pending', 'pending');
+  const value = { audited, processed, pending, pendingResource: pending && has('pendingResources', 'pendingResources'), checkedResource: has('checkedResources', 'checkedResources') };
+  if (!cache.all) cache.targets.set(url, value);
   return value;
 }
 function indexFor(scan = {}) {
   const saved = scan.crawlDiagnostics?.version === 1 ? scan.crawlDiagnostics : EMPTY;
   const old = indexes.get(scan);
-  if (old?.saved === saved && old.pagesSource === scan.pages && old.checksSource === scan.checks && old.discoverySource === scan.discovery && old.referencesSource === scan.references && old.traceSource === scan.crawlTrace && old.continuationSource === scan.continuation) return old;
+  if (old?.saved === saved && old.pagesSource === scan.pages && old.checksSource === scan.checks && old.discoverySource === scan.discovery && old.referencesSource === scan.references && old.traceSource === scan.crawlTrace) return old;
   const pages = mergeRecords(scan.pages, saved.pages, 'url');
   const checks = mergeRecords(scan.checks, saved.checks, 'requestedUrl');
   const finalPages = new Map(), finalChecks = new Map();
@@ -71,13 +96,12 @@ function indexFor(scan = {}) {
     referring.set(key, sources);
   }
   const trace = scan.crawlTrace?.version === 1 ? scan.crawlTrace : saved.crawlTrace?.version === 1 ? saved.crawlTrace : null;
-  const { pending, audited, processed, pendingResources, checkedResources } = checkpointIndex(scan.continuation);
-  const index = { pages, checks, finalPages, finalChecks, discovered, resources, sitemaps, excluded, referring, trace, saved, pending, audited, processed, pendingResources, checkedResources, pagesSource: scan.pages, checksSource: scan.checks, discoverySource: scan.discovery, referencesSource: scan.references, traceSource: scan.crawlTrace, continuationSource: scan.continuation };
+  const index = { pages, checks, finalPages, finalChecks, discovered, resources, sitemaps, excluded, referring, trace, saved, pagesSource: scan.pages, checksSource: scan.checks, discoverySource: scan.discovery, referencesSource: scan.references, traceSource: scan.crawlTrace };
   indexes.set(scan, index);
   return index;
 }
 
-export function clearCrawlDetailsCache(scan) { if (scan && typeof scan === 'object') indexes.delete(scan); }
+export function clearCrawlDetailsCache(scan) { if (scan && typeof scan === 'object') { indexes.delete(scan); if (scan.continuation && typeof scan.continuation === 'object') checkpointIndexes.delete(scan.continuation); } }
 
 function sourceLabel(value, lang) {
   const labels = { entry: ['Starting URL', '開始URL'], link: ['Internal link', '内部リンク'], sitemap: ['Sitemap', 'サイトマップ'], baseline: ['Earlier result or seed URL', '以前の結果・指定URL'], contract: ['Required-link setting', '必須リンクの設定'] };
@@ -160,15 +184,34 @@ export function crawlDetailRows(scan = {}) {
     rows.set(url, { ...previous, url, title: text(page.title), observed: true, state: previous?.state || (page.parseState === 'complete' ? 'audited' : page.parseState === 'not-html' ? 'not-html' : 'unavailable'), reason: previous?.reason || page.reason || null });
   }
   for (const [url, check] of index.checks) if (!rows.has(url)) rows.set(url, { url, observed: true, state: check.reason === 'cancelled' || check.reason === 'check-limit' ? 'unvisited' : 'checked', reason: check.reason || null });
-  for (const url of index.checkedResources) {
+  for (const value of list(scan.continuation?.checkedResources)) {
+    const url = urlKey(value);
     const previous = rows.get(url);
     rows.set(url, { ...previous, url, state: 'checked-resource', role: 'resource', reason: null, observed: previous?.observed || false });
   }
-  for (const url of index.pendingResources) if (index.pending.has(url)) {
+  const pendingResources = list(scan.continuation?.pendingResources);
+  const pending = pendingResources.length ? new Set(list(scan.continuation?.pending).map(urlKey)) : null;
+  for (const value of pendingResources) if (pending.has(urlKey(value))) {
+    const url = urlKey(value);
     const previous = rows.get(url);
     rows.set(url, { ...previous, url, state: 'unvisited', role: 'resource', reason: previous?.state === 'unvisited' ? previous.reason || null : null, observed: previous?.observed || false });
   }
   return [...rows.values()];
+}
+
+/** One recorded URL, with current queue state but its original evidence. */
+export function crawlDetailRow(scan = {}, input, { checkpoint = scan.continuation } = {}) {
+  const url = urlKey(input), index = indexFor(scan), current = checkpointFacts(checkpoint, url);
+  const record = index.discovered.get(url) || index.resources.get(url) || index.excluded.get(url);
+  const page = index.pages.get(url) || index.finalPages.get(url);
+  const check = index.checks.get(url) || (page && index.checks.get(urlKey(page.url))) || index.finalChecks.get(url);
+  const sitemap = index.sitemaps.get(url);
+  if (!record && !page && !check && !sitemap && !current.audited && !current.processed && !current.pending && !current.checkedResource && url !== urlKey(scan.startUrl)) return null;
+  const recordedState = record?.state || (page ? page.parseState === 'complete' ? 'audited' : page.parseState === 'not-html' ? 'not-html' : 'unavailable' : check ? ['cancelled', 'check-limit'].includes(check.reason) ? 'unvisited' : 'checked' : sitemap?.state || 'unknown');
+  const state = current.audited ? 'audited' : current.processed?.state || (current.pending ? 'unvisited' : current.checkedResource ? 'checked-resource' : recordedState);
+  const role = current.audited ? 'page' : current.pending ? current.pendingResource ? 'resource' : 'page' : current.checkedResource ? 'resource' : record?.role || (index.resources.has(url) ? 'resource' : page ? 'page' : null);
+  const reason = current.audited || current.checkedResource && !current.pending && !current.processed ? null : current.processed ? current.processed.reason || null : current.pending && recordedState !== 'unvisited' ? null : record?.reason || page?.reason || check?.reason || sitemap?.reason || null;
+  return { url, title: text(page?.title), state, reason, ...(role ? { role } : {}), sources: list(record?.sources), observed: !!(page || check || sitemap) };
 }
 
 function ruleEvidence(decision, lang) {
@@ -213,20 +256,21 @@ function directiveFacts(seo, check) {
 /** Explain one URL without fetching it or pretending that it was inspected. */
 export function inspectCrawlUrl(scan = {}, input, { lang = 'en' } = {}) {
   const t = (en, ja) => pick(lang, en, ja), url = urlKey(input), index = indexFor(scan);
+  const current = checkpointFacts(scan.continuation, url);
   const page = index.pages.get(url) || index.finalPages.get(url), check = index.checks.get(url) || (page && index.checks.get(urlKey(page.url))) || index.finalChecks.get(url), row = index.discovered.get(url) || index.resources.get(url) || index.excluded.get(url);
-  const sitemap = index.sitemaps.get(url), request = check || sitemap, pending = index.pending.has(url);
+  const sitemap = index.sitemaps.get(url), request = check || sitemap, pending = current.pending;
   const observedThrough = page && urlKey(page.url) !== url ? page.url : check && urlKey(check.requestedUrl) !== url ? check.requestedUrl : null;
   const recordedState = row?.state || (page?.parseState === 'complete' ? 'audited' : check ? 'checked' : 'unknown');
-  const currentState = index.audited.has(url) ? 'audited' : index.processed.get(url)?.state || (pending ? 'unvisited' : index.checkedResources.has(url) ? 'checked-resource' : recordedState);
+  const currentState = current.audited ? 'audited' : current.processed?.state || (pending ? 'unvisited' : current.checkedResource ? 'checked-resource' : recordedState);
   const recordedRole = row?.role || (index.resources.has(url) || recordedState === 'checked-resource' ? 'resource' : page ? 'page' : null);
-  const currentRole = index.audited.has(url) ? 'page' : pending ? index.pendingResources.has(url) ? 'resource' : 'page' : index.checkedResources.has(url) ? 'resource' : recordedRole;
+  const currentRole = current.audited ? 'page' : pending ? current.pendingResource ? 'resource' : 'page' : current.checkedResource ? 'resource' : recordedRole;
   const gates = [], add = (id, label, status, basis, summary, detail, evidence = []) => gates.push({ id, label: t(...label), status, basis, summary: t(...summary), detail: t(...detail), evidence: evidence.map(text) });
   const labels = list(row?.sources).map(value => sourceLabel(value, lang)), referring = index.referring.get(url);
   const sources = [...list(row?.sourceUrls).map(item => typeof item === 'string' ? { url: item, label: t('Recorded referring page', '記録されたリンク元') } : { ...item, label: t('Recorded referring page', '記録されたリンク元') }), ...list(referring?.rows).map(item => ({ ...item, label: t('Referring HTML', 'リンク元のHTML') }))];
   if (row?.sourceUrl || row?.parentUrl) sources.push({ url: row.sourceUrl || row.parentUrl, label: t('Recorded source', '記録された記載元') });
   if (observedThrough) sources.push({ url: observedThrough, label: t('Observed through this redirect request', 'このURLからの転送で確認') });
   const uniqueSources = [...new Map(sources.filter(item => item?.url).map(item => [[item.url, item.line ?? '', item.rel ?? ''].join('\u0000'), item])).values()].slice(0, 10);
-  const found = !!(row || page || check || sitemap || pending || index.audited.has(url) || index.processed.has(url) || index.checkedResources.has(url) || url === urlKey(scan.startUrl));
+  const found = !!(row || page || check || sitemap || pending || current.audited || current.processed || current.checkedResource || url === urlKey(scan.startUrl));
   add('discovery', ['How this URL was found', 'このURLを見つけた入口'], found ? 'pass' : 'unknown', found ? 'observed' : 'unknown',
     [found ? 'The URL is present in the saved inspection.' : 'This URL has no saved inspection record.', found ? '保存した検査記録に、このURLがあります。' : 'このURLの検査記録はありません。'],
     [labels.length ? labels.join(' / ') : pending && currentRole === 'resource' ? 'The latest queue schedules an HTTP-only resource check. The original referring location is not recorded here.' : pending ? 'The URL is in the latest pending queue; its original referring location is not recorded here.' : 'Only recorded discovery sources are shown. Missing provenance is not proof that the page has no links.', labels.length ? labels.join(' / ') : pending && currentRole === 'resource' ? '画像やスクリプトなどのURLとして、通信結果の確認待ちです。最初に見つけたリンク元は、この記録にはありません。' : pending ? '最新の検査待ち一覧にあります。最初に見つけたリンク元は、この記録にはありません。' : '保存された入口だけを表示します。記載元がないことは、リンクが存在しない証拠ではありません。'],

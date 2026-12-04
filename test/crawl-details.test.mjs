@@ -3,7 +3,7 @@ import test from 'node:test';
 import { parse } from 'parse5';
 import { parseRobots } from '../src/network-core.mjs';
 import { renderHtml, renderMarkdown, validateReport } from '../src/report.mjs';
-import { crawlSettings, inspectCrawlUrl, crawlDetailRows, compactCrawlDetails, validCrawlDiagnostics, CRAWL_DETAILS_EXPORT_LIMIT } from '../web/crawl-details.js';
+import { crawlSettings, inspectCrawlUrl, crawlDetailRow, crawlDetailRows, compactCrawlDetails, validCrawlDiagnostics, CRAWL_DETAILS_EXPORT_LIMIT } from '../web/crawl-details.js';
 
 const origin = 'https://example.com', target = origin + '/private';
 const robotsText = 'User-agent: PageGate\nAllow: /\nUser-agent: Googlebot\nDisallow: /private\nCrawl-delay: 3\n';
@@ -277,4 +277,74 @@ test('portable crawler details have a visible cap while JSON keeps every URL', (
   assert.equal((html.match(/class="crawl-url-detail"/g) || []).length, CRAWL_DETAILS_EXPORT_LIMIT);
   for (const output of [html, markdown]) assert.match(output, /500 of 503 recorded URLs/);
   assert.equal(report.discovery.pages.length, 503);
+});
+
+test('settings and saved evidence do not traverse the cumulative URL checkpoint', () => {
+  const report = scan(); addPage(report); addTrace(report);
+  const unavailable = new Proxy([], { get() { throw new Error('The full URL history must not be read for settings or saved evidence'); } });
+  report.continuation = { audited: unavailable, pending: unavailable, processedOther: unavailable, checkedResources: unavailable, pendingResources: unavailable, counts: { audited: 543814, pending: 335591 }, batch: 2567 };
+  assert.equal(crawlSettings(report).progress.counts.audited, 543814);
+  const compact = compactCrawlDetails(report);
+  assert.equal(compact.pages.length, 1);
+  assert.equal(compact.discovery.pages.length, 1);
+  assert.equal(compact.pages[0].url, target);
+});
+
+test('one URL inspection uses bounded checkpoint membership without copying all URL arrays', () => {
+  const report = scan(); addPage(report, target, { parseState: 'unavailable', status: 403, seo: undefined });
+  report.discovery.pages[0].state = 'unavailable';
+  report.checks[0].status = 403; report.checks[0].outcome = 'broken';
+  const audited = Array.from({ length: 100000 }, (_, i) => origin + '/completed-' + i);
+  audited.push(target);
+  audited.map = () => { throw new Error('One URL must not clone the cumulative URL list'); };
+  report.continuation = { audited, pending: [origin + '/waiting'], processedOther: [] };
+  const row = crawlDetailRow(report, target);
+  assert.equal(row.state, 'audited');
+  assert.equal(row.observed, true);
+  assert.equal(row.title, 'A useful page');
+  const detail = inspectCrawlUrl(report, target);
+  assert.equal(detail.currentState, 'audited');
+  assert.equal(detail.recordedState, 'unavailable');
+  assert.equal(detail.currentStateDiffers, true);
+  assert.match(gate(detail, 'response').summary, /403/);
+  assert.equal(crawlDetailRow(report, origin + '/completed-99999').observed, false);
+  assert.equal(crawlDetailRow(report, origin + '/absent'), null);
+});
+
+test('targeted URL rows preserve pending resource roles, aliases and original evidence', () => {
+  const report = scan(), entry = origin + '/old', landing = origin + '/new', resource = origin + '/script';
+  addPage(report, entry, { finalUrl: landing });
+  report.continuation = { audited: [landing], pending: [resource], pendingResources: [resource], checkedResources: [origin + '/checked-script'], processedOther: [{ url: entry, state: 'redirect-alias', reason: 'redirect-alias' }] };
+  assert.equal(crawlDetailRow(report, entry).state, 'redirect-alias');
+  assert.equal(crawlDetailRow(report, landing).title, 'A useful page');
+  assert.equal(crawlDetailRow(report, landing).observed, true);
+  assert.equal(crawlDetailRow(report, resource).state, 'unvisited');
+  assert.equal(crawlDetailRow(report, resource).role, 'resource');
+  assert.equal(crawlDetailRow(report, resource).observed, false);
+  assert.equal(crawlDetailRow(report, origin + '/checked-script').state, 'checked-resource');
+  assert.equal(crawlDetailRow(report, origin + '/checked-script').observed, false);
+  const oldState = { audited: [], pending: [entry], processedOther: [] };
+  assert.equal(crawlDetailRow(report, entry, { checkpoint: oldState }).state, 'unvisited');
+  assert.equal(inspectCrawlUrl(report, landing).observedThrough, entry);
+});
+
+test('targeted and bulk URL inspection keep the same normalized membership and refresh after appended progress', () => {
+  const report = scan();
+  report.continuation = { audited: [], pending: [], pendingResources: [], checkedResources: [], processedOther: [] };
+  for (let i = 0; i < 40; i++) {
+    const url = origin + '/member-' + i;
+    if (i % 4 === 0) report.continuation.audited.push(url + '#legacy-fragment');
+    if (i % 4 === 1) report.continuation.pending.push(url);
+    if (i % 4 === 2) report.continuation.checkedResources.push(url);
+    if (i % 4 === 3) report.continuation.processedOther.push({ url, state: 'unavailable', reason: 'http-404' });
+  }
+  for (let i = 0; i < 40; i++) {
+    const url = origin + '/member-' + i, expected = ['audited', 'unvisited', 'checked-resource', 'unavailable'][i % 4];
+    assert.equal(crawlDetailRow(report, url).state, expected);
+    assert.equal(inspectCrawlUrl(report, url).currentState, expected);
+  }
+  const added = origin + '/just-completed';
+  assert.equal(crawlDetailRow(report, added), null);
+  report.continuation.audited.push(added);
+  assert.equal(crawlDetailRow(report, added).state, 'audited');
 });

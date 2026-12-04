@@ -58,7 +58,7 @@ test('the shipped hosted runner completes typed batches and journals exact state
   assert.equal(calls.created, 1);
   assert.equal(calls.sessions.size, 1, 'all automatic batches must reuse one private frontier');
   assert.ok(calls.batches >= 3 && calls.batches <= 4);
-  assert.equal(calls.exported, 1, 'only opening the finished result materializes a full checkpoint');
+  assert.equal(calls.exported, 0, 'opening the finished result does not materialize a full checkpoint');
   assert.equal(ui.state.report.continuation, undefined);
   assert.equal(ui.state.pendingSave, null);
   const progress = ui.call('progressOf', ui.state.report), db = await ui.call('openHistoryDb');
@@ -72,6 +72,7 @@ test('the shipped hosted runner completes typed batches and journals exact state
   for (const path of ['/', '/a/', '/b/']) assert.equal(hits.get(path), 1, 'completed pages are never refetched between batches');
   assert.equal(await ui.call('databaseGet', 'crawlCheckpoints', progress.sessionId), undefined);
   assert.equal((await ui.call('databaseGet', 'crawlSessions', progress.sessionId)).savedBatchCount, progress.batch);
+  await ui.call('openCoverage');
   const resource = ui.call('coverageModel').rows.find(row=>row.url===`${target}/missing/pixel.png`);
   assert.equal(resource.state,'checked-resource');assert.equal(resource.role,'resource');assert.equal(resource.group,'outside');
   assert.equal(ui.call('crawlViewModel').indexed.get(resource.url).state,'checked-resource');
@@ -79,6 +80,8 @@ test('the shipped hosted runner completes typed batches and journals exact state
   const fresh = app(ui.database);
   await fresh.call('loadHistory');
   await fresh.call('restoreSession');
+  assert.equal(fresh.state.coverageCheckpoint, null, 'restoring findings leaves the URL ledger unloaded');
+  await fresh.call('openCoverage');
   assert.equal(fresh.state.coverageCheckpoint.batch, progress.batch);
   assert.equal(fresh.state.coverageCheckpoint.counts.audited, 3);
   assert.equal(fresh.call('sessionFindingStats').missing, 0);

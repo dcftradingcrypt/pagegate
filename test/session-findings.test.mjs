@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { querySessionFindings, isImprovementFinding, findingCategory } from '../web/session-findings.js';
+import { createSessionFindingsCache, querySessionFindings, isImprovementFinding, findingCategory } from '../web/session-findings.js';
 
 function finding(batch, index, extra = {}) {
   return {
@@ -261,4 +261,101 @@ test('progress callbacks can cancel a long streamed search before the next batch
     onProgress: progress => { if (progress.scannedBatches === 2) controller.abort(); },
   }), { name: 'AbortError' });
   assert.deepEqual(reads, [1, 2]);
+});
+
+test('filtered next pages resume at the lookahead instead of rereading every preceding batch', async () => {
+  const cache = createSessionFindingsCache();
+  const batches = Array.from({ length: 7494 }, (_, index) => ({ batch: index + 1, improvements: 1 }));
+  const reads = [], shown = [];
+  const readBatch = batch => { reads.push(batch); return scan(batch, [finding(batch, 0, { title: 'Needle' })]); };
+  let offset = 0;
+  for (let page = 0; page < 4; page++) {
+    reads.length = 0;
+    const result = await querySessionFindings({ batches, cache, query: 'needle', readBatch, offset });
+    assert.equal(result.entries.length, 50);
+    assert.equal(reads.length, 51, 'each new page reads only its 50 reports and one lookahead');
+    assert.equal(reads[0], offset + 1);
+    shown.push(...result.entries.map(row => row.batch));
+    offset = result.nextOffset;
+  }
+  assert.deepEqual(shown, Array.from({ length: 200 }, (_, index) => index + 1));
+  reads.length = 0;
+  const previous = await querySessionFindings({ batches, cache, query: 'needle', readBatch, offset: 50 });
+  assert.equal(reads[0], 51, 'returning to an earlier cached page also avoids restarting');
+  assert.equal(previous.entries[0].batch, 51);
+  assert.deepEqual(Object.keys(cache), [], 'the public cache never exposes or copies saved reports');
+});
+
+test('search positions resume within a batch and preserve exact totals at the end', async () => {
+  const cache = createSessionFindingsCache(), batches = [{ batch: 1, improvements: 120 }];
+  let matches = 0;
+  const options = { batches, cache, query: 'needle', matchKey: 'ja',
+    readBatch: () => scan(1, Array.from({ length: 120 }, (_, index) => finding(1, index))),
+    matches: () => { matches++; return true; } };
+  const first = await querySessionFindings(options);
+  assert.equal(matches, 51);
+  matches = 0;
+  const second = await querySessionFindings({ ...options, offset: first.nextOffset });
+  assert.equal(matches, 51, 'already matched rows in this batch are not matched again');
+  assert.deepEqual(second.entries.map(row => row.index), Array.from({ length: 50 }, (_, i) => i + 50));
+  matches = 0;
+  const last = await querySessionFindings({ ...options, offset: second.nextOffset });
+  assert.equal(matches, 20);
+  assert.equal(last.total, 120);
+  assert.equal(last.totalExact, true);
+  assert.equal(last.hasMore, false);
+});
+
+test('search cache resets for changed query, category, language, matcher, or metadata snapshot', async () => {
+  const cases = [
+    options => ({ ...options, query: 'suggestion' }),
+    options => ({ ...options, category: 'seo' }),
+    options => ({ ...options, matchKey: 'en' }),
+    options => ({ ...options, batches: options.batches.map(item => ({ ...item })) }),
+  ];
+  for (const changed of cases) {
+    const cache = createSessionFindingsCache(), reads = [];
+    const options = { cache, batches: [1, 2, 3, 4].map(batch => ({ batch, improvements: 1 })),
+      query: 'suggestion', matchKey: 'ja', limit: 1,
+      readBatch: batch => { reads.push(batch); return scan(batch, [finding(batch, 0)]); }, matches: () => true };
+    // Use a distinct initial text so the query case really changes it.
+    const first = await querySessionFindings({ ...options, query: 'needle' });
+    reads.length = 0;
+    const next = await querySessionFindings(changed({ ...options, query: 'needle', offset: first.nextOffset }));
+    assert.equal(reads[0], 1);
+    assert.equal(next.entries[0].batch, 2);
+  }
+  const cache = createSessionFindingsCache(), batches = [1, 2, 3].map(batch => ({ batch, improvements: 1 })), reads = [];
+  const options = { cache, batches, query: 'needle', limit: 1,
+    readBatch: batch => { reads.push(batch); return scan(batch, [finding(batch, 0)]); }, matches: () => true };
+  const first = await querySessionFindings(options);
+  reads.length = 0;
+  await querySessionFindings({ ...options, offset: first.nextOffset, matches: () => true });
+  assert.equal(reads[0], 1, 'without a named context, a different matcher invalidates positions');
+});
+
+test('cached streaming pages retain missing-batch warnings and a metadata mismatch coordinate system', async () => {
+  const cache = createSessionFindingsCache(), batches = [{ batch: 1, improvements: 1 }, { batch: 2, improvements: 1 }, { batch: 3, improvements: 2 }];
+  const readBatch = batch => batch === 1 ? null : scan(batch, [finding(batch, 0), finding(batch, 1)]);
+  const first = await querySessionFindings({ cache, batches, readBatch, query: 'suggestion', limit: 2 });
+  assert.equal(first.metadataCountsReliable, false);
+  const next = await querySessionFindings({ cache, batches, readBatch, query: 'suggestion', limit: 2, offset: first.nextOffset, ignoreMetadataCounts: true });
+  assert.deepEqual(next.entries.map(row => [row.batch, row.index]), [[3, 0], [3, 1]]);
+  assert.deepEqual(next.missingBatches, [1]);
+  assert.equal(next.total, 4);
+  assert.equal(next.totalExact, false);
+  assert.equal(next.metadataCountsReliable, false);
+});
+
+test('a cancelled page does not publish a partial search position', async () => {
+  const cache = createSessionFindingsCache(), batches = [1, 2, 3, 4, 5].map(batch => ({ batch, improvements: 1 })), reads = [];
+  const options = { cache, batches, query: 'suggestion', limit: 1,
+    readBatch: batch => { reads.push(batch); return scan(batch, [finding(batch, 0)]); } };
+  const first = await querySessionFindings(options), controller = new AbortController();
+  await assert.rejects(querySessionFindings({ ...options, offset: first.nextOffset, signal: controller.signal,
+    onProgress: () => controller.abort() }), { name: 'AbortError' });
+  reads.length = 0;
+  const next = await querySessionFindings({ ...options, offset: 2 });
+  assert.equal(reads[0], 2, 'only the earlier fully completed page supplies a position');
+  assert.equal(next.entries[0].batch, 3);
 });

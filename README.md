@@ -49,6 +49,8 @@ Opening an old result does not recheck its missing pages. Use **Rescan the whole
 
 ## Remove unwanted saved history
 
+Version 0.6.10 reduces work on large saved crawls. Progress updates reuse the controls, opening findings does not reconstruct the full URL checkpoint, issue selection reuses its sorted index, and improvement pagination resumes its search near the requested page. Standalone history lists and deletion read small metadata instead of repeatedly decoding report bodies. Failed declared sitemaps no longer restart every batch. [Performance changes and verification](docs/performance.md).
+
 In v0.6.9, press **Delete** beside an entry in **Recent crawls** to remove it immediately. To remove several entries, check them and press **Delete N selected**. There is no confirmation dialog. Full URLs, year-inclusive dates and saved batch counts stay visible in the list; older standalone reports are also shown directly. A selection is deleted atomically: all selected reports and resume records are removed together, or all remain if storage fails. Checking, saving and AI-export work protects the affected history until it finishes. **Select displayed entries** selects only the loaded rows, never unseen older records.
 
 ## Find every saved improvement

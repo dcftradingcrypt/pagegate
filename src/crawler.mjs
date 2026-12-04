@@ -325,7 +325,7 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
   const releasedBodies = new WeakSet();
   const robotsCache = new Map();
   const crawlTrace = {
-    version: 1, product: 'PageGate', userAgent: 'PageGate/0.6.9', robots: [], robotsOmitted: 0, decisionsOmitted: 0,
+    version: 1, product: 'PageGate', userAgent: 'PageGate/0.6.10', robots: [], robotsOmitted: 0, decisionsOmitted: 0,
     limits: { ...ROBOTS_TRACE_LIMITS },
     crawlLimits: {
       references: SCAN_LIMITS.references, knownUrls: SCAN_LIMITS.knownUrls, evidenceBytes: BATCH_LIMITS.evidenceBytes,
@@ -752,6 +752,10 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
         record.reason = result.check.reason ?? 'no-response'; discoveryLimited = true;
         if (record.reason !== 'cancelled') {
           pendingSitemaps.delete(record.url);
+          // Reviewed means this crawl has finished the attempt, not that the
+          // sitemap was successfully read. Preserve the failure below while
+          // preventing robots.txt from resurrecting it on every batch.
+          reviewedSitemaps.add(record.url);
           discoveryIssue(`Sitemap discovery was limited at ${record.url}: ${record.reason}.`);
         }
       } else {
@@ -801,8 +805,8 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
           record.state = record.source === 'default' && error.reason === 'not-sitemap' ? 'missing' : 'invalid';
           record.reason = error.reason ?? 'invalid-sitemap-xml';
           pendingSitemaps.delete(record.url);
-          if (record.state === 'missing') reviewedSitemaps.add(record.url);
-          else discoveryIssue(`Sitemap discovery was limited at ${record.url}: ${record.reason}.`);
+          reviewedSitemaps.add(record.url);
+          if (record.state !== 'missing') discoveryIssue(`Sitemap discovery was limited at ${record.url}: ${record.reason}.`);
         }
       }
       emit('discovering', { url: record.url, message: 'Sitemap discovery updated.' });
@@ -985,7 +989,7 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
   const delta = checkpointDelta(state, previous.batch);
   if (!scopeTransition) validateChangedIdentities(state, delta);
   const report = {
-    schemaVersion: 1, kind: 'scan', toolVersion: '0.6.9',
+    schemaVersion: 1, kind: 'scan', toolVersion: '0.6.10',
     startUrl: config.startUrl, effectiveOrigin, startedAt, finishedAt: new Date().toISOString(), config,
     pages: [...pages.values()].sort((a, b) => a.url.localeCompare(b.url)),
     checks: [...checks.values()].sort((a, b) => a.requestedUrl.localeCompare(b.requestedUrl)),

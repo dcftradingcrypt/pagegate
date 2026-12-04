@@ -21,7 +21,7 @@ test('progress counts performed URL checks separately from skipped external link
   ui.state.job = { state: 'running', progress };
   ui.call('renderProgress');
   const html = ui.node('#progress-panel').innerHTML;
-  assert.match(html, /<strong>1<\/strong><span>実施したURL確認<\/span>/u);
+  assert.match(html, /<strong id="progress-requests">1<\/strong><span>実施したURL確認<\/span>/u);
   assert.doesNotMatch(html, /<strong>21<\/strong>/u);
   assert.match(html, /前回からの続き/u);
 });
@@ -66,9 +66,11 @@ test('automatic checking continues when a failed pending sitemap is replaced wit
 
   const swapped = resumedReports[0].continuation;
   assert.deepEqual(swapped.pendingSitemaps, [`${origin}/new.xml`]);
-  for (const key of ['audited', 'processedOther', 'pending', 'pendingSitemaps', 'reviewedSitemaps']) {
+  for (const key of ['audited', 'processedOther', 'pending', 'pendingSitemaps']) {
     assert.equal(swapped[key].length, first.continuation[key].length, `${key} has the same size after the sitemap swap`);
   }
+  assert.equal(swapped.reviewedSitemaps.length, first.continuation.reviewedSitemaps.length + 1, 'the failed sitemap is now recorded as attempted');
+  assert.ok(swapped.reviewedSitemaps.includes(`${origin}/old.xml`));
   assert.notEqual(ui.call('checkpointSignature', swapped), ui.call('checkpointSignature', first.continuation));
   assert.ok(resumedReports.length > 1, 'a changed sitemap identity must not be treated as no progress');
   assert.equal(resumedReports.at(-1).continuation.canContinue, false);

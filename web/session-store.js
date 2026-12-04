@@ -132,6 +132,85 @@ export function readCrawlRecord(db, store, key, options) {
   }, options);
 }
 
+const LEGACY_METADATA_CACHE_LIMIT = 512;
+
+function legacyHistoryMetadata(entry) {
+  const report = entry?.report, scan = report?.kind === 'comparison' ? report.current : report;
+  if (typeof scan?.startUrl !== 'string' || !scan.startUrl) return null;
+  return { id: entry.id, createdAt: entry.createdAt, startUrl: scan.startUrl, pages: scan.coverage?.pagesFetched || 0 };
+}
+
+/**
+ * Visit history keys first. Reopening the history panel should not clone all
+ * visible legacy report bodies again merely to display their URL and count.
+ * The optional per-tab cache stores only those small display fields, and is
+ * checked against the live date/id index on every read. Old uncached records
+ * are decoded lazily; no database upgrade or whole-history migration is needed.
+ */
+export async function readLegacyHistory(db, { limit = 11, cache, excludeIds } = {}, options) {
+  if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError('Invalid legacy history limit.');
+  if (cache != null && (typeof cache.get !== 'function' || typeof cache.set !== 'function' || typeof cache.delete !== 'function' || typeof cache.keys !== 'function')) throw new TypeError('Invalid legacy history metadata cache.');
+  const learned = new Map();
+  const items = await storageTransaction(db, 'checks', 'readonly', (tx, { setResult, guard }) => {
+    const store = tx.objectStore('checks'), result = [], request = store.index('createdAt').openKeyCursor(null, 'prev');
+    request.onsuccess = guard(() => {
+      const cursor = request.result;
+      if (!cursor || result.length >= limit) { setResult(result); return; }
+      const id = cursor.primaryKey, createdAt = cursor.key;
+      if (excludeIds?.has(id)) { cursor.continue(); return; }
+      const known = cache?.get(id);
+      if (known?.id === id && known.createdAt === createdAt) {
+        if (!known.invalid) result.push({ id, createdAt, startUrl: known.startUrl, pages: known.pages });
+        cursor.continue(); return;
+      }
+      const read = store.get(id);
+      read.onsuccess = guard(() => {
+        const metadata = legacyHistoryMetadata(read.result);
+        learned.set(id, metadata || { id, createdAt, invalid: true });
+        if (metadata) result.push(metadata);
+        cursor.continue();
+      });
+    });
+  }, options);
+  if (cache) {
+    for (const [id, metadata] of learned) { cache.delete(id); cache.set(id, metadata); }
+    while (cache.size > LEGACY_METADATA_CACHE_LIMIT) cache.delete(cache.keys().next().value);
+  }
+  return items;
+}
+
+// `checks` has no separate date record, but both primary keys and the date
+// index can be read without decoding the report. A known timestamp restricts
+// the common lookup to that date; callers may request a full key search when
+// their displayed metadata might have changed in another tab.
+function queueLegacyIdentity(store, id, guard, onRead, { createdAtHint, stopAfterHint = false } = {}) {
+  const exists = store.getKey(id);
+  exists.onsuccess = guard(() => {
+    if (exists.result === undefined) { onRead(undefined); return; }
+    const visit = (hinted) => {
+      const request = store.index('createdAt').openKeyCursor(hinted ? createdAtHint : null, 'prev');
+      request.onsuccess = guard(() => {
+        const cursor = request.result;
+        if (!cursor) {
+          if (hinted && !stopAfterHint) { visit(false); return; }
+          onRead({ id, createdAt: undefined }); return;
+        }
+        if (cursor.primaryKey === id) { onRead({ id, createdAt: cursor.key }); return; }
+        cursor.continue();
+      });
+    };
+    visit(typeof createdAtHint === 'string');
+  });
+}
+
+/** Read the fresh deletion identity without reading a potentially huge report. */
+export function readLegacyHistoryIdentity(db, id, options = {}) {
+  requireHistoryId(id);
+  return storageTransaction(db, 'checks', 'readonly', (tx, { setResult, guard }) => {
+    queueLegacyIdentity(tx.objectStore('checks'), id, guard, setResult, options);
+  }, options);
+}
+
 export function assertCrawlSessionAvailable(record) {
   if (record?.deleted) throw storageError('PAGEGATE_SESSION_DELETED', 'This saved crawl was deleted. Start a new check to create new results.');
   return record;
@@ -222,15 +301,26 @@ export async function deleteSavedHistory(db, selection = {}, options = {}) {
       });
     }
     for (const expected of legacy) {
-      const request = tx.objectStore('checks').get(expected.id);
-      request.onsuccess = guard(() => {
-        const current = request.result;
+      const store = tx.objectStore('checks');
+      const onRead = current => {
         if (current) {
           checkExpectation(expected, 'expectedCreatedAt', current.createdAt);
           liveLegacy.add(expected.id);
         }
         finishRead();
-      });
+      };
+      if (typeof expected.expectedCreatedAt === 'string') {
+        queueLegacyIdentity(store, expected.id, guard, onRead, { createdAtHint: expected.expectedCreatedAt, stopAfterHint: true });
+      } else if (!Object.hasOwn(expected, 'expectedCreatedAt')) {
+        const request = store.getKey(expected.id);
+        request.onsuccess = guard(() => onRead(request.result === undefined ? undefined : { id: expected.id }));
+      } else {
+        // Preserve exact expectations for malformed old date fields. Normal
+        // records always use an ISO string and never take this compatibility
+        // path or read their report body during deletion.
+        const request = store.get(expected.id);
+        request.onsuccess = guard(() => onRead(request.result));
+      }
     }
   }, options);
 }

@@ -240,3 +240,84 @@ test('an explicit crawl folder cannot acquire an out-of-folder redirect in its p
   assert.deepEqual(report.continuation.processedOther, [{ url: `${site.origin}/blog/`, state: 'unavailable', reason: 'redirect-outside-scope' }]);
   validateReport(report);
 });
+
+test('failed declared sitemaps are attempted once per crawl, retain their failure, and survive resume', async t => {
+  let origin;
+  const site = await fixture(t, (req, res) => {
+    if (req.url === '/robots.txt') {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end(`User-agent: *\nAllow: /\n${['missing.xml', 'invalid.xml', 'unavailable.xml'].map(name => `Sitemap: ${origin}/${name}`).join('\n')}`);
+      return;
+    }
+    if (['/missing.xml', '/sitemap.xml'].includes(req.url)) { res.writeHead(404); res.end(); return; }
+    if (req.url === '/invalid.xml') { res.writeHead(200, { 'Content-Type': 'application/xml' }); res.end('<urlset><url>'); return; }
+    if (req.url === '/unavailable.xml') { res.writeHead(503); res.end(); return; }
+    const page = req.url === '/' ? 0 : Number(req.url.slice(1));
+    html(res, page < 3 ? `<a href="/${page + 1}">Next</a>` : '');
+  });
+  origin = site.origin;
+  const current = { ...settings(origin), respectRobots: true, discoverSitemaps: true, maxPages: 1 };
+  let session = createCrawlSession(current);
+  const first = await scanSite(current, { session, checkpointMode: 'delta' });
+  assert.deepEqual(first.discovery.sitemaps.filter(map => map.source === 'robots').map(map => [new URL(map.url).pathname, map.state, map.reason]), [
+    ['/missing.xml', 'unverified', 'http-404'],
+    ['/invalid.xml', 'invalid', 'invalid-sitemap-xml'],
+    ['/unavailable.xml', 'unverified', 'http-503'],
+  ]);
+  assert.equal(first.discovery.counts.sitemapsRead, 0, 'finished failures must never be reported as successfully read');
+  assert.equal(first.crawlProgress.discoveryComplete, false);
+  assert.equal(first.crawlProgress.discoveryIssues.length, 3);
+  assert.equal(first.continuationDelta.reviewedSitemapsAdded.length, 4, 'the default missing sitemap and declared failures are all completed attempts');
+  for (let batch = 2; batch <= 4; batch++) {
+    if (batch === 3) session = createCrawlSession(current, normalized(exportCrawlCheckpoint(session)));
+    const report = await scanSite(current, { session, checkpointMode: 'delta' });
+    assert.equal(report.discovery.sitemaps.length, 0, 'a continuation must not revive completed failures from robots.txt');
+    assert.equal(report.discovery.counts.sitemapsRead, 0);
+    assert.equal(report.crawlProgress.discoveryIssues.length, 3);
+    assert.equal(report.coverage.complete, false, 'remembered discovery failures remain visible even after the page queue completes');
+  }
+  assert.equal(exportCrawlCheckpoint(session).canContinue, false);
+  for (const path of ['/missing.xml', '/invalid.xml', '/unavailable.xml', '/sitemap.xml', '/', '/1', '/2', '/3']) assert.equal(site.hits.get(path), 1, `${path} should be requested only once`);
+
+  await scanSite(current, { checkpointMode: 'delta' });
+  for (const path of ['/missing.xml', '/invalid.xml', '/unavailable.xml']) assert.equal(site.hits.get(path), 2, 'starting a fresh crawl must recheck a previously failed sitemap');
+});
+
+test('budget-limited and cancelled sitemap attempts remain pending until a later batch reads them', async t => {
+  let origin, cancelMapRequest;
+  const site = await fixture(t, (req, res) => {
+    if (req.url === '/robots.txt') { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end(`User-agent: *\nAllow: /\nSitemap: ${origin}/map.xml`); return; }
+    if (req.url === '/map.xml') {
+      if (cancelMapRequest) { cancelMapRequest(); res.destroy(); return; }
+      res.writeHead(200, { 'Content-Type': 'application/xml' });
+      res.end(`<urlset><url><loc>${origin}/hidden/</loc></url></urlset>`);
+      return;
+    }
+    html(res);
+  });
+  origin = site.origin;
+  const current = { ...settings(origin), respectRobots: true, discoverSitemaps: true, maxPages: 1, maxChecks: 1 };
+  const session = createCrawlSession(current);
+  const limited = await scanSite(current, { session, checkpointMode: 'delta' });
+  assert.deepEqual(limited.continuationDelta.pendingSitemapsAdded, [`${origin}/map.xml`]);
+  assert.deepEqual(limited.continuationDelta.reviewedSitemapsAdded, []);
+  assert.equal(site.hits.get('/map.xml') ?? 0, 0);
+  assert.equal(limited.discovery.sitemaps[0].reason, 'check-limit');
+
+  const controller = new AbortController();
+  cancelMapRequest = () => controller.abort();
+  const cancelled = await scanSite({ ...current, maxChecks: 20 }, { session, checkpointMode: 'delta', signal: controller.signal });
+  assert.equal(cancelled.coverage.cancelled, true);
+  assert.equal(cancelled.discovery.sitemaps[0].reason, 'cancelled');
+  assert.deepEqual(exportCrawlCheckpoint(session).pendingSitemaps, [`${origin}/map.xml`]);
+  assert.deepEqual(exportCrawlCheckpoint(session).reviewedSitemaps, []);
+
+  cancelMapRequest = null;
+  const completed = await scanSite({ ...current, maxChecks: 20 }, { session, checkpointMode: 'delta' });
+  assert.equal(completed.discovery.counts.sitemapsRead, 1);
+  assert.equal(completed.discovery.sitemaps[0].state, 'read');
+  assert.deepEqual(exportCrawlCheckpoint(session).pendingSitemaps, []);
+  assert.deepEqual(exportCrawlCheckpoint(session).reviewedSitemaps, [`${origin}/map.xml`]);
+  assert.equal(site.hits.get('/map.xml'), 2, 'one cancelled request is retried exactly once');
+  assert.equal(site.hits.get('/hidden/'), 1);
+});

@@ -49,7 +49,7 @@ test('one atomic crawl deletion removes every target range, preserves other hist
       tx.objectStore = name => {
         if (wrapped.has(name)) return wrapped.get(name);
         const store = objectStore(name);
-        for (const method of ['get', 'getAll', 'openCursor', 'openKeyCursor']) {
+        for (const method of ['get', 'getKey', 'getAll', 'openCursor', 'openKeyCursor']) {
           const original = store[method].bind(store);
           store[method] = (...args) => { reads.push({ name, method }); return original(...args); };
         }
@@ -182,7 +182,7 @@ test('bulk deletion commits selected crawls and legacy entries together while pr
       tx.objectStore = name => {
         if (wrapped.has(name)) return wrapped.get(name);
         const store = objectStore(name);
-        for (const method of ['get', 'getAll', 'openCursor', 'openKeyCursor']) {
+        for (const method of ['get', 'getKey', 'getAll', 'openCursor', 'openKeyCursor']) {
           const original = store[method].bind(store);
           store[method] = (...args) => { reads.push({ name, method }); return original(...args); };
         }
@@ -200,8 +200,8 @@ test('bulk deletion commits selected crawls and legacy entries together while pr
   assert.equal(transactions[0].mode, 'readwrite');
   assert.deepEqual(new Set(transactions[0].names), new Set(stores));
   assert.deepEqual(reads, [
-    { name: 'crawlSessions', method: 'get' }, { name: 'crawlSessions', method: 'get' }, { name: 'checks', method: 'get' },
-  ], 'only unique selected headers are read; no crawl report or URL ledger is loaded');
+    { name: 'crawlSessions', method: 'get' }, { name: 'crawlSessions', method: 'get' }, { name: 'checks', method: 'getKey' },
+  ], 'only unique selected headers and legacy keys are read; no report body or URL ledger is loaded');
 
   const after = await snapshot(db);
   for (const name of rangeStores) assert.deepEqual(after[name], before[name].filter(item => item.sessionId === 'keep'));

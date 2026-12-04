@@ -164,7 +164,7 @@ test('history and report controls stay bounded when every one of 2567 batches co
   assert.equal(ui.call('sessionFindingStats').improvements, 19 + BATCHES - 2 + 2);
 });
 
-test('reloading a large saved crawl restores a bounded window and the latest resume checkpoint', async () => {
+test('reloading a large saved crawl restores a bounded window and loads the URL checkpoint on demand', async () => {
   const original = app(), id = 'large-reload';
   await seed(original, id);
   const restored = app(original.database);
@@ -174,6 +174,8 @@ test('reloading a large saved crawl restores a bounded window and the latest res
   assert.ok(reportReads(reads).length <= 11, 'startup must not reload all historical report bodies');
   assert.ok(restored.state.sessionFindings.batches.size <= 10);
   assert.equal(restored.call('sessionFindingStats').improvements, 21);
+  assert.equal(restored.state.coverageCheckpoint, null, 'startup does not replay the URL ledger');
+  await restored.call('openCoverage');
   assert.equal(restored.state.coverageCheckpoint.batch, BATCHES);
   assert.equal(restored.state.coverageCheckpoint.pending[0], url(BATCHES));
 });
@@ -362,7 +364,7 @@ test('full JSON export includes every batch beyond the visible window and restor
   const lastEntries = fresh.call('entriesForFilter').filter(entry => fresh.call('progressOf', entry.scan).batch === batchCount);
   assert.equal(lastEntries.length, 2);
   assert.equal(fresh.call('evidenceFor', lastEntries[1])[0].snippet, `<title>Evidence from batch ${batchCount}, finding 1</title>`);
-  assert.equal(fresh.state.coverageCheckpoint.batch, batchCount);
+  assert.equal((await fresh.call('latestCheckpoint', id)).batch, batchCount);
 });
 
 test('exporting one older batch preserves its original identity while carrying the latest resume checkpoint', async () => {
