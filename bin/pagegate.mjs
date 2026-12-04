@@ -33,7 +33,7 @@ Options:
   --markdown <file>         Repair brief for an issue or developer
   --contracts <file>        JSON array of important link contracts
   --all                    Save bounded batches and continue through the known queue
-  --inspection <mode>      full (default) or diagnostic (section + URL representatives)
+  --inspection full        Inspect each distinct HTML URL (legacy diagnostic becomes full)
   --continue <file>         Resume a saved checkpoint or report; not a comparison
   --max-pages <n>           Per-batch page limit (default 250, max 10000)
   --max-checks <n>          Per-batch URL-check limit (default 2500, max 100000)

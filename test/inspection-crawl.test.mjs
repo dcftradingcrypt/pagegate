@@ -4,13 +4,12 @@ import http from 'node:http';
 import { once } from 'node:events';
 import { scanSite, createCrawlSession, createCrawlSessionAsync, exportCrawlCheckpoint, getCrawlSessionProgress } from '../src/crawler.mjs';
 import { validateContinuation } from '../src/continuation.mjs';
-import { validateReport, renderHtml, renderMarkdown } from '../src/report.mjs';
-import { createWorker } from '../hosted/worker.mjs';
-import { createBrowserFetchUrl } from '../hosted/browser-network.mjs';
+import { validateReport } from '../src/report.mjs';
+import { createInspectionPolicy } from '../web/inspection-plan.js';
 
-const page = (res, content = '', status = 200) => {
+const page = (res, content = '', status = 200, head = '') => {
   res.writeHead(status, { 'Content-Type': 'text/html' });
-  res.end(`<html lang="en"><head><title>Fixture</title><meta name="description" content="A fixture description"><meta name="viewport" content="width=device-width"></head><body><h1 id="present">Fixture</h1>${content}</body></html>`);
+  res.end(`<html lang="en"><head><title>Fixture</title><meta name="description" content="A fixture description"><meta name="viewport" content="width=device-width">${head}</head><body><h1 id="present">Fixture</h1>${content}</body></html>`);
 };
 async function fixture(t, handler) {
   const hits = new Map();
@@ -29,34 +28,40 @@ function sitemap(res, origin, paths) {
   res.end(`<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${paths.map(path => `<url><loc>${origin}${path}</loc></url>`).join('')}</urlset>`);
 }
 const link = path => `<a href="${path}">${path}</a>`;
+function retiredCheckpoint(origin, { audited = [`${origin}/blog/`], pending = [], omitted = [], checkedResources = [], linkOnlyChecked = [], pendingResources = [], linkOnlyPending = [] } = {}) {
+  return { version: 1, sessionId: 'retired-inspection', batch: 1, startUrl: `${origin}/blog/`, origin, basePath: '/', audited,
+    processedOther: [], pending, pendingResources, checkedResources, omitted, linkOnlyPending, linkOnlyChecked,
+    inspectionPolicy: createInspectionPolicy(`${origin}/blog/`, '/'), inspectionGroups: [],
+    pendingSitemaps: [], reviewedSitemaps: [], discoveryIssues: [], canContinue: Boolean(pending.length), discoveryComplete: false };
+}
 
-test('diagnosis retains all identities while inspecting the section and three real representatives per language', async t => {
-  const articles = Array.from({ length: 10 }, (_, i) => `/blog/article${i + 1}.html`);
-  const catalogs = ['', '/en'].flatMap(lang => Array.from({ length: 1000 }, (_, i) => `${lang}/catalog/p${i + 1}.html`));
+test('each numeric, language and query URL receives its own SEO audit, including defects outside old representatives', async t => {
+  const catalogs = ['', '/en', '/ko'].flatMap(lang => Array.from({ length: 20 }, (_, i) => `${lang}/catalog/p${i + 1}.html`));
+  const queries = Array.from({ length: 4 }, (_, i) => `/list?page=${i + 1}`);
   const site = await fixture(t, (req, res) => {
-    if (req.url === '/sitemap.xml') return sitemap(res, site.origin, [...articles, ...catalogs]);
-    if (req.url === '/blog/') return page(res, [...articles, '/about'].map(link).join('') + '<img src="/hero.webp" alt="Fixture">');
+    if (req.url === '/sitemap.xml') return sitemap(res, site.origin, [...catalogs, ...queries]);
+    if (req.url === '/blog/') return page(res, '<img src="/hero.webp" alt="Fixture">');
     if (req.url === '/hero.webp') { res.writeHead(200, { 'Content-Type': 'image/webp' }); res.end('asset'); return; }
+    if (req.url === '/catalog/p10.html') return page(res, link('/found-through-noindex'), 200, '<meta name="robots" content="noindex">');
+    if (req.url === '/en/catalog/p10.html') return page(res, '', 200, `<link rel="canonical" href="${site.origin}/one"><link rel="canonical" href="${site.origin}/two">`);
     page(res);
   });
   const report = await scanSite(site.config), cp = report.continuation;
   validateContinuation(cp, site.config); validateReport(report);
-  assert.equal(report.pages.length, 18, '11 article pages, one static page, six catalog representatives');
-  assert.equal(cp.omitted.length, 1994);
-  assert.equal(cp.counts.known, 2013);
-  assert.equal(cp.inspection.groupCount, 2);
-  assert.equal(cp.inspection.planComplete, true);
+  assert.equal(report.config.inspectionMode, 'full', 'old settings cannot reactivate representative sampling');
+  assert.equal(report.pages.length, 66, 'entry, every distinct catalog/query URL, and the noindex page link');
+  assert.equal(cp.counts.known, 67);
+  assert.equal(cp.inspectionPolicy, undefined);
+  assert.equal(cp.omitted, undefined);
   assert.equal(cp.canContinue, false);
-  assert.equal(cp.discoveryComplete, false);
-  assert.equal(report.coverage.complete, false);
-  for (const prefix of ['', '/en']) for (const id of [1, 2, 1000]) assert.equal(site.hits.get(`${prefix}/catalog/p${id}.html`), 1);
-  assert.equal(site.hits.has('/catalog/p500.html'), false);
+  assert.equal(cp.discoveryComplete, true);
+  for (const path of [...catalogs, ...queries, '/found-through-noindex']) assert.equal(site.hits.get(path), 1, path);
+  assert.ok(report.findings.some(f => f.rule === 'seo-noindex' && f.targetUrl === `${site.origin}/catalog/p10.html`));
+  assert.ok(report.findings.some(f => f.rule === 'seo-canonical-conflict' && f.targetUrl === `${site.origin}/en/catalog/p10.html`));
   assert.equal(report.checks.find(item => item.requestedUrl.endsWith('/hero.webp')).readMode, 'headers');
-  assert.match(renderMarkdown(report, { lang: 'ja' }), /個別に取得せず記録 1994件/);
-  assert.match(renderHtml(report, { lang: 'ja' }), /HTML・SEOは未確認/);
 });
 
-test('real links are checked even when the sitemap listed them as unselected, without expanding their HTML', async t => {
+test('real links beyond sitemap representatives retain HTTP failures and expand HTML navigation', async t => {
   const site = await fixture(t, (req, res) => {
     if (req.url === '/sitemap.xml') return sitemap(res, site.origin, [1, 2, 3, 4].map(i => `/catalog/p${i}.html`));
     if (req.url === '/blog/') return page(res, link('/blog/article.html'));
@@ -68,43 +73,38 @@ test('real links are checked even when the sitemap listed them as unselected, wi
   const report = await scanSite(site.config);
   validateReport(report);
   assert.equal(site.hits.get('/catalog/p3.html'), 1);
-  assert.equal(report.findings.some(f => f.rule === 'http-error' && f.targetUrl.endsWith('/catalog/p3.html')), true);
-  assert.equal(site.hits.get('/catalog/p5.html'), 1);
-  assert.equal(site.hits.has('/catalog/p6.html'), false, 'response-only checks do not expand navigation');
-  assert.equal(report.pages.some(p => p.url.endsWith('/catalog/p5.html')), false);
-  assert.equal(report.continuation.linkOnlyChecked.includes(`${site.origin}/catalog/p5.html`), true);
-  assert.equal(report.discovery.resources.find(r => r.url.endsWith('/catalog/p5.html')).reason, 'inspection-link-only');
-  assert.deepEqual(report.continuation.inspectionGroups[0].selected.map(url => new URL(url).pathname), ['/catalog/p1.html', '/catalog/p2.html', '/catalog/p4.html']);
+  assert.ok(report.findings.some(f => f.rule === 'http-error' && f.targetUrl.endsWith('/catalog/p3.html')));
+  for (const path of ['/catalog/p5.html', '/catalog/p6.html']) {
+    assert.equal(site.hits.get(path), 1);
+    assert.ok(report.pages.some(p => p.url === `${site.origin}${path}`));
+  }
 });
 
-test('an asset that returns HTML is checked as an asset and cannot expand the crawl', async t => {
+test('navigation and sitemap HTML are audited regardless of extension; asset HTML does not expand navigation', async t => {
   const site = await fixture(t, (req, res) => {
-    if (req.url === '/blog/') return page(res, '<img src="/image.png" alt="Image">');
-    page(res, link('/unwanted.html'));
+    if (req.url === '/sitemap.xml') return sitemap(res, site.origin, ['/article.svg']);
+    if (req.url === '/blog/') return page(res, link('/article.png') + '<img src="/image.png" alt="Image">');
+    if (req.url === '/image.png') return page(res, link('/unwanted.html'));
+    page(res);
   });
-  const report = await scanSite({ ...site.config, discoverSitemaps: false });
-  assert.equal(report.pages.length, 1);
-  assert.equal(report.findings.some(f => f.rule === 'asset-type-mismatch'), true);
+  const report = await scanSite(site.config);
+  assert.equal(report.pages.length, 3);
+  for (const path of ['/article.svg', '/article.png']) assert.ok(report.pages.some(p => p.url === `${site.origin}${path}`));
+  assert.ok(report.findings.some(f => f.rule === 'asset-type-mismatch'));
   assert.equal(site.hits.has('/unwanted.html'), false);
   assert.equal(report.checks.find(c => c.requestedUrl.endsWith('/image.png')).readMode, 'headers');
 });
 
-test('later sitemap discovery cannot downgrade an actual entry link or asset into an unrequested URL', async t => {
-  const site = await fixture(t, (req, res) => {
-    if (req.url === '/sitemap.xml') return sitemap(res, site.origin, [1, 2, 3, 4].map(i => `/catalog/p${i}.html`).concat('/assets/r7.html'));
-    if (req.url === '/blog/') return page(res, link('/catalog/p3.html') + '<img src="/assets/r7.html" alt="Fixture">');
-    page(res, 'Missing', req.url === '/catalog/p3.html' || req.url === '/assets/r7.html' ? 404 : 200);
-  });
-  const report = await scanSite(site.config);
-  validateReport(report);
-  for (const path of ['/catalog/p3.html', '/assets/r7.html']) {
-    assert.equal(site.hits.get(path), 1, path);
-    assert.equal(report.continuation.omitted.includes(`${site.origin}${path}`), false);
-    assert.equal(report.findings.some(f => f.rule === 'http-error' && f.targetUrl === `${site.origin}${path}`), true);
-  }
+test('fragment identities share one HTML request while every distinct anchor is checked', async t => {
+  const site = await fixture(t, (req, res) => page(res, req.url === '/blog/' ? ['/catalog/p3.html#present', '/catalog/p3.html#missing', '/catalog/p3.html#present'].map(link).join('') : ''));
+  const report = await scanSite({ ...site.config, discoverSitemaps: false });
+  assert.equal(site.hits.get('/catalog/p3.html'), 1);
+  assert.equal(report.pages.length, 2);
+  assert.ok(report.findings.some(f => f.rule === 'missing-anchor' && f.targetUrl.endsWith('#missing')));
+  assert.equal(report.findings.some(f => f.rule === 'missing-anchor' && f.targetUrl.endsWith('#present')), false);
 });
 
-test('in-flight response-only requests promoted by a fragment get a real HTML body', async t => {
+test('in-flight resource requests promoted to navigation get a real HTML body', async t => {
   const site = await fixture(t, (req, res) => {
     if (req.url === '/blog/') return page(res, link('/blog/late.html') + '<img src="/catalog/a3.html" alt="Fixture">');
     if (req.url === '/blog/late.html') return setTimeout(() => page(res, link('/catalog/a3.html#present')), 20);
@@ -120,22 +120,27 @@ test('in-flight response-only requests promoted by a fragment get a real HTML bo
   assert.equal(report.findings.some(f => ['missing-anchor', 'seo-title-missing', 'seo-h1-missing'].includes(f.rule)), false);
 });
 
-test('anchor verification cannot turn a frozen representative group into endless pagination', async t => {
+test('finite pagination follows every actual next link and respects only the configured batch boundary', async t => {
   const site = await fixture(t, (req, res) => {
     if (req.url === '/blog/') return page(res, link('/catalog/p1.html#present'));
     const id = Number(/p(\d+)\.html/.exec(req.url)?.[1]);
-    page(res, link(`/catalog/p${id + 1}.html#present`));
+    page(res, id < 8 ? link(`/catalog/p${id + 1}.html#present`) : '');
   });
-  const report = await scanSite({ ...site.config, discoverSitemaps: false, maxPages: 20 });
-  assert.equal(report.continuation.canContinue, false);
-  assert.equal(report.pages.length, 3, 'entry, representative, and one real anchor target');
-  assert.equal(report.pages.find(p => p.url.endsWith('/p2.html')).inspectionRole, 'fragment-target');
-  assert.equal(report.checks.find(c => c.requestedUrl.endsWith('/p3.html')).readMode, 'headers');
-  assert.equal(site.hits.has('/catalog/p4.html'), false);
-  assert.equal(report.findings.some(f => f.rule === 'missing-anchor'), false);
+  const config = { ...site.config, discoverSitemaps: false, maxPages: 4, concurrency: 1 };
+  let report = await scanSite(config), batches = 1;
+  assert.equal(report.continuation.canContinue, true);
+  assert.equal(report.pages.length, 4);
+  while (report.continuation.canContinue) {
+    assert.ok(batches++ < 5);
+    report = await scanSite(config, { continuation: report.continuation });
+  }
+  assert.equal(report.continuation.counts.audited, 9);
+  assert.equal(report.continuation.discoveryComplete, true);
+  for (let id = 1; id <= 8; id++) assert.equal(site.hits.get(`/catalog/p${id}.html`), 1);
+  assert.equal(site.hits.has('/catalog/p9.html'), false, 'unlinked page numbers are not invented');
 });
 
-test('entry redirects establish the effective focus and preserve it across resuming saved batches', async t => {
+test('entry redirects preserve the effective scope across saved batches', async t => {
   const articles = Array.from({ length: 6 }, (_, i) => `/blog/a${i + 1}.html`);
   const site = await fixture(t, (req, res) => {
     if (req.url === '/old/') { res.writeHead(301, { Location: '/blog/' }); res.end(); return; }
@@ -143,56 +148,54 @@ test('entry redirects establish the effective focus and preserve it across resum
   });
   const config = { ...site.config, startUrl: `${site.origin}/old/`, basePath: undefined, discoverSitemaps: false, maxPages: 2, concurrency: 1 };
   let report = await scanSite(config), batches = 1;
-  assert.equal(report.continuation.inspectionPolicy.focusPath, '/blog/');
+  assert.equal(report.continuation.basePath, '/blog/');
   while (report.continuation.canContinue) {
     assert.ok(batches++ < 8);
     report = await scanSite(config, { continuation: report.continuation });
     validateReport(report);
   }
   assert.equal(report.continuation.counts.audited, 7);
-  assert.equal(report.continuation.omitted.length, 0);
   for (const path of ['/old/', '/blog/', ...articles]) assert.equal(site.hits.get(path), 1, path);
 });
 
-test('large browser resume classification yields to controls and retains the complete pending inventory', async () => {
+test('restoring a large retired omitted inventory yields to browser controls without losing URL identities', async () => {
   const origin = 'https://example.com', startUrl = `${origin}/blog/`;
-  const pending = Array.from({ length: 6000 }, (_, i) => `${origin}/catalog/p${i + 1}.html`);
-  const continuation = { version: 1, sessionId: 'async-resume', batch: 1, startUrl, origin, basePath: '/', audited: [startUrl], processedOther: [], pending, pendingSitemaps: [], reviewedSitemaps: [], discoveryIssues: [], canContinue: true, discoveryComplete: false };
+  const omitted = Array.from({ length: 6000 }, (_, i) => `${origin}/catalog/p${i + 1}.html`);
+  const continuation = retiredCheckpoint(origin, { omitted });
   let controlRan = false;
   const timer = setTimeout(() => { controlRan = true; }, 0);
   const session = await createCrawlSessionAsync({ startUrl, basePath: '/', inspectionMode: 'diagnostic' }, continuation);
   clearTimeout(timer);
   assert.equal(controlRan, true);
   const checkpoint = exportCrawlCheckpoint(session);
-  assert.equal(checkpoint.omitted.length, 6000);
+  assert.deepEqual(checkpoint.pending, omitted);
   assert.equal(checkpoint.counts.known, 6001);
-  assert.equal(getCrawlSessionProgress(session).inspectionPolicy.focusPath, '/blog/');
-  assert.match(checkpoint.discoveryIssues[0], /earlier full-crawl checkpoint/);
+  assert.equal(getCrawlSessionProgress(session).inspectionPolicy, undefined);
+  assert.deepEqual(checkpoint.discoveryIssues, []);
 });
 
-test('switching full to diagnosis and back keeps every URL and never repeats completed HTML pages', async t => {
-  const paths = Array.from({ length: 30 }, (_, i) => `/catalog/p${i + 1}.html`);
-  const site = await fixture(t, (req, res) => {
-    if (req.url === '/sitemap.xml') return sitemap(res, site.origin, paths);
-    page(res);
-  });
-  const first = await scanSite({ ...site.config, inspectionMode: 'full', maxPages: 1 });
-  assert.equal(first.continuation.pending.length, 30);
-  const session = createCrawlSession(site.config, first.continuation);
-  const diagnostic = await scanSite(site.config, { session, checkpointMode: 'delta' });
-  assert.ok(diagnostic.continuation, 'mode transitions persist a complete new partition');
-  assert.equal(diagnostic.continuation.omitted.length, 27);
-  assert.equal(diagnostic.continuation.counts.audited, 4);
-  const complete = await scanSite({ ...site.config, inspectionMode: 'full' }, { continuation: exportCrawlCheckpoint(session) });
-  validateReport(complete);
-  assert.equal(complete.continuation.counts.audited, 31);
-  assert.equal(complete.continuation.counts.known, 31);
-  assert.equal(complete.continuation.omitted, undefined);
-  assert.equal(complete.continuation.canContinue, false);
-  for (const path of ['/blog/', ...paths]) assert.equal(site.hits.get(path), 1, path);
+test('old omitted and response-only page roles resume as HTML without repeating completed pages', async t => {
+  const site = await fixture(t, (req, res) => page(res));
+  const url = path => `${site.origin}${path}`;
+  const cp = retiredCheckpoint(site.origin, { omitted: [url('/catalog/p3.html')], checkedResources: [url('/catalog/p4.html')], linkOnlyChecked: [url('/catalog/p4.html')], pending: [url('/catalog/p5.html')], pendingResources: [url('/catalog/p5.html')], linkOnlyPending: [url('/catalog/p5.html')] });
+  const config = { ...site.config, maxPages: 1, discoverSitemaps: false, concurrency: 1 };
+  const session = createCrawlSession(config, cp);
+  const first = await scanSite(config, { session, checkpointMode: 'delta' });
+  assert.ok(first.continuation, 'retiring sampling is committed as a complete snapshot boundary');
+  assert.equal(first.continuation.inspectionPolicy, undefined);
+  let report = first;
+  while (getCrawlSessionProgress(session).canContinue) report = await scanSite(config, { session, checkpointMode: 'delta' });
+  assert.ok(report.continuationDelta, 'ordinary subsequent batches remain append-only');
+  const complete = exportCrawlCheckpoint(session);
+  validateContinuation(complete);
+  assert.equal(complete.counts.known, 4);
+  assert.equal(complete.counts.audited, 4);
+  assert.equal(complete.discoveryComplete, true);
+  assert.equal(site.hits.has('/blog/'), false);
+  for (const path of ['/catalog/p3.html', '/catalog/p4.html', '/catalog/p5.html']) assert.equal(site.hits.get(path), 1, path);
 });
 
-test('diagnosis still enforces explicit crawl scope and required source pages', async t => {
+test('explicit crawl scope and required source pages remain respected', async t => {
   const site = await fixture(t, (req, res) => {
     if (req.url === '/sitemap.xml') return sitemap(res, site.origin, ['/catalog/p1.html', '/blog/a.html']);
     page(res, req.url === '/blog/' ? link('/outside') : '');
@@ -200,23 +203,6 @@ test('diagnosis still enforces explicit crawl scope and required source pages', 
   const report = await scanSite({ ...site.config, basePath: '/blog/', criticalLinks: [{ id: 'required', sourcePath: '/contact1.html', destination: '/booking' }] });
   assert.equal(site.hits.has('/catalog/p1.html'), false);
   assert.equal(site.hits.get('/blog/contact1.html'), 1);
-  assert.equal(report.findings.some(f => f.rule === 'critical-link-missing'), true);
-  assert.equal(report.continuation.omitted.length, 0);
-});
-
-test('hosted response-only transport uses GET status but closes HTML bodies unread', async () => {
-  const origin = 'https://pagegate-check.dcftrading.chatgpt.site';
-  let cancelled = 0, requests = [];
-  const worker = createWorker({}, { fetchImpl: async (url, options) => {
-    requests.push({ url, method: options.method });
-    return new Response(new ReadableStream({ cancel() { cancelled++; } }), { status: 404, headers: { 'Content-Type': 'text/html' } });
-  } });
-  const fetchUrl = createBrowserFetchUrl((path, options) => worker.fetch(new Request(`${origin}${path}`, { ...options, headers: { ...options.headers, Origin: origin } })));
-  const result = await fetchUrl('https://example.com/catalog/p3.html', { readMode: 'headers' });
-  assert.equal(requests[0].method, 'GET');
-  assert.equal(result.check.status, 404);
-  assert.equal(result.check.outcome, 'broken');
-  assert.equal(result.check.readMode, 'headers');
-  assert.equal(result.body, '');
-  assert.equal(cancelled, 1);
+  assert.ok(report.findings.some(f => f.rule === 'critical-link-missing'));
+  assert.equal(report.continuation.omitted, undefined);
 });

@@ -72,7 +72,7 @@ export async function requestOnce(urlString, options) {
       const transport = url.protocol === 'https:' ? https : http;
       const req = transport.request(url, {
         method: 'GET', agent: false, signal, family: pinned.family,
-        headers: { 'User-Agent': 'PageGate/0.6.13', Accept: '*/*', 'Accept-Encoding': 'identity' },
+        headers: { 'User-Agent': 'PageGate/0.6.14', Accept: '*/*', 'Accept-Encoding': 'identity' },
         lookup(_hostname, lookupOptions, callback) {
           if (lookupOptions?.all) callback(null, [pinned]);
           else callback(null, pinned.address, pinned.family);
@@ -87,8 +87,10 @@ export async function requestOnce(urlString, options) {
           linkHeader: res.headersDistinct.link ?? [],
           body: '', truncated: false,
         };
+        // HTML audits only parse successful responses. Keep the HTTP evidence
+        // for errors without waiting for an error body that will not be used.
         const read = !REDIRECTS.has(result.status) &&
-          (['text', 'sitemap'].includes(options.readMode) || (options.readMode === 'html' && HTML_TYPES.has(contentType)));
+          (['text', 'sitemap'].includes(options.readMode) || (options.readMode === 'html' && result.status >= 200 && result.status < 300 && HTML_TYPES.has(contentType)));
         if (!read) { finish(null, result); res.destroy(); return; }
         let stream = res;
         const encoding = String(res.headers['content-encoding'] ?? '').trim().toLowerCase();

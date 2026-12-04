@@ -7,6 +7,8 @@ import { createCrawlSession, exportCrawlCheckpoint, scanSite } from '../src/craw
 import { validateContinuation } from '../src/continuation.mjs';
 import { CHECKPOINT_JOURNAL_STORES, prepareCheckpointWrite, readCheckpointHead, readJournalCheckpoint } from '../web/checkpoint-journal.js';
 import { openCrawlDatabase, readCrawlRecord, storageTransaction } from '../web/session-store.js';
+import { classifyInspectionUrl, createInspectionPolicy, newInspectionGroup, selectInspectionGroup, updateInspectionGroup } from '../web/inspection-plan.js';
+import { createRetiredInspectionRecovery, INSPECTION_RESOURCE_HISTORY_WARNING } from '../web/inspection-recovery.js';
 
 const html = (response, content = '') => {
   response.writeHead(200, { 'Content-Type': 'text/html' });
@@ -38,73 +40,120 @@ async function fixture(t) {
     respectRobots: false, discoverSitemaps: true, maxPages: 2, maxChecks: 100, concurrency: 1 } };
 }
 
-function save(db, report) {
+function save(db, report, { fail = false } = {}) {
   const checkpoint = report.continuation, delta = checkpoint ? null : report.continuationDelta, progress = checkpoint || report.crawlProgress;
   return storageTransaction(db, ['crawlSessions', 'crawlBatches', ...CHECKPOINT_JOURNAL_STORES], 'readwrite', (tx, controls) => {
     tx.objectStore('crawlSessions').put({ id: progress.sessionId, latestBatch: progress.batch });
     tx.objectStore('crawlBatches').add({ sessionId: progress.sessionId, batch: progress.batch, report });
-    prepareCheckpointWrite(tx, controls, { checkpoint, delta });
+    prepareCheckpointWrite(tx, controls, { checkpoint, delta, onStored() { if (fail) throw new Error('Injected migration save failure'); } });
   });
 }
 
-test('real diagnostic deltas replay their inspection roles and can become a full-mode snapshot without losing evidence', async t => {
+function legacyCheckpoint(site) {
+  const { url } = site, inspectionPolicy = createInspectionPolicy(url('/blog/'));
+  let group = newInspectionGroup(classifyInspectionUrl(url('/catalog/p1.html'), inspectionPolicy), url('/catalog/p1.html'));
+  for (let id = 2; id <= 8; id++) group = updateInspectionGroup(group, url(`/catalog/p${id}.html`));
+  group = updateInspectionGroup(selectInspectionGroup(group), url('/catalog/p9.html'));
+  return validateContinuation({ version: 1, sessionId: 'retired-live-journal', batch: 7, startUrl: url('/blog/'), origin: new URL(url('/')).origin, basePath: '/',
+    audited: [url('/blog/'), ...group.selected], processedOther: [], pending: [url('/blog/second.html'), url('/catalog/p3.html')],
+    pendingResources: [url('/catalog/p3.html')], checkedResources: [url('/catalog/p9.html'), url('/asset.svg'), url('/blog/article.svg')],
+    linkOnlyPending: [url('/catalog/p3.html')], linkOnlyChecked: [url('/catalog/p9.html')], omitted: [4, 5, 6, 7].map(id => url(`/catalog/p${id}.html`)),
+    inspectionPolicy, inspectionGroups: [group], pendingSitemaps: [], reviewedSitemaps: [url('/sitemap.xml')], discoveryIssues: [], discoveryComplete: false, canContinue: true });
+}
+function oldReport(checkpoint) {
+  const origin = checkpoint.origin;
+  return { schemaVersion: 1, kind: 'scan', toolVersion: '0.6.13', startUrl: checkpoint.startUrl, effectiveOrigin: checkpoint.origin,
+    config: { basePath: checkpoint.basePath, inspectionMode: 'diagnostic' }, continuation: checkpoint,
+    references: [{ kind: 'image', targetUrl: `${origin}/asset.svg` }, { kind: 'link', targetUrl: `${origin}/blog/article.svg` }],
+    checks: [{ requestedUrl: `${origin}/asset.svg`, status: 200, contentType: 'image/svg+xml' }, { requestedUrl: `${origin}/blog/article.svg`, status: 200, contentType: 'text/html' }],
+    pages: [], findings: [], discovery: { resources: [{ url: `${origin}/blog/article.svg`, sources: ['sitemap'] }] } };
+}
+function prepared(checkpoint, reports) {
+  const builder = createRetiredInspectionRecovery(checkpoint);
+  for (const report of reports) builder.addReport(report);
+  return builder.finish().checkpoint;
+}
+
+test('retired diagnostic snapshots and deltas migrate atomically into full inspection and then resume ordinary delta saving', async t => {
   const site = await fixture(t), { config, url, hits } = site;
   const db = await openCrawlDatabase(new IDBFactory()); t.after(() => db.close());
-  const session = createCrawlSession(config);
-  const first = await scanSite(config, { session, checkpointMode: 'delta' });
-  assert.equal(first.continuation, undefined, 'ordinary diagnostic batches emit changes, not a full URL ledger');
-  assert.equal(first.continuationDelta.baseBatch, 0);
-  assert.equal(first.crawlProgress.batch, 1);
-  assert.deepEqual(first.crawlProgress.inspectionPolicy, first.inspectionPolicy);
+  const initial = legacyCheckpoint(site), first = oldReport(initial);
   await save(db, first);
-  const initial = validateContinuation(await readJournalCheckpoint(db, first.crawlProgress.sessionId));
-  assert.deepEqual(initial.inspectionPolicy, first.inspectionPolicy);
-  assert.deepEqual(initial.inspectionGroups[0].selected, [1, 2, 8].map(id => url(`/catalog/p${id}.html`)));
-  assert.deepEqual(new Set(initial.omitted), new Set([4, 5, 6, 7].map(id => url(`/catalog/p${id}.html`))));
-  assert.deepEqual(new Set(initial.linkOnlyPending), new Set([3, 9].map(id => url(`/catalog/p${id}.html`))));
-  assert.deepEqual(initial.linkOnlyChecked, []);
-  assert.equal(initial.inspectionGroups[0].total, 9);
-  assert.equal(initial.inspection.planComplete, false);
-  assert.ok(initial.linkOnlyPending.every(target => initial.pendingResources.includes(target) && initial.pending.includes(target)));
-
-  const second = await scanSite({ ...config, maxPages: 20 }, { session, checkpointMode: 'delta' });
-  assert.equal(second.continuation, undefined);
-  assert.equal(second.continuationDelta.baseBatch, 1);
+  const latest = validateContinuation({ ...initial, batch: 8, inspection: undefined,
+    audited: [...initial.audited, url('/blog/second.html')], pending: [], pendingResources: [], linkOnlyPending: [],
+    checkedResources: [...initial.checkedResources, url('/catalog/p3.html'), url('/catalog/p10.html')],
+    linkOnlyChecked: [...initial.linkOnlyChecked, url('/catalog/p3.html'), url('/catalog/p10.html')],
+    inspectionGroups: [updateInspectionGroup(initial.inspectionGroups[0], url('/catalog/p10.html'))] });
+  const progress = { ...latest, pendingSitemapCount: 0, reviewedSitemapCount: 1, pendingResourceCount: 0, checkedResourceCount: latest.checkedResources.length };
+  for (const key of ['audited', 'processedOther', 'pending', 'pendingResources', 'checkedResources', 'omitted', 'linkOnlyPending', 'linkOnlyChecked', 'inspectionGroups', 'pendingSitemaps', 'reviewedSitemaps']) delete progress[key];
+  const second = { ...oldReport(latest), continuation: undefined, crawlProgress: progress,
+    continuationDelta: { kind: 'crawl-checkpoint-delta', version: 1, sessionId: latest.sessionId, startUrl: latest.startUrl, origin: latest.origin, basePath: latest.basePath,
+      batch: 8, baseBatch: 7, summary: progress, auditedAdded: [url('/blog/second.html')], pendingRemoved: initial.pending,
+      pendingResourcesRemoved: initial.pendingResources, linkOnlyPendingRemoved: initial.linkOnlyPending,
+      checkedResourcesAdded: [url('/catalog/p3.html'), url('/catalog/p10.html')], linkOnlyCheckedAdded: [url('/catalog/p3.html'), url('/catalog/p10.html')],
+      inspectionGroupsAdded: latest.inspectionGroups } };
   await save(db, second);
-  const restored = validateContinuation(await readJournalCheckpoint(db, first.crawlProgress.sessionId));
-  assert.deepEqual(restored, validateContinuation(exportCrawlCheckpoint(session)), 'stored changes reconstruct the exact live checkpoint');
-  assert.deepEqual(restored.inspectionPolicy, initial.inspectionPolicy);
-  assert.deepEqual(restored.inspectionGroups[0].selected, initial.inspectionGroups[0].selected);
-  assert.equal(restored.inspectionGroups[0].total, 10, 'the existing closed group is updated rather than duplicated');
-  assert.deepEqual(restored.omitted, initial.omitted);
-  assert.deepEqual(restored.linkOnlyPending, []);
-  assert.deepEqual(new Set(restored.linkOnlyChecked), new Set([3, 9, 10].map(id => url(`/catalog/p${id}.html`))));
+  const restored = validateContinuation(await readJournalCheckpoint(db, initial.sessionId));
+  assert.deepEqual(restored, latest);
   assert.equal(restored.inspection.planComplete, true);
-  assert.equal(restored.discoveryComplete, false);
-  assert.equal(restored.canContinue, false);
-  assert.equal(restored.counts.known, 14);
-  assert.equal(hits.has('/catalog/p11.html'), false, 'response-only navigation is not expanded');
-  for (const target of restored.linkOnlyChecked) assert.equal(second.checks.find(row => row.requestedUrl === target).readMode, 'headers');
-  const head = await readCheckpointHead(db, restored.sessionId);
-  assert.deepEqual(head.summary.inspectionPolicy, restored.inspectionPolicy);
-  assert.deepEqual(head.summary.inspection, restored.inspection);
-  assert.equal(head.base.kind, 'empty');
-  assert.equal(await readCrawlRecord(db, 'crawlCheckpointBases', [restored.sessionId, 1]), undefined);
-
-  const fullConfig = { ...config, inspectionMode: 'full' }, fullSession = createCrawlSession(fullConfig, restored);
-  const full = await scanSite(fullConfig, { session: fullSession, checkpointMode: 'delta' });
-  assert.ok(full.continuation, 'changing inspection method requires one full snapshot');
+  const recovered = prepared(restored, [first, second]);
+  assert.deepEqual(recovered.pending, [url('/blog/article.svg')]);
+  assert.equal(recovered.inspectionResourceRecovery.unresolvedResources, 0);
+  const fullSession = createCrawlSession(config, recovered);
+  const full = await scanSite(config, { session: fullSession, checkpointMode: 'delta' });
+  assert.equal(full.config.inspectionMode, 'full', 'the retired config value cannot reactivate representative selection');
+  assert.ok(full.continuation, 'retiring the old partition requires one full snapshot');
+  await assert.rejects(save(db, full, { fail: true }), /Injected migration save failure/);
+  assert.equal((await readCheckpointHead(db, restored.sessionId)).batch, 8);
+  assert.equal(await readCrawlRecord(db, 'crawlCheckpointBases', [restored.sessionId, 9]), undefined);
+  assert.equal(await readCrawlRecord(db, 'crawlBatches', [restored.sessionId, 9]), undefined);
+  assert.deepEqual(validateContinuation(await readJournalCheckpoint(db, restored.sessionId)), restored);
   await save(db, full);
-  const reopened = validateContinuation(await readJournalCheckpoint(db, restored.sessionId));
+  let reopened = validateContinuation(await readJournalCheckpoint(db, restored.sessionId));
   assert.deepEqual(reopened, validateContinuation(exportCrawlCheckpoint(fullSession)));
-  for (const key of ['inspectionPolicy', 'inspectionGroups', 'inspection', 'omitted', 'linkOnlyPending', 'linkOnlyChecked']) assert.equal(reopened[key], undefined, key);
+  for (const key of ['inspectionPolicy', 'inspectionGroups', 'inspection', 'omitted', 'linkOnlyPending', 'linkOnlyChecked', 'inspectionResourceRecovery']) assert.equal(reopened[key], undefined, key);
   assert.equal(reopened.counts.known, restored.counts.known);
-  assert.equal(reopened.canContinue, true, 'the full scan retains work beyond this deliberately small batch');
-  for (const target of [...restored.omitted, ...restored.linkOnlyChecked]) assert.ok(reopened.pending.includes(target) || reopened.audited.includes(target), `${target} remains available for full HTML inspection`);
-  assert.deepEqual(reopened.checkedResources, [url('/asset.svg')], 'an actual asset keeps its response-check role');
-  assert.deepEqual((await readCheckpointHead(db, restored.sessionId)).base, { kind: 'snapshot', batch: 3 });
-  for (const report of [first, second]) assert.deepEqual((await readCrawlRecord(db, 'crawlBatches', [restored.sessionId, report.crawlProgress.batch])).report, report);
-  for (const target of restored.audited) assert.equal(hits.get(new URL(target).pathname), 1, 'full-mode switching does not refetch completed HTML');
-  assert.equal(hits.get('/asset.svg'), 1);
-  assert.equal(hits.get('/sitemap.xml'), 1);
+  for (const target of [...restored.omitted, ...restored.linkOnlyChecked, url('/blog/article.svg')]) assert.ok(reopened.pending.includes(target) || reopened.audited.includes(target), `${target} remains available for HTML inspection`);
+  assert.deepEqual(reopened.checkedResources, [url('/asset.svg')]);
+  assert.deepEqual((await readCheckpointHead(db, restored.sessionId)).base, { kind: 'snapshot', batch: 9 });
+  const next = await scanSite(config, { session: fullSession, checkpointMode: 'delta' });
+  assert.equal(next.continuation, undefined, 'later batches return to small delta saves');
+  await save(db, next);
+  reopened = validateContinuation(await readJournalCheckpoint(db, restored.sessionId));
+  assert.deepEqual(reopened, validateContinuation(exportCrawlCheckpoint(fullSession)));
+  assert.equal(reopened.discoveryIssues.includes(INSPECTION_RESOURCE_HISTORY_WARNING), false, 'the CLI boundary respects the browser evidence preparation');
+  for (const [batch, report] of [[7, first], [8, second]]) assert.deepEqual((await readCrawlRecord(db, 'crawlBatches', [restored.sessionId, batch])).report, report);
+  for (const target of restored.audited) assert.equal(hits.has(new URL(target).pathname), false, 'completed HTML is not refetched');
+  assert.equal(hits.get('/blog/article.svg'), 1, 'a sitemap page with an asset suffix receives its missing HTML inspection');
+  assert.equal(hits.has('/asset.svg'), false);
+  assert.equal(hits.has('/sitemap.xml'), false);
+});
+
+test('cancelling immediately after retiring a diagnostic policy still saves every restored HTML candidate', async t => {
+  const site = await fixture(t), original = legacyCheckpoint(site), old = oldReport(original), ready = prepared(original, [old]);
+  const db = await openCrawlDatabase(new IDBFactory()); t.after(() => db.close()); await save(db, old);
+  const controller = new AbortController(); controller.abort();
+  const result = await scanSite(site.config, { continuation: ready, signal: controller.signal, checkpointMode: 'delta' });
+  assert.ok(result.continuation);
+  assert.equal(site.hits.size, 0);
+  await save(db, result);
+  const reopened = validateContinuation(await readJournalCheckpoint(db, original.sessionId));
+  assert.equal(reopened.counts.known, original.counts.known);
+  assert.deepEqual(reopened.audited, original.audited);
+  for (const target of [...original.pending, ...original.omitted, ...original.linkOnlyChecked, site.url('/blog/article.svg')]) assert.ok(reopened.pending.includes(target));
+  assert.deepEqual(reopened.pendingResources, []);
+  assert.deepEqual(reopened.checkedResources, [site.url('/asset.svg')]);
+  assert.equal(reopened.inspectionPolicy, undefined);
+});
+
+test('a standalone retired checkpoint cannot turn ambiguous resource roles into a complete full scan', async t => {
+  const site = await fixture(t), base = legacyCheckpoint(site);
+  const original = validateContinuation({ ...base, inspection: undefined, audited: [site.url('/blog/')], pending: [], pendingResources: [],
+    checkedResources: [site.url('/blog/article.svg')], omitted: [], linkOnlyPending: [], linkOnlyChecked: [], inspectionGroups: [] });
+  const result = await scanSite(site.config, { continuation: original, checkpointMode: 'delta' });
+  assert.equal(result.continuation.canContinue, false);
+  assert.equal(result.continuation.discoveryComplete, false);
+  assert.equal(result.coverage.complete, false);
+  assert.ok(result.continuation.discoveryIssues.includes(INSPECTION_RESOURCE_HISTORY_WARNING));
+  assert.deepEqual(result.continuation.checkedResources, original.checkedResources);
 });

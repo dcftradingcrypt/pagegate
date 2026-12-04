@@ -19,7 +19,7 @@ function group(paths) {
 test('diagnostic focus derives from the entry section and respects path boundaries', () => {
   assert.equal(normalizeInspectionMode(), 'full');
   assert.equal(normalizeInspectionMode(null), 'full');
-  assert.equal(normalizeInspectionMode('diagnostic'), 'diagnostic');
+  assert.equal(normalizeInspectionMode('diagnostic'), 'full', 'old saved settings cannot reactivate representative sampling');
   assert.throws(() => normalizeInspectionMode('quick'), /mode/);
   for (const entry of ['/blog', '/blog/', '/blog/a.html', '/en/blog', '/ko/blog/a.html', '/zh-tw/blog/']) {
     assert.equal(createInspectionPolicy(url(entry)).focusPath, '/blog/');

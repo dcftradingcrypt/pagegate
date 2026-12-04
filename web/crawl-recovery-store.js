@@ -1,5 +1,6 @@
 import { assertCrawlSessionAvailable, storageTransaction } from './session-store.js';
 import { createLegacyUrlRecovery, legacyUrlLossStatus } from './crawl-recovery.js';
+import { createRetiredInspectionRecovery } from './inspection-recovery.js';
 
 const abortError = () => Object.assign(new Error('Recovering saved URL candidates was cancelled.'), { name: 'AbortError', code: 'PAGEGATE_RECOVERY_ABORTED' });
 const checkAbort = signal => { if (signal?.aborted) throw abortError(); };
@@ -52,6 +53,8 @@ function readPreviousRecord(db, checkpoint, lastBatch, options) {
  * without the old warning proves that earlier reports predate the defect.
  * Merely being a compact report, or lacking a notes field, supplies no proof.
  *
+ * includeAllBatches reads the complete history for retired-inspection role
+ * recovery; a clean URL-limit warning boundary is irrelevant to that task.
  * The final yielded item has type='summary'. No storage is changed here.
  */
 export async function* readLegacyRecoveryRecords(db, checkpoint, options = {}) {
@@ -83,20 +86,20 @@ export async function* readLegacyRecoveryRecords(db, checkpoint, options = {}) {
     stored = null;
     summary.readReports++;
     if (record.warningState === 'present') distrustCleanBoundary = false;
-    if (record.warningState === 'absent' && (distrustCleanBoundary || batch === checkpoint.batch && legacyUrlLossStatus(checkpoint) === 'present')) {
+    if (!options.includeAllBatches && record.warningState === 'absent' && (distrustCleanBoundary || batch === checkpoint.batch && legacyUrlLossStatus(checkpoint) === 'present')) {
       // A clean latest report contradicts this checkpoint's persistent loss
       // warning. Keep looking for the affected evidence rather than letting a
       // stale/contradictory clean prefix conceal earlier affected reports.
       distrustCleanBoundary = true;
       record = { ...record, report: null, evidenceState: 'invalid', warningState: 'unknown' };
     }
-    if (record.warningState === 'absent') {
+    if (!options.includeAllBatches && record.warningState === 'absent') {
       summary.boundaryBatch = batch;
       break;
     }
     summary.inspectedBatches++; summary.lastInspectedBatch = batch;
-    if (record.evidenceState !== 'full' || record.warningState === 'unknown') summary.historyComplete = false;
-    if (record.warningState === 'unknown') summary.unknownWarningBatches.push(batch);
+    if (record.evidenceState !== 'full' || !options.includeAllBatches && record.warningState === 'unknown') summary.historyComplete = false;
+    if (!options.includeAllBatches && record.warningState === 'unknown') summary.unknownWarningBatches.push(batch);
     yield record;
     record = null;
     options.onProgress?.({ batch, latestBatch: checkpoint.batch, readReports: summary.readReports, inspectedBatches: summary.inspectedBatches });
@@ -119,6 +122,20 @@ export async function recoverLegacyStoredCrawl(db, checkpoint, options = {}) {
   if (!builder.required) return builder.finish({ historyComplete: true, boundaryBatch: null });
   let summary;
   for await (const record of readLegacyRecoveryRecords(db, checkpoint, options)) {
+    if (record.type === 'summary') summary = record;
+    else builder.addRecord(record);
+  }
+  checkAbort(options.signal);
+  return builder.finish(summary);
+}
+
+/** Restore page intent from all saved batches before the retired policy is removed. */
+export async function recoverRetiredInspection(db, checkpoint, options = {}) {
+  validateIdentity(checkpoint); checkAbort(options.signal);
+  const builder = createRetiredInspectionRecovery(checkpoint);
+  if (!builder.required || !builder.requiresHistory) return builder.finish();
+  let summary;
+  for await (const record of readLegacyRecoveryRecords(db, checkpoint, { ...options, includeAllBatches: true })) {
     if (record.type === 'summary') summary = record;
     else builder.addRecord(record);
   }

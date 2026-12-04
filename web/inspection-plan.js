@@ -1,7 +1,6 @@
-// A diagnostic plan groups URL shapes for representative inspection. A shared
-// shape is never evidence that the URLs have the same content or HTTP status.
-// Keep this module portable: it is shared by the crawler, saved-state readers,
-// and the browser UI.
+// Compatibility readers for the retired 0.6.13 representative inspection.
+// The classifier remains here only to validate and explain old saved evidence.
+// New executions audit each distinct HTML URL; URL shape cannot prove SEO state.
 const STRATEGY = 'section-and-url-patterns';
 const LOCALES = new Set([
   'ar', 'bg', 'bn', 'ca', 'cs', 'da', 'de', 'el', 'en', 'es', 'et', 'fa', 'fi',
@@ -60,7 +59,8 @@ function inside(pathname, scope) {
 
 export function normalizeInspectionMode(value) {
   if (value === undefined || value === null || value === 'full') return 'full';
-  if (value === 'diagnostic') return value;
+  // Old saved settings must not reactivate sampling after an update.
+  if (value === 'diagnostic') return 'full';
   fail('mode must be full or diagnostic.');
 }
 

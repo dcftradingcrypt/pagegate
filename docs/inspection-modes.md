@@ -1,63 +1,59 @@
-# 構成・SEO診断と全URL検査
+# URLごとの構造・クロール・SEO検査
 
-PageGate 0.6.13 separates two purposes. The browser defaults to **Find structure and SEO problems**. **Inspect every URL individually** retains the full crawl. The CLI/API default remains `full` for compatibility; pass `inspectionMode: "diagnostic"` or `--inspection diagnostic` explicitly.
+## v0.6.14で代表だけを選ぶ検査を撤回
 
-## 何を調べるか
+v0.6.13の「構成・SEOの問題を探す」は、入力した範囲を詳しく調べ、ほかの反復するURL形式から代表を選んでいました。この分け方では、代表に選ばれなかったURLだけのnoindex、canonicalの矛盾、リンクの不具合などを確認できません。クローラーが利用しやすいサイトかを調べる目的に合わないため、v0.6.14では新規検査・再検査・再開のすべてから代表抽出を撤回しました。
 
-| URLの種類 | 構成・SEO診断での扱い |
+数字ID、UUID、ページ番号、言語、クエリーの形が似ていることは、HTMLやSEO設定が同じである証拠にはなりません。現在の検査は、指定範囲内で発見した別々のHTML URLを検査します。noindexやcanonicalの宣言だけを理由に、そのURLを取得済み・検査不要と判定することもありません。
+
+`inspectionMode: "diagnostic"` / `--inspection diagnostic` は旧設定を読み込むために受け付けますが、実行時は `full` に置き換えます。古い結果の設定や選定記録そのものは書き換えません。
+
+## 検査に必要なものと、省ける作業
+
+| 対象 | 扱い |
 | --- | --- |
-| 入力した範囲の記事・ページと各言語版 | HTML・SEOとリンクを検査 |
-| 独立した静的ページ・ナビゲーション | HTML・SEOとリンクを検査 |
-| 範囲外に反復する数字ID・UUID・クエリーのURL形式 | 言語と形式ごとに代表を選び、HTML・SEOを検査 |
-| 取得したHTMLにある実際のリンク先 | 少なくともHTTP応答を確認。サイトマップ既知でも省かない |
-| 画像・CSS・JavaScript・PDFなど | GETの状態・転送・応答形式を確認し、本文を読み込まず閉じる |
-| サイトマップだけにある反復形式の代表以外 | URLを保存。個別の応答・HTML・SEOは未確認 |
+| 指定範囲内の別々のHTML URL | URLごとに取得・SEO設定・リンクを確認。形式や言語では除外しない |
+| robots.txtで取得が制限されたURL | 設定に従い取得を控え、適用ルールと未確認の状態を残す |
+| noindex・nofollow・canonicalの宣言 | 記録・検査する。巡回制限、検索掲載、正規URLの希望を混同しない |
+| 同じ取得URLを指す複数のリンク | 同一巡回内で検査済みなら、通常のリンク発見で再び検査待ちへ入れない。各リンク元の証拠は残す |
+| `#見出し`だけが異なるURL | HTTP取得を共用し、各アンカーの存在を調べる |
+| 画像・CSS・スクリプトなどの参照 | 応答・型などを確認し、本文を読み込まない。HTMLが返ってもその中のリンクへは巡回を広げない |
+| リンクやサイトマップが指す `.svg` などのURL | 拡張子だけではファイルと決めない。実際にHTMLならHTML・SEOを調べる |
+| 404・410・429・500など、2xx以外の応答 | ステータス・ヘッダー・転送・robotsの証拠を残し、HTMLエラー本文の読み込みを省く |
+| 200で返るHTML | 「Not found」などの文面であっても本文を読む。HTTPエラー応答と混同しない |
+| 指定範囲外・外部サイト | 既存の範囲設定に従う。外部リンクを確認する設定でも、そのサイト全体へ巡回を広げない |
 
-`/blog`、`/blog/`、`/blog/article.html` から始める場合、詳しく調べる範囲は `/blog/` と対応する各言語版です。`/blogger/` は含めません。トップ `/` の場合は主要ページと形式別の代表を調べます。別途指定した巡回範囲、同一サイト、robots.txtの制約は維持します。
+HTML取得が必要になったURLに、画像などとして開始済みの通信がある場合は、必要な本文を取得してから解析します。ヘッダーだけの空本文を正常なHTMLとして扱いません。
 
-この選択はサイト内の構成とSEOの問題を見つけるためのものです。全URLの不具合を列挙する必要がある場合は **全URLを個別に検査** を選びます。代表が正常でも、ほかのURLが正常だとは断定しません。noindex、nofollow、canonicalだけを理由に対象を除外する仕組みではありません。
+未確認の転送元を後の回で検査すると、すでに検査した終点へ再び通信する場合があります。通常のリンクの重複排除と、転送を含む全通信の完全な再利用は同じではありません。
 
-## 代表の選び方
+保存は通常、変更されたURLを追記します。250ページ・2,500件などの上限は1回の保存までの処理量です。累計URL数を打ち切る制限でも、代表を選ぶ条件でもありません。ユーザーが指定した巡回範囲と1回の上限は維持します。
 
-同じ言語・同じURL形式について、実際に見つけたURLを文字と数字の順に並べ、先頭・次・末尾から最大3件を選びます。URLを推測して作ることはありません。「末尾」は発見済みの集合内での順序であり、サイトの最後のページを確認した意味ではありません。
+## 旧版が省いたURLを戻す
 
-読み進めるたびに代表が増え続けないよう、一度選んだ代表は固定します。その後に見つけたURLと群の件数は引き続き保存します。サイトマップの読み取りが残っている間は、形式別の代表選定を待ちます。記事や明示した重要ページはその間も検査できます。
+旧代表検査の結果と履歴には、**「省いたURLを戻して検査」**を表示します。省かれたURLと通信だけ確認したページをHTML検査待ちへ戻し、検査済みHTMLと既存の指摘は維持します。通常の再開経路に古い設定が残っていても、代表抽出は再開しません。
 
-実際のリンク切れを隠さないため、代表以外でもHTML内にリンクがあればHTTP応答を確認します。リンクを先に見つけ、後から同じURLをサイトマップで見つけた場合も、必要な通信確認を取り消しません。通信だけを確認したリンク先のHTMLからは、さらに巡回を広げません。
+旧版では、拡張子だけでページをファイル扱いした場合もありました。復帰時は保存済みの各回を順に読み、実リンク・サイトマップ・応答の記録から、HTML検査待ちへ戻すべきURLを確認します。
 
-ページ内の `#見出し` を確かめる場合はHTMLが必要です。非代表の対象もHTMLを取得しますが、その補足取得からさらに続くページ内リンクは通信確認に止め、無限のページ送りを作りません。この取得理由をURL詳細へ残します。HTTP応答だけを取得中に見出し確認が必要になった場合は、本文を改めて取得してから解析します。空の本文を正常なHTMLとして解析することはありません。
+- ページのリンクやサイトマップの根拠があり、HTMLまたは型不明なら、ページとして検査待ちへ戻します。
+- 保存した応答でPDFや画像などの非HTMLと確認できるものは、ファイルとしての確認を維持します。
+- 画像などの参照しかなく、履歴も完全なら、その参照の確認を維持します。
+- 履歴が欠けていて役割を確定できないURLは、未確認の警告を残します。残りの処理が終わっても、全HTMLの検査完了とは表示しません。
 
-## 記事・言語・クエリーを混同しない
+旧方式からの移行は、次の保存で完全なチェックポイントとして確定します。その後は通常の差分追記へ戻ります。準備中の停止、保存失敗、別タブとの競合があっても、保存済みの旧記録を失わないようにします。チェックポイントだけを持ち込んで過去の根拠がない場合は、その不足も隠しません。
 
-各言語の代表は別々に選びます。`?p=123` のように記事を識別する可能性があるクエリーは、重点範囲内やルートでは全HTMLの対象です。重点範囲内でも、パラメーターが追跡用の名前だけの場合は代表選定の対象になります。URLを書き換えたり、パラメーターを削除して異なるURLを同一と扱ったりはしません。
+画面・HTML・Markdown・AI用保存には、旧版が省いた範囲が未検査であることを示します。古い `inspection.planComplete` / `inspectionComplete` は当時の代表処理が終わった記録にすぎず、`crawlComplete` の代わりにはしません。
 
-既知のファイル拡張子は通信確認の候補に分けますが、実際の応答形式はHTTPで確認します。画像やスクリプトがHTMLを返す場合は、既存の不具合判定を残します。拡張子だけで正常と判定しません。
+別の回でrobots.txtに止められたページなど、本文を確認できていないページも累計に残します。最後の回が成功して検査待ちが0件になっても、全回のHTML・SEOを確認できたことにはなりません。完全なチェックポイントでも小さい差分保存でも、画面・レポート・AI用保存が同じ未確認状態を示すようにしました。
 
-## 画面・保存・AI出力
+## 大量のURLの意味
 
-結果では以下を分けます。
+記事数とサイト全体のURL数は同じではありません。言語版、人物や商品ページ、一覧のページ送り、絞り込み条件などが、別のURLを持つ場合があります。一方で、不要な組み合わせや誤ったリンクがURLを増やしている可能性もあります。URL数が多いだけで正常・異常を断定したり、URL形式が似ているだけで削ったりはしません。
 
-- HTML・SEOを確認したページ
-- リンク・ファイルの通信だけを確認したURL
-- 個別に取得していないURL
-- 選んだ検査対象の残り
-
-個別未取得のURLは `omitted` に保持し、検査済みに数えません。通信だけのリンクは `linkOnlyPending` / `linkOnlyChecked` で区別します。代表の形式、言語、選んだ実URLは `inspectionGroups` に保存します。
-
-累計の `known` は、HTML検査済み・その他処理済み・検査待ち・通信確認済み・個別未取得の互いに重ならない集合の合計です。途中保存では変更したURLと群だけを追記します。個別未取得が百万件になっても、毎回その全一覧を書き直しません。初回に既存の大きな台帳を分類する際は処理を分け、ブラウザーへ制御を返します。
-
-選んだ診断対象の処理完了は `inspection.planComplete` です。未取得URLや通信確認だけのページがある場合、全HTMLの検査完了や `discoveryComplete` にはしません。AI向け出力でも `inspectionComplete` と `crawlComplete` を分け、方針・代表・個別未取得の件数を渡します。全URLの一覧は再開用記録に残ります。
-
-## 過去の巡回を切り替える
-
-旧結果を開くだけでは検査方法は変わりません。履歴の **構成・SEOに絞って再開** で明示的に切り替えます。過去の指摘と検査済みURLを維持し、残りを選び直します。
-
-旧台帳には各URLのリンク元がないため、検査待ちの候補がHTML内の実リンクだったのか、サイトマップだけに載っていたのかを判別できない場合があります。こうした候補も代表以外は個別未取得になり得ます。切替時と保存結果にこの制限を示します。古いURL数上限の取りこぼしを復旧する処理が実際のHTMLリンクを回収できた場合は、既知の個別未取得URLでも通信確認へ戻します。
-
-診断後は **全URLを個別に検査して続ける** で切り替えられます。保存した個別未取得URLと、応答だけ確認したリンク先をHTML検査待ちへ戻します。実ファイルの通信確認や、HTML検査済みのページは繰り返しません。モード切替は完全なチェックポイントを保存する境界とし、通常の小さい差分だけで大量の役割変更を装いません。
+PageGateが現在記録する発見元・リンク元・応答・SEO設定を根拠として確認してください。この修正は、URL増加の原因を自動確定する機能ではありません。Googleへの実際の登録状況、検索順位、JavaScript実行結果も測定しません。既存の検査項目と限界は [巡回条件・SEO](crawl-details.md) に記載しています。
 
 ## Verification
 
-The synthetic integration fixture discovers 2,013 unique URL identities: eleven section pages, one independent static page, two thousand catalog URLs across two languages, and one image. The diagnostic mode reads 18 HTML pages, checks the image response, and retains the other 1,994 catalog identities without individual requests. This is a fixture measurement, not a prediction for any production site.
+Regression coverage verifies individual numeric, language and query URLs; a noindex and canonical conflict hidden between former representatives; navigation through a noindex page; HTTP failures beyond old representatives; HTML served at file-shaped URLs; asset fallback HTML; fragment request sharing; in-flight promotion from a resource request; finite pagination across batches; redirected entry scope; and asynchronous restoration without losing URL identities.
 
-Regression coverage includes real linked 404s in both sitemap/link discovery orders, HTML-returning assets, in-flight fragment promotion, finite fragment chains, entry redirects and resume, explicit scope and required pages, asynchronous classification, delta persistence through IndexedDB, rollback, and switching back to full inspection without losing identities or repeating completed HTML work. See `test/inspection-*.test.mjs` and `test/ui-inspection-plan.test.mjs`.
+Saved-state tests cover old snapshots and deltas, evidence-based resource recovery, gaps in historical evidence, rollback after a failed save, a full migration snapshot followed by ordinary deltas, browser stop/cancellation, and preservation of completed HTML and saved findings. Transport tests verify that non-2xx HTML bodies remain unread while status and headers survive, and 2xx HTML is still read. See `test/inspection-*.test.mjs`, `test/ui-inspection-plan.test.mjs` and `test/transport-html-body.test.mjs`.

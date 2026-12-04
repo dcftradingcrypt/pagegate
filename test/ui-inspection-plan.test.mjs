@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
+import { readFile } from 'node:fs/promises';
 import { app, config, report } from './helpers/ui-app.mjs';
 import { createInspectionPolicy, classifyInspectionUrl, newInspectionGroup, selectInspectionGroup, updateInspectionGroup } from '../web/inspection-plan.js';
 import { crawlDetailRow, crawlDetailRows, crawlSettings, inspectCrawlUrl } from '../web/crawl-details.js';
 import { diagnoseCoverage } from '../web/coverage-diagnosis.js';
 import { exportAiFindings } from '../web/ai-findings-export.js';
+import { createCrawlSession, exportCrawlCheckpoint } from '../src/crawler.mjs';
 
 const url = path => `https://example.com/${path}`;
 function diagnosticReport(sessionId = 'diagnostic-ui', { findings = 0 } = {}) {
@@ -40,23 +42,22 @@ function diagnosticReport(sessionId = 'diagnostic-ui', { findings = 0 } = {}) {
   return scan;
 }
 
-test('new scans show diagnostic scope, while older scans restore the original full mode', () => {
+test('new scans have one HTML inspection path and older settings cannot re-enable representative selection', async () => {
+  const source = await readFile(new URL('../web/index.html', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /id="inspection-mode"|option value="diagnostic"/u);
   const ui = app();
   ui.node('#current-url').value = url('blog');
   ui.call('updateScanBudget');
-  assert.equal(ui.call('readScanConfig').current.inspectionMode, 'diagnostic');
-  assert.match(ui.node('#inspection-scope-hint').textContent, /\/blog\/.*各言語版/u);
-  assert.match(ui.node('#inspection-mode-help').textContent, /サイトマップにあるだけ/u);
-  ui.call('restoreScanForm', config);
-  assert.equal(ui.node('#inspection-mode').value, 'full');
   assert.equal(ui.call('readScanConfig').current.inspectionMode, 'full');
-  ui.node('#current-url').value = url('blog/a.html');
-  ui.node('#inspection-mode').value = 'diagnostic';
-  ui.call('updateScanBudget');
-  assert.match(ui.node('#inspection-scope-hint').textContent, /\/blog\//u);
+  const recorded = { ...config, inspectionMode: 'diagnostic' };
+  ui.call('restoreScanForm', recorded);
+  assert.equal(ui.call('readScanConfig').current.inspectionMode, 'full');
+  assert.equal(recorded.inspectionMode, 'diagnostic', 'historical evidence is not rewritten');
+  assert.match(ui.call('t', 'inspectionIntro'), /robots\.txt・検索への掲載指定・canonical・内部リンク・応答/u);
+  assert.match(ui.call('t', 'inspectionIntro'), /ファイル本文と同じURLの重複取得/u);
 });
 
-test('saved diagnosis preserves selected completion without marking omitted URLs as inspected', async () => {
+test('saved representative selections remain visibly unfinished and retain their original evidence', async () => {
   const ui = app(), scan = diagnosticReport();
   assert.equal(ui.call('validateScan', scan), true);
   await ui.call('saveCrawlBatch', scan, scan.config, true);
@@ -67,44 +68,44 @@ test('saved diagnosis preserves selected completion without marking omitted URLs
   assert.equal(session.inspection.omitted, 1);
   assert.equal(session.inspectionPolicy.focusPath, '/blog/');
   assert.equal(session.discoveryComplete, false);
-  assert.match(reloaded.node('#history-panel').innerHTML, /選んだ診断対象の処理は完了/u);
-  assert.match(reloaded.node('#history-panel').innerHTML, /全URLを個別に検査して続ける/u);
+  assert.match(reloaded.node('#history-panel').innerHTML, /旧版の代表検査/u);
+  assert.doesNotMatch(reloaded.node('#history-panel').innerHTML, /選んだ診断対象の処理は完了/u);
+  assert.match(reloaded.node('#history-panel').innerHTML, /省いたURLを戻して検査/u);
   await reloaded.call('openSession', session.id);
   const html = reloaded.node('#report-content').innerHTML;
-  assert.match(html, /選んだ診断対象の処理を終えました/u);
-  for (const label of ['HTML・SEOを確認', 'リンク・ファイルの通信だけ確認', '今回は個別に取得していない', '診断対象の残り']) assert.ok(html.includes(label), label);
-  assert.match(html, /同じ内容・正常だとは判定しません/u);
-  assert.equal(reloaded.call('verdict').tone, 'neutral');
+  assert.match(html, /以前の検査で一部のURLを省いていました/u);
+  assert.doesNotMatch(html, /選んだ診断対象の処理を終えました/u);
+  for (const label of ['HTML・SEOを確認したURL', '通信だけでHTML・SEOは未検査', '個別に取得しなかったURL', '当時の検査待ち']) assert.ok(html.includes(label), label);
+  assert.match(html, /同じ内容・正常だとは判断できません/u);
+  assert.equal(reloaded.call('verdict').tone, 'warning');
   assert.equal(reloaded.call('hasIncompleteCoverage'), true, 'the all-URL completion remains false');
   assert.equal(reloaded.call('coverageNavigationCount'), 2, 'the detail inventory includes the individually unfetched URL');
   await reloaded.click({ 'data-inspection-omitted': session.id });
   assert.equal(reloaded.state.coverageFilter, 'reason:inspection-not-selected');
   assert.match(reloaded.node('#workbench-results').innerHTML, /catalog\/p3\.html/u);
-  assert.match(reloaded.node('#workbench-results').innerHTML, /応答やSEOを個別には確認していません/u);
+  assert.match(reloaded.node('#workbench-results').innerHTML, /HTML・SEO・応答は未検査/u);
   const markdown = reloaded.call('makeMarkdown'), exportedHtml = reloaded.call('makeHtml');
   for (const output of [markdown, exportedHtml]) {
-    assert.match(output, /今回は個別に取得していない/u);
-    assert.match(output, /実際の最終ページ/u);
+    assert.match(output, /個別に取得しなかったURL/u);
+    assert.match(output, /旧版は発見済みURL/u);
     assert.match(output, /catalog\/p1\.html/u);
   }
 });
 
-test('old full crawl changes its purpose only through the explicit diagnostic resume button', async () => {
+test('ordinary resumption always inspects HTML and offers no representative-mode switch', async () => {
   const ui = app(), scan = report('older-full', 1);
   await ui.call('saveCrawlBatch', scan, config, true);
   ui.call('renderHistory');
-  assert.match(ui.node('#history-panel').innerHTML, /data-session-diagnostic="older-full"/u);
+  assert.doesNotMatch(ui.node('#history-panel').innerHTML, /data-session-diagnostic/u);
   assert.match(ui.node('#history-panel').innerHTML, /data-session-resume="older-full"/u);
   ui.context.__resumes = [];
   ui.run('beginScan = async (payload, automatic) => __resumes.push({payload, automatic});');
   await ui.click({ 'data-session-resume': 'older-full' });
   assert.equal(ui.context.__resumes.at(-1).payload.current.inspectionMode, 'full');
-  await ui.click({ 'data-session-diagnostic': 'older-full' });
-  assert.equal(ui.context.__resumes.at(-1).payload.current.inspectionMode, 'diagnostic');
-  assert.equal(ui.context.__resumes.at(-1).payload.continuation.audited.length, 1, 'completed records are retained');
+  assert.equal(ui.context.__resumes.at(-1).payload.continuation.audited.length, 1);
 });
 
-test('a completed diagnosis can explicitly resume all URLs, including a response-only remainder', async () => {
+test('a formerly completed selection restores its omitted and response-only HTML through one resume action', async () => {
   const ui = app(), scan = diagnosticReport('full-after-diagnosis');
   await ui.call('saveCrawlBatch', scan, scan.config, true);
   ui.context.__payload = null;
@@ -128,9 +129,10 @@ test('portable reports and checkpoint-only imports retain the recorded diagnosti
   assert.equal(session.config.inspectionMode, 'diagnostic');
   const checkpointOnly = app();
   assert.equal(await checkpointOnly.call('tryImportCheckpoint', JSON.stringify(scan.continuation)), true);
-  assert.equal(checkpointOnly.node('#inspection-mode').value, 'diagnostic');
-  assert.match(checkpointOnly.node('#checkpoint-import-panel').innerHTML, /全URLを個別に検査して続ける/u);
-  assert.match(checkpointOnly.node('#checkpoint-import-panel').innerHTML, /今回は個別に取得していない/u);
+  assert.equal(checkpointOnly.call('readScanConfig').current.inspectionMode, 'full');
+  assert.equal(checkpointOnly.state.importedCheckpoint.current.inspectionMode, 'diagnostic');
+  assert.match(checkpointOnly.node('#checkpoint-import-panel').innerHTML, /省いたURLを戻して検査/u);
+  assert.match(checkpointOnly.node('#checkpoint-import-panel').innerHTML, /個別に取得しなかったURL/u);
 });
 
 test('a later full-mode batch clears stale diagnostic metadata without deleting earlier evidence', async () => {
@@ -155,18 +157,94 @@ test('a later full-mode batch clears stale diagnostic metadata without deleting 
   assert.equal(earlier.report.inspection.omitted, 1);
 });
 
-test('selected work completion ends automatic checking even while all-URL coverage remains incomplete', async () => {
+test('old selected-work completion cannot claim success while HTML coverage remains incomplete', async () => {
   const ui = app(), scan = diagnosticReport('automatic-diagnosis');
   let calls = 0;
   ui.context.__batch = async () => { calls++; assert.equal(calls, 1); return { report: scan, cancelled: false }; };
   ui.run('executeBatch = payload => __batch(payload);');
   await ui.call('beginScan', { current: scan.config, baseline: null }, true);
   assert.equal(calls, 1);
-  assert.equal(ui.state.job.state, 'done');
+  assert.equal(ui.state.job.state, 'paused');
   assert.equal(ui.state.running, false);
-  assert.equal(ui.state.pauseReason, '選んだ診断対象の処理を終えました');
+  assert.equal(ui.state.pauseReason, ui.call('t', 'crawlIncompleteStop'));
   assert.equal(ui.state.sessions[0].discoveryComplete, false);
   assert.equal(ui.state.sessions[0].inspection.planComplete, true);
+});
+
+test('restoration reads saved navigation evidence once, restores HTML candidates and keeps confirmed files completed', async () => {
+  const ui = app(), first = diagnosticReport('restore-earlier-html');
+  const disguisedHtml = url('legal.svg'), pdf = url('manual.pdf');
+  first.continuation.checkedResources.push(disguisedHtml, pdf);
+  // The fixture's response-only list must remain a separate subset.
+  first.continuation.linkOnlyChecked = [url('catalog/p5.html')];
+  first.continuation.counts.checkedResources = 3;
+  first.continuation.counts.known += 2;
+  first.checks.push(
+    { requestedUrl: disguisedHtml, finalUrl: disguisedHtml, status: 200, contentType: 'text/html', reason: null, outcome: 'ok', redirectChain: [] },
+    { requestedUrl: pdf, finalUrl: pdf, status: 200, contentType: 'application/pdf', reason: null, outcome: 'ok', redirectChain: [] },
+  );
+  for (const [i, target] of [disguisedHtml, pdf].entries()) first.references.push({ id: `file-navigation-${i}`, sourceUrl: first.startUrl, targetUrl: target, kind: 'link', snippet: `<a href="${target}">Open</a>`, text: 'Open', tag: 'a', attribute: 'href', line: 1, column: 1 });
+  await ui.call('saveCrawlBatch', first, first.config, true);
+  let executions = 0;
+  ui.context.__restoredBatch = async payload => {
+    executions++;
+    assert.equal(ui.state.running, true);
+    assert.equal(payload.current.inspectionMode, 'full');
+    assert.equal(payload.continuation.inspectionResourceRecovery.promotedResources, 1);
+    assert.equal(payload.continuation.inspectionResourceRecovery.retainedResources, 1);
+    assert.equal(payload.continuation.inspectionResourceRecovery.unresolvedResources, 0);
+    const checkpoint = exportCrawlCheckpoint(createCrawlSession(payload.current, payload.continuation));
+    assert.deepEqual(new Set(checkpoint.pending), new Set([url('catalog/p3.html'), url('catalog/p5.html'), disguisedHtml]));
+    assert.deepEqual(checkpoint.checkedResources, [pdf]);
+    assert.deepEqual(checkpoint.audited, first.continuation.audited, 'previous HTML audits remain completed');
+    assert.equal(checkpoint.inspectionPolicy, undefined);
+    const completed = structuredClone(first);
+    completed.config.inspectionMode = 'full';
+    checkpoint.batch++;
+    checkpoint.audited.push(...checkpoint.pending); checkpoint.pending = [];
+    checkpoint.canContinue = false; checkpoint.discoveryComplete = true;
+    checkpoint.counts = { audited: checkpoint.audited.length, processedOther: 0, pending: 0, checkedResources: 1, known: checkpoint.audited.length + 1 };
+    completed.continuation = checkpoint;
+    delete completed.inspection;
+    completed.coverage.complete = true;
+    completed.discovery.pages = [];
+    return { report: completed, cancelled: false };
+  };
+  ui.run('executeBatch = payload => __restoredBatch(payload);');
+  await ui.call('resumeSession', first.continuation.sessionId);
+  assert.equal(executions, 1);
+  assert.equal(ui.state.job.state, 'done', ui.state.pauseReason);
+  const saved = await ui.call('latestCheckpoint', first.continuation.sessionId);
+  assert.equal(saved.inspectionPolicy, undefined);
+  assert.equal(saved.inspectionResourceRecovery, undefined);
+  assert.deepEqual([...saved.checkedResources], [pdf]);
+  const original = await ui.call('databaseGet', 'crawlBatches', [first.continuation.sessionId, 1]);
+  assert.equal(original.report.config.inspectionMode, 'diagnostic');
+  assert.equal(original.report.inspection.omitted, 1);
+});
+
+test('Stop cancels restoration before requests or checkpoint writes and leaves the old record available', async () => {
+  const ui = app(), first = diagnosticReport('stop-restoration');
+  first.continuation.checkedResources = [...first.continuation.checkedResources, url('legacy-resource.svg')];
+  first.continuation.counts.checkedResources++;
+  first.continuation.counts.known++;
+  await ui.call('saveCrawlBatch', first, first.config, true);
+  const restore = ui.run('recoverRetiredInspection');
+  ui.context.__stopDuringRestore = async (db, checkpoint, options) => restore(db, checkpoint, { ...options, onProgress: progress => {
+    options.onProgress(progress);
+    assert.equal(ui.state.running, true);
+    assert.match(ui.node('#progress-panel').innerHTML, /data-cancel/u);
+    ui.call('cancelScan');
+  } });
+  ui.run('recoverRetiredInspection = (...args) => __stopDuringRestore(...args); executeBatch = async () => { throw new Error("Restoration was cancelled before any URL request"); };');
+  await ui.call('resumeSession', first.continuation.sessionId);
+  assert.equal(ui.state.job.state, 'cancelled', ui.state.pauseReason);
+  assert.equal(ui.state.running, false);
+  assert.equal(ui.state.pauseReason, ui.call('t', 'inspectionRestoreCancelled'));
+  const saved = await ui.call('latestCheckpoint', first.continuation.sessionId);
+  assert.equal(saved.batch, 1);
+  assert.deepEqual([...saved.omitted], first.continuation.omitted);
+  assert.equal(saved.inspectionResourceRecovery, undefined);
 });
 
 test('discovering more individually unfetched sitemap URLs is progress without extra HTML requests', () => {
@@ -193,13 +271,13 @@ test('URL detail names the recorded representative decision and keeps its own re
   assert.equal(detail.state, 'not-selected');
   const gate = detail.gates.find(item => item.id === 'inspection-plan');
   assert.equal(gate.basis, 'observed');
-  assert.match(gate.summary, /取得対象には選んでいません/u);
-  assert.match(gate.detail, /内容や応答が同じとは断定しません/u);
+  assert.match(gate.summary, /個別の検査を省いていました/u);
+  assert.match(gate.detail, /内容や応答が同じとは判断できません/u);
   assert.ok(gate.evidence.some(item => item.endsWith(url('catalog/p1.html'))));
   assert.equal(detail.gates.find(item => item.id === 'response').status, 'unknown');
   assert.equal(detail.gates.find(item => item.id === 'html').status, 'unknown');
   assert.equal(detail.indexing.noindex, null);
-  assert.match(inspectCrawlUrl(scan, link, { lang: 'ja' }).gates.find(item => item.id === 'html').summary, /通信結果だけ/u);
+  assert.match(inspectCrawlUrl(scan, link, { lang: 'ja' }).gates.find(item => item.id === 'html').summary, /旧版は通信結果だけ/u);
   assert.equal(crawlSettings(scan, { lang: 'ja' }).settings.find(item => item.key === 'inspectionFocus').value, '/blog/ と各言語版');
 });
 
@@ -209,11 +287,12 @@ test('response-only errors remain actionable rather than disappearing into repre
   assert.equal(diagnoseCoverage({ ...row, status: 500 }).group, 'review');
   assert.equal(diagnoseCoverage(row, { check: { reason: 'timeout', status: null } }).id, 'timeout');
   const success = diagnoseCoverage({ ...row, status: 200 }, { lang: 'ja' });
-  assert.equal(success.group, 'outside');
+  assert.equal(success.group, 'review');
+  assert.equal(success.action, 'restore');
   assert.match(success.nextStep, /SEOの合格を意味しません/u);
 });
 
-test('AI export retains the policy and changed representatives, with a separate diagnosis completion flag', async () => {
+test('AI export names retired representative selection and never treats its completion as SEO completion', async () => {
   const scan = diagnosticReport('ai-diagnosis', { findings: 1 });
   const exported = await exportAiFindings({ sessionId: scan.continuation.sessionId, startUrl: scan.startUrl, batches: [{ batch: 1, findings: 1 }], readBatch: async () => scan });
   const records = gunzipSync(Buffer.from(await exported.blob.arrayBuffer())).toString('utf8').trim().split('\n').map(line => JSON.parse(line));
@@ -222,11 +301,17 @@ test('AI export retains the policy and changed representatives, with a separate 
   assert.equal(context.inspection.groupScope, 'batch');
   assert.deepEqual(context.inspection.groups[0].selected, scan.inspection.groups[0].selected);
   assert.equal(context.inspection.omitted, 1);
+  assert.equal(context.legacyInspection.method, 'retired-representative-selection');
+  assert.equal(context.legacyInspection.responseOnlyHtmlUrls, 1);
+  assert.match(context.legacyInspection.note, /no individual HTML or SEO audit/u);
   assert.equal(exported.summary.exportComplete, true);
   assert.equal(exported.summary.inspectionComplete, true);
   assert.equal(exported.summary.crawlComplete, false);
   assert.equal(records.at(-1).inspectionComplete, true);
   assert.equal(records.at(-1).crawlComplete, false);
+  const message = app().call('aiExportMessage', exported.summary);
+  assert.match(message, /以前の検査で一部のURLを省いていました/u);
+  assert.doesNotMatch(message, /選んだ診断対象の処理を終えました/u);
 });
 
 test('malformed plan evidence is rejected and session summaries do not leak into another report', () => {

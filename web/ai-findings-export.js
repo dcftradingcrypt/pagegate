@@ -1,6 +1,7 @@
 // A portable, line-oriented evidence export. Only one saved batch is read at
 // a time; raw page inventories and continuation checkpoints never enter it.
 import { validateInspectionPolicy, validateInspectionGroup, validateInspectionSummary } from './inspection-plan.js';
+import { unavailablePageCount } from './crawl-integrity.js';
 export const MAX_AI_EXPORT_BYTES = 100 * 1024 * 1024;
 const WRITE_CHARACTERS = 32 * 1024;
 const MAX_SUMMARY_RULES = 1024;
@@ -22,7 +23,7 @@ function inspectionContext(scan, item, sessionId, availability = 'readable') {
     discoveryComplete: typeof original.discoveryComplete === 'boolean' ? original.discoveryComplete : null,
     discoveryIssues: [...array(original.discoveryIssues)],
     pendingSitemapCount: validCount(original.pendingSitemapCount) ? original.pendingSitemapCount : null,
-    unavailable: validCount(original.unavailable) ? original.unavailable : null,
+    unavailable: unavailablePageCount(original),
     nonHtml: validCount(original.nonHtml) ? original.nonHtml : null,
     ...(original.inspection ? { inspection: validateInspectionSummary(original.inspection) } : {}),
   } : null;
@@ -45,6 +46,12 @@ function inspectionContext(scan, item, sessionId, availability = 'readable') {
     inspectionMode: scan?.config?.inspectionMode ?? (inspection ? 'diagnostic' : null),
     ...(policy ? { inspectionPolicy: policy } : {}),
     ...(inspection ? { inspection } : {}),
+    ...(inspection ? { legacyInspection: {
+      method: 'retired-representative-selection',
+      individuallyUnfetchedUrls: inspection.omitted,
+      responseOnlyHtmlUrls: inspection.linkChecks,
+      note: 'The earlier version selected representatives by URL format. Its planComplete and inspectionComplete values describe only that retired selection. Omitted and response-only HTML URLs have no individual HTML or SEO audit; the current crawler restores them for inspection instead of excluding them by format or language.',
+    } } : {}),
   };
 }
 
@@ -249,7 +256,7 @@ export async function exportAiFindings({ sessionId, startUrl, batches, readBatch
         exportComplete: 'All selected finding records and their referenced evidence were exported without a recorded gap.',
         crawlComplete: 'Latest recorded crawl scope: true only with explicit completion evidence and no recorded pending work, discovery issues, unavailable pages, or incomplete latest coverage; false when unfinished work is known; null when completion evidence is unavailable. Earlier batch boundaries do not prevent later completion. This does not establish every possible site URL or search-engine indexing.',
         complete: 'True only when exportComplete is true and crawlComplete is true. Export success alone does not mean the crawl finished.',
-        inspectionComplete: 'Whether the latest selected diagnostic plan finished. It can be true while crawlComplete is false because URLs were intentionally not fetched individually. Group representatives do not establish identical content or successful responses for unselected URLs.',
+        inspectionComplete: 'Historical field for the retired representative-selection mode. It records whether that earlier selection finished, never successful completion of an HTML or SEO audit for the omitted or response-only URLs. Current inspections use crawlComplete. Earlier selection evidence remains available in inspection-context.legacyInspection.',
       },
       contents: 'Findings, their original served-HTML/HTTP evidence, and an inspection-context record for each batch. Context includes recorded coverage, discovery limitations, unavailable evidence, and recovery information. Findings in different batches remain separate. Page inventories, resume checkpoint URL arrays, and raw response bodies are not included.' });
     for (const item of metadata) await writeBatch(item);

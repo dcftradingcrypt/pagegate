@@ -3,6 +3,15 @@ import { LEGACY_URL_LIMIT_WARNING, legacyUrlLossStatus, validateCrawlRecovery } 
 const rows = value => Array.isArray(value) ? value : [];
 const format = { en: new Intl.NumberFormat('en-US'), ja: new Intl.NumberFormat('ja-JP') };
 
+/** Older full checkpoints store these terminal states without a small total. */
+export function unavailablePageCount(progress) {
+  if (Number.isSafeInteger(progress?.unavailable) && progress.unavailable >= 0) return progress.unavailable;
+  if (!Array.isArray(progress?.processedOther)) return null;
+  let count = 0;
+  for (const item of progress.processedOther) if (item?.state === 'unavailable') count++;
+  return count;
+}
+
 /** Describe missing discovery records without reconstructing the URL ledger. */
 export function crawlIntegrity(scan = {}, session = null, { lang = 'en' } = {}) {
   const t = (en, ja) => lang === 'ja' ? ja : en;
@@ -25,18 +34,20 @@ export function crawlIntegrity(scan = {}, session = null, { lang = 'en' } = {}) 
   const loss = issues.has(LEGACY_URL_LIMIT_WARNING) || !!recovery;
   const pending = latest?.counts?.pending || latest?.pending?.length || 0;
   const pendingSitemaps = latest?.pendingSitemapCount || latest?.pendingSitemaps?.length || 0;
+  const unavailable = unavailablePageCount(latest) ?? unavailablePageCount(observed) ?? 0;
   const noKnownWork = !pending && !pendingSitemaps && latest?.canContinue !== true;
-  if (!loss && !issues.size && !(latest?.discoveryComplete === false && noKnownWork)) return null;
+  if (!loss && !issues.size && !unavailable && !(latest?.discoveryComplete === false && noKnownWork)) return null;
   const counts = recovery?.counts;
   const gaps = counts ? counts.missingBatches + counts.compactBatches + counts.invalidBatches + counts.unknownWarningBatches : 0;
   return {
-    sessionId, loss, recovery, issues: [...issues], incomplete: true, recoverable: loss && !recovery,
+    sessionId, loss, recovery, issues: [...issues], unavailable, incomplete: true, recoverable: loss && !recovery,
     title: loss ? t('An older PageGate version failed to retain some discovered URLs', 'PageGateの旧版で、一部のURLが保存されていません')
       : t('This crawl is incomplete', 'この巡回は未完了です'),
     message: loss ? t('The old cumulative URL limit discarded some discovered destinations before they entered the pending queue. Their total is unknown. A remaining count of zero does not establish that all discovered URLs were inspected.', '旧版の累計URL数の上限により、発見したURLの一部が検査待ちに登録されませんでした。未登録分の件数は分かりません。残りが0件でも、発見したURLをすべて検査できたとは確認できません。')
+      : unavailable ? t(`${number(unavailable)} URLs could not complete their HTML and SEO inspection. An empty pending queue does not make these URLs verified. Review their saved responses and reasons.`, `HTML・SEOの検査を完了できなかったURLが${number(unavailable)}件あります。検査待ちが0件でも、このURLは確認済みにはなりません。保存した応答と理由を確認してください。`)
       : t('There is unresolved discovery work or missing discovery evidence. The saved reasons remain part of this result; the crawl is not complete.', 'URLの発見処理に未解決の問題、または不足した記録があります。保存された理由を表示し、検査完了とは扱いません。'),
-    recoveryMessage: recovery ? t(`Saved evidence restored ${number(counts.addedPages)} page candidates and ${number(counts.addedResources)} resource candidates, moved ${number(counts.promotedPages)} already recorded candidates into active inspection, and queued ${number(counts.requeuedSitemaps)} sitemaps for another read. The selected inspection method determines whether a destination receives an HTML inspection or a response check. This recovers recorded candidates; it does not prove that every previously omitted URL was recovered.`,
-      `保存済みの根拠から、ページ${number(counts.addedPages)}件・ファイル${number(counts.addedResources)}件を検査待ちに戻し、記録済みの候補${number(counts.promotedPages)}件も検査待ちに移しました。HTMLまで調べるか、応答だけを確認するかは今回の検査方法に従います。サイトマップ${number(counts.requeuedSitemaps)}件も読み直しの対象に戻しました。過去に未登録だったURLをすべて復元できたとは確認できません。`) : '',
+    recoveryMessage: recovery ? t(`Saved evidence restored ${number(counts.addedPages)} page candidates and ${number(counts.addedResources)} resource candidates, moved ${number(counts.promotedPages)} already recorded candidates into active inspection, and queued ${number(counts.requeuedSitemaps)} sitemaps for another read. Page links receive individual HTML and SEO inspection; file references receive response checks. This recovers recorded candidates; it does not prove that every previously omitted URL was recovered.`,
+      `保存済みの根拠から、ページ${number(counts.addedPages)}件・ファイル${number(counts.addedResources)}件を検査待ちに戻し、記録済みの候補${number(counts.promotedPages)}件も検査待ちに移しました。ページのリンク先は個別にHTML・SEOを調べ、ファイルの参照先は応答を確認します。サイトマップ${number(counts.requeuedSitemaps)}件も読み直しの対象に戻しました。過去に未登録だったURLをすべて復元できたとは確認できません。`) : '',
     gapMessage: recovery && gaps ? t(`Recovery evidence: ${number(counts.missingBatches)} missing batches, ${number(counts.compactBatches)} finding-only batches, ${number(counts.invalidBatches)} invalid batches, and ${number(counts.unknownWarningBatches)} batches without reliable discovery status. Their original complete link lists could not be verified.`,
       `復旧に使う記録は、欠落${number(counts.missingBatches)}回・指摘だけの保存${number(counts.compactBatches)}回・読めない記録${number(counts.invalidBatches)}回・発見状態が不明${number(counts.unknownWarningBatches)}回です。この範囲では、当時の全リンクを確認できません。`) : '',
     waitingMessage: recovery && pendingSitemaps && (session?.config || scan?.config)?.discoverSitemaps === false

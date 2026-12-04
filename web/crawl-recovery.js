@@ -239,6 +239,9 @@ export function createLegacyUrlRecovery(checkpoint, { previousRecovery = null } 
         inspection: { ...checkpoint.inspection, groupCount: inspectionGroups.size, omitted: omitted.size, linkChecks: linkOnlyChecked.size,
           activePending: pending.size, planComplete: !pending.size && !pendingSitemaps.size } } : {}),
       canContinue: Boolean(pending.size || pendingSitemaps.size), discoveryComplete: false, crawlRecovery };
+    // Newly recovered references can change the resource partition after a
+    // prior preparation. Its small inspection marker no longer covers it.
+    delete next.inspectionResourceRecovery;
     finished = { checkpoint: next, crawlRecovery, changed: true, required }; return finished;
   };
   return { required, addRecord, addReport: (report, options = {}) => addRecord({ ...options, report, batch: options.batch ?? progressOf(report)?.batch }), finish };

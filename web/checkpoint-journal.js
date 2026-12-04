@@ -1,6 +1,7 @@
 import { readCrawlRecord, storageTransaction } from './session-store.js';
 import { LEGACY_URL_LIMIT_WARNING, validateCrawlRecovery } from './crawl-recovery.js';
 import { validateInspectionPolicy, validateInspectionGroup, validateInspectionSummary } from './inspection-plan.js';
+import { INSPECTION_RESOURCE_HISTORY_WARNING, validateInspectionResourceRecovery } from './inspection-recovery.js';
 
 export const CHECKPOINT_JOURNAL_STORES = Object.freeze([
   'crawlCheckpoints', 'crawlCheckpointHeads', 'crawlCheckpointBases', 'crawlCheckpointDeltas',
@@ -87,6 +88,8 @@ function validateBaseline(checkpoint) {
   if (checkpoint.version !== 1 || !['audited', 'processedOther', 'pending', 'pendingSitemaps', 'reviewedSitemaps', 'discoveryIssues'].every(key => Array.isArray(checkpoint[key])) ||
       ['pendingResources', 'checkedResources', 'omitted', 'linkOnlyPending', 'linkOnlyChecked', 'inspectionGroups'].some(key => checkpoint[key] != null && !Array.isArray(checkpoint[key]))) fail('a full baseline checkpoint is required.');
   const policy = validateInspectionPolicy(checkpoint.inspectionPolicy), summary = progressSummary(checkpoint);
+  const resourceRecovery = validateInspectionResourceRecovery(checkpoint.inspectionResourceRecovery, checkpoint);
+  if (resourceRecovery?.unresolvedResources && (checkpoint.discoveryComplete || !checkpoint.discoveryIssues.includes(INSPECTION_RESOURCE_HISTORY_WARNING))) fail('unresolved resource history must remain visible.');
   if (!policy && (summary.inspection || list(checkpoint.omitted).length || list(checkpoint.linkOnlyPending).length || list(checkpoint.linkOnlyChecked).length || list(checkpoint.inspectionGroups).length)) fail('inspection classification requires its saved policy.');
   if (policy && (!summary.inspection || summary.inspection.focusPath !== policy.focusPath)) fail('inspection policy and progress do not match.');
   if ((checkpoint.counts.omitted ?? 0) !== list(checkpoint.omitted).length) fail('individually uninspected totals do not match the saved queue.');
@@ -308,7 +311,9 @@ function stateFrom(checkpoint) {
   return {
     // Keep only the small header after building Sets. Retaining the baseline
     // arrays as well would double the long-lived queue while replaying.
-    checkpoint: { version: 1, ...identity(checkpoint), batch: checkpoint.batch, counts: checkpoint.counts, canContinue: checkpoint.canContinue, discoveryComplete: checkpoint.discoveryComplete, ...(checkpoint.crawlRecovery ? { crawlRecovery: checkpoint.crawlRecovery } : {}), ...(checkpoint.inspection ? { inspection: checkpoint.inspection } : {}) },
+    checkpoint: { version: 1, ...identity(checkpoint), batch: checkpoint.batch, counts: checkpoint.counts, canContinue: checkpoint.canContinue, discoveryComplete: checkpoint.discoveryComplete,
+      ...(checkpoint.unavailable !== undefined ? { unavailable: checkpoint.unavailable } : {}), ...(checkpoint.nonHtml !== undefined ? { nonHtml: checkpoint.nonHtml } : {}),
+      ...(checkpoint.crawlRecovery ? { crawlRecovery: checkpoint.crawlRecovery } : {}), ...(checkpoint.inspection ? { inspection: checkpoint.inspection } : {}), ...(checkpoint.inspectionResourceRecovery ? { inspectionResourceRecovery: checkpoint.inspectionResourceRecovery } : {}) },
     audited: new Set(list(checkpoint.audited)), processedOther: new Map(list(checkpoint.processedOther).map(item => [item.url, item])),
     pending: new Set(list(checkpoint.pending)), pendingResources: new Set(list(checkpoint.pendingResources)), checkedResources: new Set(list(checkpoint.checkedResources)),
     omitted: new Set(list(checkpoint.omitted)), linkOnlyPending: new Set(list(checkpoint.linkOnlyPending)), linkOnlyChecked: new Set(list(checkpoint.linkOnlyChecked)),

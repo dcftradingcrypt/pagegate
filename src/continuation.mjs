@@ -1,6 +1,7 @@
 import { normalizeHttpUrl } from './network-core.mjs';
 import { LEGACY_URL_LIMIT_WARNING, validateCrawlRecovery } from '../web/crawl-recovery.js';
 import { validateInspectionPolicy, validateInspectionGroup, validateInspectionSummary } from '../web/inspection-plan.js';
+import { INSPECTION_RESOURCE_HISTORY_WARNING, validateInspectionResourceRecovery } from '../web/inspection-recovery.js';
 
 const OTHER_STATES = new Set(['unavailable', 'not-html', 'redirect-alias']);
 const RETRY_REASONS = new Set(['page-limit', 'check-limit', 'cancelled', 'not-visited', 'reference-limit', 'report-size-limit']);
@@ -44,13 +45,19 @@ export function validateContinuation(value, current = null) {
   const audited = urls(value.audited, 'audited');
   if (!Array.isArray(value.processedOther)) throw new Error('Invalid processed URLs in the continuation.');
   const processed = new Map();
+  let unavailable = 0, nonHtml = 0;
   for (const item of value.processedOther) {
     if (!item || !OTHER_STATES.has(item.state) || typeof item.url !== 'string' || typeof item.reason !== 'string' || item.reason.length > 32768) throw new Error('Invalid processed URL in the continuation.');
     const parsed = parsedUrl(item.url, 'processed'), url = parsed.href;
     // The original entry can redirect to the effective origin and then return
     // an unreadable or oversized HTML body. Retain that entry's actual result.
     if (!inScope(parsed) && url !== startUrl) throw new Error('A processed URL is outside the continued crawl scope.');
-    if (!audited.has(url)) processed.set(url, { url, state: item.state, reason: item.reason });
+    if (!audited.has(url)) {
+      const previous = processed.get(url);
+      unavailable += Number(item.state === 'unavailable') - Number(previous?.state === 'unavailable');
+      nonHtml += Number(item.state === 'not-html') - Number(previous?.state === 'not-html');
+      processed.set(url, { url, state: item.state, reason: item.reason });
+    }
   }
   // A resource response is an HTTP check, not permission to crawl its HTML.
   // Older checkpoints did not retain this distinction; keep their pending
@@ -66,6 +73,9 @@ export function validateContinuation(value, current = null) {
   const linkOnlyChecked = urls(value.linkOnlyChecked ?? [], 'completed link check');
   for (const url of linkOnlyPending) if (!pendingResources.has(url)) throw new Error('A pending link check is absent from the pending resource queue.');
   for (const url of linkOnlyChecked) if (!checkedResources.has(url)) throw new Error('A completed link check is absent from the checked resource record.');
+  const inspectionResourceRecovery = validateInspectionResourceRecovery(value.inspectionResourceRecovery, {
+    batch: value.batch, inspectionPolicy, resourceCount: pendingResources.size + checkedResources.size - linkOnlyPending.size - linkOnlyChecked.size,
+  });
   if (value.inspectionGroups !== undefined && !Array.isArray(value.inspectionGroups)) throw new Error('Invalid inspection groups in the continuation.');
   const inspectionGroups = [], inspectionKeys = new Set();
   for (const item of value.inspectionGroups ?? []) {
@@ -97,12 +107,18 @@ export function validateContinuation(value, current = null) {
   // same queue without discarding the pages already checked.
   const discoveryIssues = [...new Set(value.discoveryIssues)].filter(issue => !issue.startsWith('Continuation stopped because this batch made no progress.'));
   if (crawlRecovery && !discoveryIssues.includes(LEGACY_URL_LIMIT_WARNING)) discoveryIssues.push(LEGACY_URL_LIMIT_WARNING);
+  if (inspectionResourceRecovery?.unresolvedResources && !discoveryIssues.includes(INSPECTION_RESOURCE_HISTORY_WARNING)) discoveryIssues.push(INSPECTION_RESOURCE_HISTORY_WARNING);
   return {
     version: 1, sessionId: value.sessionId, batch: value.batch, startUrl, origin, basePath,
     audited: [...audited], processedOther: [...processed.values()], pending: [...pending], pendingResources: [...pendingResources], checkedResources: [...checkedResources], pendingSitemaps: [...pendingSitemaps], reviewedSitemaps: [...reviewedSitemaps],
     discoveryComplete: value.discoveryComplete && !pending.size && !pendingSitemaps.size && !omitted.size && !linkOnlyChecked.size && !discoveryIssues.length && !crawlRecovery,
     discoveryIssues,
+    // Preserve new compact totals, deriving them from validated identities so
+    // an imported scalar cannot conceal unavailable pages. Older checkpoints
+    // without these fields keep their original shape for compatibility.
+    ...(value.unavailable !== undefined || value.nonHtml !== undefined ? { unavailable, nonHtml } : {}),
     ...(crawlRecovery ? { crawlRecovery } : {}),
+    ...(inspectionResourceRecovery ? { inspectionResourceRecovery } : {}),
     ...(inspectionPolicy ? { inspectionPolicy, inspectionGroups, inspection, omitted: [...omitted], linkOnlyPending: [...linkOnlyPending], linkOnlyChecked: [...linkOnlyChecked] } : {}),
     counts: { audited: audited.size, processedOther: processed.size, pending: pending.size, ...(checkedResources.size ? { checkedResources: checkedResources.size } : {}), ...(omitted.size ? { omitted: omitted.size } : {}), known: audited.size + processed.size + pending.size + checkedResources.size + omitted.size },
     // A saved queue remains manually resumable. Automatic runners separately
