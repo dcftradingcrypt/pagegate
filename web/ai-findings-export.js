@@ -1,7 +1,7 @@
 // A portable, line-oriented evidence export. Only one saved batch is read at
 // a time; raw page inventories and continuation checkpoints never enter it.
 import { validateInspectionPolicy, validateInspectionGroup, validateInspectionSummary } from './inspection-plan.js';
-import { unavailablePageCount } from './crawl-integrity.js';
+import { unavailablePageCount, crawlUrlCounts, crawlStopReason } from './crawl-integrity.js';
 export const MAX_AI_EXPORT_BYTES = 100 * 1024 * 1024;
 const WRITE_CHARACTERS = 32 * 1024;
 const MAX_SUMMARY_RULES = 1024;
@@ -17,8 +17,12 @@ const array = value => Array.isArray(value) ? value : [];
 
 function inspectionContext(scan, item, sessionId, availability = 'readable') {
   const original = object(scan?.crawlProgress ?? scan?.continuation), coverage = object(scan?.coverage), discovery = object(scan?.discovery);
+  const urlCounts = crawlUrlCounts(original);
   const progress = original ? {
     counts: object(original.counts),
+    urlCounts,
+    pendingResourceCount: urlCounts.pendingResourceUrls,
+    checkedResourceCount: urlCounts.checkedResourceUrls,
     canContinue: typeof original.canContinue === 'boolean' ? original.canContinue : null,
     discoveryComplete: typeof original.discoveryComplete === 'boolean' ? original.discoveryComplete : null,
     discoveryIssues: [...array(original.discoveryIssues)],
@@ -40,6 +44,7 @@ function inspectionContext(scan, item, sessionId, availability = 'readable') {
     scope: scan ? { startUrl: scan.startUrl, effectiveOrigin: scan.effectiveOrigin ?? original?.origin ?? null, basePath: scan.config?.basePath ?? original?.basePath ?? null } : null,
     coverage: coverage ? { ...coverage } : null,
     progress,
+    stopReason: crawlStopReason(scan),
     discovery: discovery ? { status: discovery.status ?? null, method: discovery.method ?? null, notes: [...array(discovery.notes)], excludedCount: discovery.excludedCount ?? null, exclusionsTruncated: discovery.exclusionsTruncated ?? null } : null,
     evidence: scan ? { findingSnapshot: scan.evidenceOnly === true, referenceRecords: scan.references.length } : null,
     ...(recovery ? { crawlRecovery: recovery } : {}),
@@ -258,6 +263,16 @@ export async function exportAiFindings({ sessionId, startUrl, batches, readBatch
         complete: 'True only when exportComplete is true and crawlComplete is true. Export success alone does not mean the crawl finished.',
         inspectionComplete: 'Historical field for the retired representative-selection mode. It records whether that earlier selection finished, never successful completion of an HTML or SEO audit for the omitted or response-only URLs. Current inspections use crawlComplete. Earlier selection evidence remains available in inspection-context.legacyInspection.',
       },
+      urlCountDefinitions: {
+        auditedHtmlUrls: 'Distinct final URLs whose HTML and SEO were inspected. Different URLs can serve the same content; this is not a count of products, articles, or unique content.',
+        knownUrls: 'All recorded in-scope URL identities, including page candidates, file URLs, redirects, and unavailable responses.',
+        pendingUrls: 'All URL checks still pending, including page and resource roles.',
+        pendingPageUrls: 'Pending URLs assigned a page inspection. Their responses may turn out not to be HTML.',
+        pendingResourceUrls: 'Pending file or resource response checks; not pending HTML or SEO inspections.',
+        checkedResourceUrls: 'URLs checked as files or resources without counting them as inspected HTML.',
+        unknown: 'A null value means the saved record does not contain this breakdown; it does not mean zero.',
+      },
+      stopReasons: { 'url-growth-review': 'Automatic continuation paused after saving this batch because an observed link nests a return URL recursively. Saved findings and pending URLs remain available; this does not mean the crawl completed.' },
       contents: 'Findings, their original served-HTML/HTTP evidence, and an inspection-context record for each batch. Context includes recorded coverage, discovery limitations, unavailable evidence, and recovery information. Findings in different batches remain separate. Page inventories, resume checkpoint URL arrays, and raw response bodies are not included.' });
     for (const item of metadata) await writeBatch(item);
     check();

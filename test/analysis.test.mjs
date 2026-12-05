@@ -30,9 +30,9 @@ function analyze(scan) {
   return scan;
 }
 
-test('extracts served HTML evidence, first usable base, human text, and supported assets', () => {
+test('extracts served HTML evidence, first href-bearing base, human text, and supported assets', () => {
   const html = `<!doctype html><title>Docs &amp; help</title>
-<base href="javascript:alert(1)"><base href="/static/"><base href="https://ignored.test/">
+<base target="_blank"><base href="/static/"><base href="https://ignored.test/">
 <a id="intro" name="legacy" href="guide?one=1&amp;two=2#part">Read <strong>the guide</strong></a>
 <a href="mailto:person@example.test">Mail</a><a href="tel:123">Call</a><a href="data:text/plain,hey">Data</a><a href="https://user:password@secret.test/">Authenticated link</a>
 <img src="cover.png" alt="Cover" srcset="small.png 400w, large.png 800w, data:image/png;base64,AAAA 2x">
@@ -59,6 +59,42 @@ test('extracts served HTML evidence, first usable base, human text, and supporte
   assert.ok(result.references.some((reference) => reference.kind === 'stylesheet'));
   assert.ok(result.references.some((reference) => reference.kind === 'iframe'));
   assert.ok(!result.references.some((reference) => /never-rendered|do-not-submit|ignored\.test/u.test(reference.targetUrl)));
+});
+
+test('an invalid or forbidden first base falls back to the document URL without adopting later bases', () => {
+  const url = 'https://example.test/docs/page.html';
+  for (const value of ['javascript:alert(1)', 'DATA:text/plain,ignored', 'http://[invalid']) {
+    const result = extractPage(`<head><base href="${value}"><base href="/wrong/">
+<link rel="canonical" href="canonical.html"><link rel="next" href="next.html"></head>
+<a href="guide?one=1&amp;two=2#part">Guide</a><img src="photo.jpg">`, { url });
+    assert.deepEqual(result.references.map(reference => reference.targetUrl), [
+      'https://example.test/docs/guide?one=1&two=2#part', 'https://example.test/docs/photo.jpg',
+    ], value);
+    assert.equal(result.seo.canonicals[0].resolvedUrl, 'https://example.test/docs/canonical.html', value);
+    assert.equal(result.seo.paginationLinks[0].resolvedUrl, 'https://example.test/docs/next.html', value);
+  }
+});
+
+test('valid bases resolve relative and query links using URL parsing before applying the request policy', () => {
+  const url = 'https://example.test/docs/page.html?edition=1';
+  for (const [base, target] of [
+    ['../shared/', 'https://example.test/shared/?page=2&order=asc#results'],
+    ['//cdn.example.test/articles/', 'https://cdn.example.test/articles/?page=2&order=asc#results'],
+    ['https://other.example.test/catalog/index.html', 'https://other.example.test/catalog/index.html?page=2&order=asc#results'],
+    ['\u00a0/static/', 'https://example.test/docs/%C2%A0/static/?page=2&order=asc#results'],
+  ]) {
+    const result = extractPage(`<base href="${base}"><base href="/wrong/"><a href="?page=2&amp;order=asc#results">Next</a>`, { url });
+    assert.equal(result.references[0].targetUrl, target, base);
+  }
+  for (const base of ['ftp://files.example.test/assets/', 'mailto:person@example.test', 'https://user:password@example.test/assets/']) {
+    const result = extractPage(`<base href="${base}"><base href="/wrong/"><a href="relative">Relative</a><a href="https://safe.example.test/absolute">Absolute</a>`, { url });
+    assert.deepEqual(result.references.map(reference => reference.targetUrl), ['https://safe.example.test/absolute'], base);
+  }
+});
+
+test('base-like foreign elements and inert template contents do not override an HTML base', () => {
+  const result = extractPage('<svg><base href="/svg/"></base></svg><template><base href="/template/"></template><base href="/actual/"><a href="guide">Guide</a>', { url: 'https://example.test/docs/' });
+  assert.equal(result.references[0].targetUrl, 'https://example.test/actual/guide');
 });
 
 test('srcset preserves URL commas and rejects unusable descriptor combinations', () => {

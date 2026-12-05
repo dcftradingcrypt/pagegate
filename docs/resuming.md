@@ -46,6 +46,8 @@ For a small recovery file, use the **resume checkpoint export**. It contains the
 
 ## Starting fresh or continuing
 
+In v0.6.16, a saved batch that reports recursive navigation-history URLs pauses automatic continuation for review while preserving the entire queue. It remains resumable and incomplete. See [URL growth and page counts](url-growth.md) for the evidence, stop reason, and repair guidance.
+
 **Rescan the whole site** starts fresh at root scope with sitemap discovery enabled. Use this for old v0.2 reports, which do not contain a complete pending-page inventory. It does not inherit the old 40/400 budget or a directory restriction.
 
 **Resume remaining pages** keeps the starting URL, effective origin, path scope, and processed URL identities from the checkpoint. It does not retry URLs already recorded as unavailable. For a fresh view after fixing the site, start another scan or use an intentional before/after comparison. A resume checkpoint is progress, not durable proof that previously read content has stayed unchanged.

@@ -2,6 +2,35 @@ import { LEGACY_URL_LIMIT_WARNING, legacyUrlLossStatus, validateCrawlRecovery } 
 
 const rows = value => Array.isArray(value) ? value : [];
 const format = { en: new Intl.NumberFormat('en-US'), ja: new Intl.NumberFormat('ja-JP') };
+const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+
+/** Read compact URL totals without loading or copying the saved URL ledger. */
+export function crawlUrlCounts(progress = {}) {
+  const counts = progress?.counts || {};
+  const pending = count(counts.pending) ?? (Array.isArray(progress?.pending) ? progress.pending.length : null);
+  let pendingResources = count(progress?.pendingResourceCount) ?? (Array.isArray(progress?.pendingResources) ? progress.pendingResources.length : null);
+  if (pending !== null && pendingResources > pending) pendingResources = null;
+  const checkedResources = count(progress?.checkedResourceCount) ?? count(counts.checkedResources) ?? (Array.isArray(progress?.checkedResources) ? progress.checkedResources.length : null);
+  return {
+    auditedHtmlUrls: count(counts.audited), knownUrls: count(counts.known), pendingUrls: pending,
+    pendingPageUrls: pending !== null && pendingResources !== null ? pending - pendingResources : null,
+    pendingResourceUrls: pendingResources, checkedResourceUrls: checkedResources,
+  };
+}
+
+/** Missing legacy breakdowns stay absent instead of becoming invented zeros. */
+export function resourceProgressCounts(progress) {
+  const counts = crawlUrlCounts(progress);
+  return { pendingResourceCount: counts.pendingResourceUrls ?? undefined, checkedResourceCount: counts.checkedResourceUrls ?? undefined };
+}
+
+/** A saved runner pause belongs to one batch, not to every later result. */
+export function crawlStopReason(scan) {
+  const saved = scan?.batchSession;
+  if (saved?.stopReason !== 'url-growth-review') return null;
+  const progress = scan?.crawlProgress || scan?.continuation;
+  return saved.sessionId === progress?.sessionId && saved.batch === progress?.batch ? saved.stopReason : null;
+}
 
 /** Older full checkpoints store these terminal states without a small total. */
 export function unavailablePageCount(progress) {

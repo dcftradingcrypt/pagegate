@@ -4,6 +4,7 @@ import { runCheck } from '../src/run.mjs';
 import { runBatches } from '../src/batch-files.mjs';
 import { validateContinuation, continuationFromReport } from '../src/continuation.mjs';
 import { renderHtml, renderMarkdown, reportSummary, gateExitCode } from '../src/report.mjs';
+import { crawlUrlCounts } from '../web/crawl-integrity.js';
 
 async function main() {
   const maxPages = Number(process.env.PAGEGATE_MAX_PAGES || 5000);
@@ -35,7 +36,10 @@ async function main() {
       const result = await runBatches({
         current: { ...current, maxPages: Math.min(250, maxPages), maxChecks: Math.min(2500, maxChecks) },
         continuation, directory: 'reports', maxPages, maxChecks, signal: controller.signal, onProgress,
-        onBatch: ({ checkpoint }) => console.log(`Saved batch ${checkpoint.batch}: ${checkpoint.counts.audited} pages audited cumulatively; ${checkpoint.counts.pending} known pages pending.`),
+        onBatch: ({ checkpoint }) => {
+          const urls = crawlUrlCounts(checkpoint);
+          console.log(`Saved batch ${checkpoint.batch}: ${checkpoint.counts.audited} HTML-inspected URLs; ${urls.pendingPageUrls ?? 'unknown'} page URLs and ${urls.pendingResourceUrls ?? 'unknown'} file URLs awaiting checks (${checkpoint.counts.pending} URLs total).`);
+        },
       });
       report = result.report; manifest = result.manifest;
     }
@@ -55,8 +59,9 @@ async function main() {
   if (process.env.GITHUB_STEP_SUMMARY) {
     const scan = report?.kind === 'comparison' ? report.current : report;
     const counts = scan?.continuation?.counts;
+    const urls = crawlUrlCounts(scan?.continuation);
     const lines = ['## PageGate website check', '', `Starting URL: ${current.startUrl}`, '',
-      counts ? `Cumulative progress: **${counts.audited} pages audited**, **${counts.pending} known pages pending**, ${counts.known} known candidates.` : 'See the saved report for completed coverage.', '',
+      counts ? `Cumulative progress: **${counts.audited} HTML-inspected URLs**; **${urls.pendingPageUrls ?? 'unknown'} page URLs awaiting inspection**; **${urls.pendingResourceUrls ?? 'unknown'} file URLs awaiting checks**; ${counts.pending} pending URLs total; ${counts.known} known URLs including files. These are URL counts, not product, article, or unique-content counts.` : 'See the saved report for completed coverage.', '',
       manifest ? `Saved batch reports in this artifact contain **${manifest.confirmedErrors} confirmed error occurrences**. ${manifest.previousBatchesUnavailable ? 'Earlier batch evidence is in its earlier run artifact; this artifact cannot clear the whole session.' : ''}` : '', '',
       `This run is limited to ${maxPages} page records, ${maxChecks} HTTP checks, and 28 minutes. Results are saved after each bounded batch.`, '',
       'Download **pagegate-report** and open **index.html** for the batch list (or pagegate.html for the latest batch/comparison).', '',

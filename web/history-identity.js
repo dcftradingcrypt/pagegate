@@ -27,7 +27,7 @@ export function rekeySavedCrawl(report, newSessionId) {
   const scanIdentity = scan => {
     if (!scan || typeof scan !== 'object') return scan;
     let next = recoveryIdentity(scan);
-    for (const key of ['continuation', 'crawlProgress', 'continuationDelta']) {
+    for (const key of ['continuation', 'crawlProgress', 'continuationDelta', 'batchSession']) {
       const value = key === 'continuationDelta' ? deltaIdentity(scan[key]) : identity(scan[key]);
       if (value === scan[key]) continue;
       if (next === scan) next = { ...scan };

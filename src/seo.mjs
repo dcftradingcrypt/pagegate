@@ -1,4 +1,5 @@
 import { canonicalSiteUrl, withoutFragment } from './compare.mjs';
+import { analyzeUrlGrowth, URL_GROWTH_RULES } from './url-growth.mjs';
 
 const guides = {
   title: 'https://developers.google.com/search/docs/appearance/title-link',
@@ -19,6 +20,7 @@ export const SEO_RULES = Object.freeze([
   'seo-canonical-outside-head', 'seo-canonical-relative', 'seo-canonical-fragment', 'seo-canonical-attributes',
   'seo-noindex', 'seo-h1-missing', 'seo-image-alt-missing', 'seo-lang-missing',
   'seo-viewport-missing', 'seo-viewport-zoom', 'seo-structured-data-invalid',
+  ...URL_GROWTH_RULES,
 ]);
 
 function headerObservation(url, name, value) {
@@ -387,5 +389,5 @@ export function analyzeSeo(report) {
       });
     }
   }
-  return findings;
+  return [...findings, ...analyzeUrlGrowth(report)];
 }

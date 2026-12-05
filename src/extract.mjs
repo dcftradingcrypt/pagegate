@@ -213,13 +213,18 @@ export function extractPage(html, { url }) {
   walk(document, (node) => nodes.push(node));
   let base = url;
   for (const node of nodes) {
-    if (node.tagName !== 'base') continue;
+    if (node.tagName !== 'base' || node.namespaceURI !== 'http://www.w3.org/1999/xhtml') continue;
     const baseValue = attributes(node).href;
-    const candidate = baseValue !== undefined && !baseValue.trim() ? url : httpUrl(baseValue, url);
-    if (candidate) {
-      base = candidate;
-      break;
-    }
+    if (baseValue === undefined) continue;
+    // The first href-bearing base owns URL resolution even when it falls
+    // back to the document URL. Later bases must not manufacture destinations.
+    // Base parsing and the HTTP-only request policy are separate: a valid
+    // non-HTTP base must not turn its relative links into local HTTP links.
+    try {
+      const candidate = new URL(baseValue, url);
+      if (!['data:', 'javascript:'].includes(candidate.protocol)) base = candidate.href;
+    } catch { /* An invalid first base uses the document URL. */ }
+    break;
   }
 
   const ids = new Set();

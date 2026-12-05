@@ -76,6 +76,8 @@ The combined saved-session view uses the latest checkpoint for current URL state
 
 ## Interpreting large counts
 
+For navigation-history URL growth, the page/file counter breakdown, and the evidence-based automatic review pause, see [URL growth and page counts](url-growth.md).
+
 The live **URL candidates in this batch** count contains both unfinished work brought forward and newly discovered candidates. It is not a count of newly found URLs alone. **URL checks performed** uses the actual per-batch check counter; external links recorded as not checked are not added to it. Redirect hops and robots requests mean this still is not a count of HTTP packets or unique HTML pages.
 
 The remaining queue follows `previous remaining + newly admitted candidates - completed candidates`. A batch that finishes 200 pages while discovering 50,000 more URLs can therefore increase the remaining total without revisiting any completed page. The batch boundary preserves the remaining identities; it does not throw away a portion of the discovered URL set. Root scope includes other directories and language variants even when the entry URL is inside a blog.

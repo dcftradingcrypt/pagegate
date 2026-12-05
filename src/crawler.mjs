@@ -397,7 +397,7 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
   const releasedBodies = new WeakSet();
   const robotsCache = new Map();
   const crawlTrace = {
-    version: 1, product: 'PageGate', userAgent: 'PageGate/0.6.15', robots: [], robotsOmitted: 0, decisionsOmitted: 0,
+    version: 1, product: 'PageGate', userAgent: 'PageGate/0.6.16', robots: [], robotsOmitted: 0, decisionsOmitted: 0,
     limits: { ...ROBOTS_TRACE_LIMITS },
     crawlLimits: {
       references: SCAN_LIMITS.references, evidenceBytes: BATCH_LIMITS.evidenceBytes,
@@ -446,6 +446,7 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
     try { onProgress({ phase, pages: pages.size, checks: checks.size, checksPerformed,
       auditedPages, discoveredPages: candidates.size, sitemapsRead,
       cumulativeAuditedPages: auditedUrls.size, cumulativeDiscoveredPages: auditedUrls.size + processedOther.size + pendingPageUrls.size + checkedResources.size + omitted.size, pendingPages: pendingPageUrls.size,
+      pendingResourceCount: pendingResources.size, checkedResourceCount: checkedResources.size,
       ...extra }); } catch { /* observational callback */ }
   };
   const withinScope = (value) => {
@@ -1068,7 +1069,7 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
   const delta = checkpointDelta(state, previous.batch);
   if (!scopeTransition) validateChangedIdentities(state, delta);
   const report = {
-    schemaVersion: 1, kind: 'scan', toolVersion: '0.6.15',
+    schemaVersion: 1, kind: 'scan', toolVersion: '0.6.16',
     startUrl: config.startUrl, effectiveOrigin, startedAt, finishedAt: new Date().toISOString(), config,
     pages: [...pages.values()].sort((a, b) => a.url.localeCompare(b.url)),
     checks: [...checks.values()].sort((a, b) => a.requestedUrl.localeCompare(b.requestedUrl)),

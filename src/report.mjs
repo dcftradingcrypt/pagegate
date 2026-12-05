@@ -2,9 +2,10 @@ import { validateContinuation } from './continuation.mjs';
 import { diagnoseCoverage, summarizeCoverage } from '../web/coverage-diagnosis.js';
 import { crawlSettings, inspectCrawlUrl, crawlDetailRows, clearCrawlDetailsCache, validCrawlDiagnostics, CRAWL_DETAILS_EXPORT_LIMIT } from '../web/crawl-details.js';
 import { validateInspectionPolicy, validateInspectionGroup, validateInspectionSummary } from '../web/inspection-plan.js';
+import { crawlUrlCounts, crawlStopReason } from '../web/crawl-integrity.js';
 
 const MAX_ITEMS = 1000000;
-export const VERSION = '0.6.15';
+export const VERSION = '0.6.16';
 export const GROUPS = ['added', 'existing', 'resolved', 'notRechecked'];
 const str = value => String(value ?? '');
 const choose = (lang, en, ja) => lang === 'ja' ? ja : en;
@@ -167,16 +168,18 @@ function progressText(scan, lang) {
   const progress = scan.continuation || scan.crawlProgress;
   if (!progress) return null;
   const c = progress.counts, t = (en, ja) => choose(lang, en, ja), inspection = progress.inspection || scan.inspection;
+  const urls = crawlUrlCounts(progress), count = value => value === null ? t('not recorded', '内訳未記録') : String(value);
   return {
     title: t(`Cumulative crawl through batch ${progress.batch}`, `${progress.batch}回目までの巡回の累計`),
-    counts: t(`${c.audited} unique HTML pages audited; ${c.pending} selected URLs pending; ${c.processedOther} other processed URLs; ${c.checkedResources?`${c.checkedResources} response-only checks recorded; `:''}${c.omitted?`${c.omitted} URLs retained without an individual request; `:''}${c.known} known URLs.`, `HTML・SEO検査済み ${c.audited}ページ／${inspection ? '取得対象の残り' : '未処理のURL'} ${c.pending}件／その他の処理済みURL ${c.processedOther}件／${c.checkedResources?`通信結果だけを確認 ${c.checkedResources}件／`:''}${c.omitted?`個別に取得せず記録 ${c.omitted}件／`:''}判明済みURL ${c.known}件。`),
+    pause: crawlStopReason(scan) === 'url-growth-review' ? t('Automatic checking paused because a link nests a return URL repeatedly and may generate more URL variants. Review the source link in the improvement findings. Saved results and remaining URLs are retained.', '戻り先URLが入れ子になり、別URLが増える構造のあるリンクを見つけたため、自動継続を一時停止しました。改善候補で原因のリンクを確認してください。保存済みの結果と残りのURLは保持しています。') : '',
+    counts: t(`HTML-inspected URLs: ${c.audited}; page URLs awaiting inspection: ${count(urls.pendingPageUrls)}; file URLs awaiting checks: ${count(urls.pendingResourceUrls)}; all URLs awaiting checks: ${c.pending}; file URLs checked: ${count(urls.checkedResourceUrls)}; other processed URLs: ${c.processedOther}; ${c.omitted?`${c.omitted} URLs retained without an individual request; `:''}all known URLs: ${c.known}.`, `HTMLを検査したURL ${c.audited}件／確認待ちページURL ${count(urls.pendingPageUrls)}／ファイル確認待ち ${count(urls.pendingResourceUrls)}／未確認の全URL ${c.pending}件／ファイル通信確認済み ${count(urls.checkedResourceUrls)}／その他の処理済みURL ${c.processedOther}件／${c.omitted?`個別に取得せず記録 ${c.omitted}件／`:''}判明済み全URL ${c.known}件。`),
     state: inspection ? t('This is a saved result of the retired representative inspection. URLs it omitted or only response-checked still need individual HTML and SEO checks. Resume to restore that work; completion of the old selection is not completion of the site audit.', 'これは旧版の代表検査で保存した結果です。省いたURLと通信だけ確認したページのHTML・SEOは未検査です。「省いたURLを戻して検査」で引き継げます。旧版が選んだ対象の処理完了は、サイト全体のSEO検査完了ではありません。') : progress.canContinue ? t('Work remains. Continue from the latest checkpoint; completed pages are skipped.', '続きの検査が残っています。最新の再開用記録から、検査済みのページを飛ばして続けられます。') : progress.discoveryComplete ? t('The discovered queue was processed. This is not proof that every existing URL was found.', '発見できたURLの処理が終わりました。存在するすべてのURLを発見したという意味ではありません。') : t('Some discovery or access could not be completed. Review the coverage notes.', 'ページの発見や取得を完了できない範囲があります。検査範囲の補足を確認してください。'),
-    scope: t('Findings, HTTP evidence, and duplicate metadata checks below belong to this batch. Cross-batch metadata duplication is not checked. Earlier batch reports retain their findings. URL candidates can include redirects, downloads, or deferred asset checks; they are not a count of unique HTML pages.', '以下の指摘・HTTPの根拠・重複判定は今回の検査分です。別の回に分かれたページ同士の重複は判定していません。以前の指摘は各回の報告書に残ります。URL候補には転送・ダウンロード・後回しの画像なども含まれ、HTMLページの実数とは異なります。'),
+    scope: t('Counts refer to URLs, not products, articles, or unique content. Different URLs count separately even when their content is the same. All known URLs include files and redirects; file checks are excluded from the HTML-inspected total. A missing page/file breakdown is not zero. Findings, HTTP evidence, and duplicate metadata checks below belong to this batch. Cross-batch metadata duplication is not checked. Earlier batch reports retain their findings.', '商品や記事の数ではなく、URLの数です。同じ内容でもURLが異なれば別に数えます。判明済み全URLにはファイルや転送も含みますが、ファイル確認はHTMLを検査した数に含みません。内訳未記録は0件という意味ではありません。以下の指摘・HTTPの根拠・重複判定は今回の検査分です。別の回に分かれたページ同士の重複は判定していません。以前の指摘は各回の報告書に残ります。'),
     inventory: t('The inventory below contains URLs attempted or discovered in this batch. The latest checkpoint contains the full remaining queue; it is stored separately in multi-batch exports.', '下の一覧は今回取得を試みた、または新しく発見したURLです。残りのURL全件は最新の再開用記録にあります。分割保存では各回の報告書と別に保存します。'),
   };
 }
-function progressMarkdown(scan, lang) { const p = progressText(scan, lang); return p ? ['', `## ${p.title}`, '', p.counts, '', p.state, '', p.scope, '', p.inventory, ''] : []; }
-function progressHtml(scan, lang) { const p = progressText(scan, lang); return p ? `<section class="summary"><h2>${escapeHtml(p.title)}</h2><p><strong>${escapeHtml(p.counts)}</strong></p><p>${escapeHtml(p.state)}</p><p class="muted">${escapeHtml(p.scope)}</p><p class="muted">${escapeHtml(p.inventory)}</p></section>` : ''; }
+function progressMarkdown(scan, lang) { const p = progressText(scan, lang); return p ? ['', `## ${p.title}`, '', p.counts, ...(p.pause ? ['', p.pause] : []), '', p.state, '', p.scope, '', p.inventory, ''] : []; }
+function progressHtml(scan, lang) { const p = progressText(scan, lang); return p ? `<section class="summary"><h2>${escapeHtml(p.title)}</h2><p><strong>${escapeHtml(p.counts)}</strong></p>${p.pause ? `<p>${escapeHtml(p.pause)}</p>` : ''}<p>${escapeHtml(p.state)}</p><p class="muted">${escapeHtml(p.scope)}</p><p class="muted">${escapeHtml(p.inventory)}</p></section>` : ''; }
 function discoveryScope(scan, lang) {
   let origin = scan.effectiveOrigin;
   if (!origin) { try { origin = new URL(scan.startUrl).origin; } catch { origin = scan.startUrl; } }
