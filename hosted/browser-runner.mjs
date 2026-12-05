@@ -29,8 +29,8 @@ export function runHostedCheck({ current, baseline = null, continuation = null }
 
 // Keep the frontier and completed identities in this browser while batches
 // run. Only explicit resume/export boundaries materialize a full checkpoint.
-export function createHostedCrawlSession(current, continuation = null) {
-  return createCrawlSessionAsync(hostedConfig(current), continuation);
+export function createHostedCrawlSession(current, continuation = null, options = {}) {
+  return createCrawlSessionAsync(hostedConfig(current), continuation, options);
 }
 
 export function exportHostedCrawlCheckpoint(session) {

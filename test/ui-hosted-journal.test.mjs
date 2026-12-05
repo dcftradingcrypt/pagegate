@@ -34,13 +34,13 @@ async function fixture() {
     // Each bundle import captures this fixture's transport exactly once.
     runner = await import(`data:text/javascript;base64,${Buffer.from(assets['/runner.js'].body).toString('base64')}#${++runnerSequence}`);
   } finally { globalThis.fetch = originalFetch; }
-  const ui = app(), calls = { created: 0, batches: 0, exported: 0, sessions: new Set(), modes: [] }, firstModes = new WeakMap();
+  const ui = app(), calls = { created: 0, batches: 0, exported: 0, sessions: new Set(), modes: [] };
   ui.context.__shippedRunner = {
-    async createHostedCrawlSession(...args) { calls.created++; const session=await runner.createHostedCrawlSession(...args);firstModes.set(session,args[1]?'full':'delta');return session; },
+    async createHostedCrawlSession(...args) { calls.created++; return runner.createHostedCrawlSession(...args); },
     async runHostedCheck(payload, options) {
       calls.batches++; calls.sessions.add(options.session);
       assert.equal(payload.continuation, null, 'a live batch must not receive a copied full frontier');
-      assert.equal(options.checkpointMode, firstModes.get(options.session)||'delta');firstModes.delete(options.session);calls.modes.push(options.checkpointMode);
+      assert.equal(options.checkpointMode, 'delta');calls.modes.push(options.checkpointMode);
       return runner.runHostedCheck(payload, options);
     },
     exportHostedCrawlCheckpoint(session) { calls.exported++; return runner.exportHostedCrawlCheckpoint(session); },
@@ -94,7 +94,7 @@ test('an imported noncanonical checkpoint is normalized once before subsequent d
   await ui.call('beginScan',{current,baseline:null,continuation:checkpoint},true);
   assert.equal(ui.state.persistenceError,false,ui.state.pauseReason);
   assert.equal(ui.state.job.state,'done',ui.state.pauseReason);
-  assert.deepEqual(calls.modes,['full','delta']);
+  assert.deepEqual(calls.modes,['delta','delta'],'the crawler, not every UI resume, detects the required normalization snapshot');
   const db=await ui.call('openHistoryDb'),saved=await readJournalCheckpoint(db,checkpoint.sessionId);
   assert.deepEqual([...saved.audited].sort(),[`${target}/`,`${target}/a/`,`${target}/b/`]);
   assert.equal(saved.counts.pending,0);assert.equal(saved.counts.known,4);
@@ -155,5 +155,12 @@ test('the hosted build fingerprints the journal and its storage dependency toget
   const dependency = assets[journalPath].body.match(/from '\.\/(session-store\.[a-f0-9]+\.js)'/);
   assert.ok(dependency, 'the journal cannot import a stale unversioned storage schema');
   assert.ok(assets[`/${dependency[1]}`]);
+  const chunksDependency = assets[journalPath].body.match(/from '\.\/(checkpoint-chunks\.[a-f0-9]+\.js)'/);
+  assert.ok(chunksDependency, 'the journal fingerprints its chunk-storage dependency');
+  const chunks = assets[`/${chunksDependency[1]}`];
+  assert.ok(chunks);
+  const chunksStoreDependency = chunks.body.match(/from '\.\/(session-store\.[a-f0-9]+\.js)'/);
+  assert.ok(chunksStoreDependency, 'chunk storage cannot import a stale unversioned schema');
+  assert.equal(chunksStoreDependency[1], dependency[1]);
   assert.ok(assets['/app.js'].body.includes(`'./${journalPath.slice(1)}'`));
 });

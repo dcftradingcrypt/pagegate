@@ -69,7 +69,7 @@ test('the shipped hosted UI saves a batch crossing one million identities and re
   checkpoint = null;
   assert.notEqual(ui.state.job.state, 'error', ui.state.pauseReason);
   assert.equal(ui.state.persistenceError, false, ui.state.pauseReason);
-  assert.deepEqual(calls.modes, ['full', 'delta']);
+  assert.deepEqual(calls.modes, ['delta', 'delta']);
   assert.equal(calls.created, 1);
   assert.equal(calls.exported, 0, 'saving and opening results must not export the full identity set');
   assert.equal(ui.state.pendingSave, null);
@@ -115,9 +115,10 @@ test('the shipped hosted UI saves a batch crossing one million identities and re
   assert.equal(fresh.state.job.state, 'done', fresh.state.pauseReason);
   assert.equal(fresh.state.persistenceError, false, fresh.state.pauseReason);
   assert.equal(calls.created, 2);
-  assert.deepEqual(calls.modes, ['full', 'delta', 'full', 'delta', 'delta']);
+  assert.deepEqual(calls.modes, ['delta', 'delta', 'delta', 'delta', 'delta']);
   assert.ok(calls.deltaBytes.every(size => size < 10_000), 'automatic saves stay proportional to the batch, not historical URL count');
   assert.equal(calls.exported, 0);
+  assert.equal((await fresh.call('databaseGet', 'crawlCheckpointHeads', sessionId)).base.batch, 7, 'resuming a canonical ledger retains its existing baseline instead of copying a new full snapshot');
   for (const path of ['/before/', '/redirect/', '/destination/', '/tail/', '/new-one/', '/new-two/']) assert.equal(hits.get(path), 1, `${path} must be fetched only once across pause and resume`);
   assert.equal(hits.has('/'), false);
   assert.equal(hits.has('/old-42/'), false);

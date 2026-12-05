@@ -103,6 +103,8 @@ test('default/full jobs and importing an initial checkpoint retain their API beh
   assert.equal(importing.crawlSession.batch, 1);
   const second = await site.finish(importing.id);
   assert.equal(second.crawlSession.batch, 2);
+  assert.equal(second.report.continuation, undefined, 'resuming a canonical saved crawl must not resend its entire ledger');
+  assert.equal(second.report.continuationDelta.baseBatch, 1);
   const checkpoint = (await site.exportJson(second.id)).continuation;
   const full = await site.start({ current: site.current, continuation: checkpoint, checkpointMode: 'full' });
   assert.equal(full.status, 202);
@@ -178,4 +180,38 @@ test('two bodies arriving together cannot start concurrent jobs against a shared
   const done = await site.finish(results.find(value => value.status === 202).body.id);
   assert.equal(done.crawlSession.batch, 1);
   assert.equal(site.hits.get('/'), 1);
+});
+
+test('a large saved frontier is accepted before restoration finishes and can be cancelled without fetching pages', async t => {
+  const site = await setup(t);
+  const audited = Array.from({ length: 250_000 }, (_, index) => `${site.current.startUrl}saved-${index}`);
+  const continuation = {
+    version: 1, sessionId: 'large-restorable-server-crawl', batch: 70,
+    startUrl: site.current.startUrl, origin: new URL(site.current.startUrl).origin, basePath: '/',
+    audited, processedOther: [], pending: [`${site.current.startUrl}next`],
+    pendingSitemaps: [], reviewedSitemaps: [], discoveryIssues: [],
+    counts: { audited: audited.length, processedOther: 0, pending: 1, checkedResources: 0, known: audited.length + 1 },
+    canContinue: true, discoveryComplete: false,
+  };
+  const response = await site.start({ current: site.current, continuation, checkpointMode: 'delta' });
+  assert.equal(response.status, 202);
+  const accepted = await response.json();
+  assert.equal(accepted.crawlSession.batch, 70);
+  const cancelled = await fetch(`${site.app.url}api/jobs/${accepted.id}/cancel`, {
+    method: 'POST', headers: site.headers, body: '{}',
+  });
+  assert.equal(cancelled.status, 200);
+  let job;
+  for (let attempts = 0; attempts < 300; attempts++) {
+    job = await site.get(accepted.id);
+    if (job.state !== 'running') break;
+    await pause(10);
+  }
+  assert.equal(job.state, 'cancelled', job.error);
+  assert.equal(job.report, null, 'cancelling restoration cannot publish a partly restored checkpoint');
+  assert.equal(job.crawlSession, undefined, 'the cancelled runtime cannot be reused');
+  assert.equal(site.hits.size, 0, 'cancellation is processed while the saved collections are being restored');
+  const resumed = await site.start({ current: site.current, checkpointMode: 'delta' });
+  assert.equal(resumed.status, 202, 'a cancelled restore releases the active job');
+  assert.equal((await site.finish((await resumed.json()).id)).crawlSession.batch, 1);
 });

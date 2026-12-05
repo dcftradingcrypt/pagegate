@@ -179,7 +179,7 @@ test('journal summaries reject unsafe or malformed counts without limiting valid
   }
   const overMillion = { ...changes, summary: { ...changes.summary, counts: { ...changes.summary.counts, checkedResources: 1_000_001, known: 1_000_002 }, checkedResourceCount: 1_000_001 } };
   assert.deepEqual(validateCheckpointDelta(overMillion).summary.counts, overMillion.summary.counts);
-  assert.throws(() => validateCheckpointDelta({ ...changes, auditedAdded: new Array(1_000_001) }), /invalid auditedAdded/, 'a single journal record still has a bounded change payload');
+  assert.throws(() => validateCheckpointDelta({ ...changes, auditedAdded: new Array(1_000_001) }), /invalid changed URL/, 'sparse invalid identities are rejected regardless of the array length');
 });
 
 test('failed first migration rolls back report, metadata, head, and delta while retaining the legacy checkpoint', async t => {

@@ -58,7 +58,9 @@ test('saving after 543814 audited pages and 2567 batches writes only this batch 
   const started = performance.now();
   await ui.call('saveCrawlBatch', nextReport(2), config, true);
   const elapsed = performance.now() - started;
-  assert.deepEqual(events.filter(item => item.method === 'get').map(item => item.name), ['crawlSessions', 'crawlCheckpointHeads']);
+  const reads = events.filter(item => item.method === 'get').map(item => item.name);
+  assert.ok(reads.length <= 4 && reads.every(name => ['crawlSessions', 'crawlCheckpointHeads'].includes(name)), 'only small commit leases and session headers may be read during an ordinary save');
+  assert.equal(reads.filter(name => name === 'crawlCheckpointHeads').length, 2, 'the head is captured before staging and checked again under the atomic commit lock');
   assert.ok(events.every(item => !['getAll', 'openCursor'].includes(item.method)), 'ordinary saving does not enumerate saved history');
   const writes = events.filter(item => ['put', 'add'].includes(item.method));
   assert.deepEqual(writes.map(item => item.name).sort(), ['crawlBatchMetadata', 'crawlBatches', 'crawlCheckpointDeltas', 'crawlCheckpointHeads', 'crawlSessions']);

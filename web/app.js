@@ -2,7 +2,7 @@ import { diagnoseCoverage, summarizeCoverage } from './coverage-diagnosis.js';
 import { crawlSettings, inspectCrawlUrl, crawlDetailRows, crawlDetailRow, compactCrawlDetails, validCrawlDiagnostics } from './crawl-details.js';
 import { openCrawlDatabase, storageTransaction, readCrawlRecord, readLegacyHistory, readLegacyHistoryIdentity, deleteSavedHistory, assertCrawlSessionAvailable } from './session-store.js';
 import { rekeySavedCrawl } from './history-identity.js';
-import { CHECKPOINT_JOURNAL_STORES, prepareCheckpointWrite, readJournalCheckpoint, readCheckpointHead } from './checkpoint-journal.js';
+import { CHECKPOINT_JOURNAL_STORES, stageCheckpointWrite, discardStagedCheckpointWrite, prepareCheckpointWrite, readJournalCheckpoint, readCheckpointHead } from './checkpoint-journal.js';
 import { querySessionFindings, createSessionFindingsCache } from './session-findings.js';
 import { exportAiFindings } from './ai-findings-export.js';
 import { LEGACY_URL_LIMIT_WARNING, legacyUrlLossStatus, validateCrawlRecovery } from './crawl-recovery.js';
@@ -274,6 +274,9 @@ Object.assign(dictionary.en, {
   inspectionSelectionReason:'The earlier version selected the first, second and last discovered URL in natural URL order for each repeated format. The current inspection does not exclude HTML URLs solely by their format or language.',
   inspectionProgress:'Earlier record: {pending} pending; {omitted} individually unfetched; {links} response-only HTML URLs.', inspectionHistory:'Earlier representative inspection: review its uninspected scope.', inspectionInvalid:'The saved inspection plan is invalid.', inspectionOmittedState:'Uninspected because the earlier version omitted it',
   inspectionRestoreWorking:'Restoring omitted URLs to the inspection queue…', inspectionRestoreHint:'Reading saved link and response evidence. Completed HTML and SEO inspections are retained.', inspectionRestoreProgress:'Read {n} saved batches; reviewing batch {batch}.', inspectionRestoreCancelled:'Restoring the omitted URLs was stopped. Saved results remain available.',
+  resumePreparing:'Preparing to resume the saved check…', resumePreparingHint:'Reading the inspected and remaining URLs. New page checks begin when preparation finishes.', resumeJournalProgress:'Reading saved progress: batch {n} of {total}.', resumeUrlProgress:'Preparing saved URL records: {n} of {total}.', resumeCancelled:'Resume preparation was stopped. Saved results remain available.',
+  storageMemory:'The browser ran out of memory while copying data for saving. The last successful save remains available. This batch has not been saved yet.',
+  resumeReadingProgress:'Reading saved progress: {percent}%.', storagePreparingProgress:'Preparing saved progress: {n} of {total} records.', storagePreparingChunks:'Preparing saved progress: {n} data blocks written.',
 });
 Object.assign(dictionary.ja, {
   scanPresetTitle:'検査の進め方', presetWhole:'サイト全体を調べる', quickHelp:'サイトのURLを1つ入力してください。同じサイト内のリンクとサイトマップからURLを探します。実際の範囲は下の設定で確認できます。',
@@ -288,6 +291,9 @@ Object.assign(dictionary.ja, {
   inspectionSelectionReason:'旧版は発見済みURLを文字と数字の順に並べ、形式ごとに先頭・次・末尾を選んでいました。現在の検査では、URLの形式や言語だけを理由にHTMLを対象から外しません。',
   inspectionProgress:'旧記録：検査待ち {pending}件・個別取得なし {omitted}件・通信だけを確認したHTML {links}件', inspectionHistory:'旧版の代表検査の記録です。未検査の範囲を確認してください。', inspectionInvalid:'保存した検査計画を読み取れません。', inspectionOmittedState:'旧版が省いたため未検査',
   inspectionRestoreWorking:'省かれたURLを検査待ちへ戻しています…', inspectionRestoreHint:'保存したリンクと通信記録を確認しています。検査済みのHTML・SEOは引き継ぎます。', inspectionRestoreProgress:'保存結果を{n}回分読みました。{batch}回目を確認中です。', inspectionRestoreCancelled:'省いたURLを戻す処理を中断しました。保存した結果は残っています。',
+  resumePreparing:'保存した続きから再開する準備をしています…', resumePreparingHint:'検査済みと未検査のURLを読み込んでいます。新しいページの検査は、準備が終わってから始まります。', resumeJournalProgress:'保存した記録を読み込み中：{n} / {total}回', resumeUrlProgress:'再開するURLの記録を準備中：{n} / {total}件', resumeCancelled:'再開の準備を中断しました。保存した結果は残っています。',
+  storageMemory:'保存するデータの複製中に、ブラウザーのメモリーが足りなくなりました。最後に成功した保存は残っています。今回の結果は、まだ保存できていません。',
+  resumeReadingProgress:'保存した記録を読み込み中：{percent}%', storagePreparingProgress:'再開用の記録を保存する準備：{n} / {total}件', storagePreparingChunks:'再開用の記録を保存する準備：データを{n}個書き込みました',
 });
 const state = { historyLimit:10,legacyHistoryLimit:10,historyHasMore:false,legacyHistoryHasMore:false,historyGeneration:0,historyDeletion:null,historySelection:new Set(),historyDeleteError:'',deletedSessionIds:new Set(),deletedLegacyIds:new Set(),openedLegacyId:null,improvements:null,improvementsGeneration:0,improvementsController:null,improvementsRequest:null,improvementsSearchTimer:null,aiExport:null,sessions:[],legacyHistory:[],checkpoint:null,activeConfig:null,autoRun:false,stopRequested:false,persistenceError:false,pauseReason:'',sessionFindings:null,coverageCheckpoint:null,coverageModelCache:null,coverageFilter:'all',crawlModelCache:null,crawlFocusedRow:null,crawlUrl:null,crawlFilter:'all',findingsGeneration:0,reportScope:'batch',lang:initialLanguage, mode:'static', token:null, report:null, label:'', isDemo:false, view:'scan', history:[], historyPersistent:true, forcedBaseline:null, inheritedBasePath:null, hostedController:null, explorer:'issues', filter:'added', category:'all', pageFilter:'all', query:'', tablePage:1, selectedKey:null, jobId:null, exportJobId:null, job:null, running:false, cancelling:false, pollGeneration:0, toastTimer:null };
 const t = (key, values = {}) => {const name=String(key??''),local=dictionary[state.lang]||dictionary.en,text=Object.hasOwn(local,name)?local[name]:Object.hasOwn(dictionary.en,name)?dictionary.en[name]:name;return String(text).replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? ''));};
@@ -348,7 +354,7 @@ let historyDbPromise,hostedRunnerPromise;
 const batchCommitIds=new WeakMap(),legacyReportIds=new WeakMap(),legacyHistoryMetadata=new Map();
 function rememberLegacyIdentity(report,id){legacyReportIds.set(report,id);const scan=scanOf(report);if(scan&&scan!==report)legacyReportIds.set(scan,id);}
 function batchCommitId(report){if(!batchCommitIds.has(report))batchCommitIds.set(report,globalThis.crypto?.randomUUID?.()||`${Date.now()}-${Math.random().toString(36).slice(2)}`);return batchCommitIds.get(report);}
-function storageFailureMessage(error){return error.code==='PAGEGATE_SESSION_DELETED'?t('sessionDeleted'):error.code==='PAGEGATE_CRAWL_CONFLICT'?t('storageConflict'):error.code==='PAGEGATE_STORAGE_TIMEOUT'?t('storageTimeout'):`${t('storageStop')}${error.code==='PAGEGATE_STORAGE_BLOCKED'?' '+t('storageBlocked'):''}`;}
+function storageFailureMessage(error){return error.code==='PAGEGATE_SESSION_DELETED'?t('sessionDeleted'):error.code==='PAGEGATE_CRAWL_CONFLICT'?t('storageConflict'):error.code==='PAGEGATE_STORAGE_TIMEOUT'?t('storageTimeout'):/out of memory|memory allocation/iu.test(String(error?.message||''))?t('storageMemory'):`${t('storageStop')}${error.code==='PAGEGATE_STORAGE_BLOCKED'?' '+t('storageBlocked'):''}`;}
 function openHistoryDb(){
   if(historyDbPromise)return historyDbPromise;
   const pending=openCrawlDatabase(globalThis.indexedDB,{...state.storageOptions,blockedMessage:t('storageBlocked'),onVersionChange:()=>{historyDbPromise=null;}});
@@ -366,9 +372,10 @@ function assertSessionReadable(record,id=record?.id){
   if(historyTargetBeingDeleted('session',id))throw historyError('PAGEGATE_HISTORY_DELETING','historyDeleting');
   return record;
 }
-async function availableSession(id){
+async function availableSession(id,options=state.storageOptions){
   assertSessionReadable(null,id);
-  return assertSessionReadable(await databaseGet('crawlSessions',id),id);
+  const db=await openHistoryDb();
+  return assertSessionReadable(await readCrawlRecord(db,'crawlSessions',id,options),id);
 }
 function assertLegacyReadable(id){
   if(!id)return;
@@ -480,7 +487,15 @@ async function saveCrawlBatch(report,config,autoContinue,{baseCheckpoint=state.r
   const storedReport=report.kind==='comparison'?{...report,baseline,current:batchReport}:batchReport;
   const db=await openHistoryDb(),updatedAt=scan.finishedAt||new Date().toISOString();
   const transitionBase=scan.scopeTransition?(await readJournalCheckpoint(db,checkpoint.sessionId,state.storageOptions))||baseCheckpoint:null;
-  const metadata=await storageTransaction(db,['crawlSessions','crawlBatches','crawlBatchMetadata',...CHECKPOINT_JOURNAL_STORES],'readwrite',(tx,controls)=>{
+  const staged=await stageCheckpointWrite(db,{checkpoint:scan.continuation,delta:scan.continuationDelta,baseCheckpoint},{...state.storageOptions,keyRange:IDBKeyRange,onProgress:progress=>{
+    state.storageOptions?.onProgress?.(progress);
+    if(state.running&&state.job?.state==='saving'){
+      const url=Number.isInteger(progress.processed)&&Number.isInteger(progress.total)?t('storagePreparingProgress',{n:number(progress.processed),total:number(progress.total)}):t('storagePreparingChunks',{n:number(progress.chunks||0)});
+      state.job={...state.job,progress:{...state.job.progress,url}};scheduleProgressRender();
+    }
+  }});
+  let metadata;
+  try{metadata=await storageTransaction(db,['crawlSessions','crawlBatches','crawlBatchMetadata',...CHECKPOINT_JOURNAL_STORES],'readwrite',(tx,controls)=>{
     const {setResult,guard}=controls,sessions=tx.objectStore('crawlSessions'),batches=tx.objectStore('crawlBatches'),batchMetadata=tx.objectStore('crawlBatchMetadata');
     const request=sessions.get(checkpoint.sessionId);
     request.onsuccess=guard(()=>{
@@ -500,14 +515,19 @@ async function saveCrawlBatch(report,config,autoContinue,{baseCheckpoint=state.r
       if(previous&&previous.metadataVersion!==1)for(const item of asArray(previous.batches))batchMetadata.put({sessionId:checkpoint.sessionId,...item});
       batchMetadata.add({sessionId:checkpoint.sessionId,...batchMeta});
       batches.add({sessionId:checkpoint.sessionId,batch:checkpoint.batch,createdAt:updatedAt,report:storedReport});
-      prepareCheckpointWrite(tx,controls,{checkpoint:scan.continuation,delta:scan.continuationDelta,baseCheckpoint,scopeTransition:scan.scopeTransition,transitionBase});
+      prepareCheckpointWrite(tx,controls,{checkpoint:scan.continuation,delta:scan.continuationDelta,baseCheckpoint,scopeTransition:scan.scopeTransition,transitionBase,staged});
       sessions.put(result);setResult(result);
     });
-  },state.storageOptions);
+  },state.storageOptions);}finally{await discardStagedCheckpointWrite(db,staged,{...state.storageOptions,keyRange:IDBKeyRange}).catch(()=>{});}
   // A successful save ends at the atomic commit. Rendering or loading earlier
   // reports must never turn a committed batch into a reported storage failure.
-  const recent=[metadata,...state.sessions.filter(item=>item.id!==metadata.id)].sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));state.historyHasMore=state.historyHasMore||recent.length>state.historyLimit;state.sessions=recent.slice(0,state.historyLimit);state.historyPersistent=true;state.checkpoint=checkpoint;state.lastSavedCheckpoint=checkpoint;
+  const recent=[metadata,...state.sessions.filter(item=>item.id!==metadata.id)].sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));state.historyHasMore=state.historyHasMore||recent.length>state.historyLimit;state.sessions=recent.slice(0,state.historyLimit);state.historyPersistent=true;state.checkpoint=progress;state.lastSavedCheckpoint=progress;
+  // The committed journal now owns the full ledger. Keep only the current
+  // report and its small totals in UI state, alongside the live crawler Sets.
+  if(state.report===report){state.report=storedReport;state.coverageModelCache=null;state.crawlModelCache=null;}
+  if(state.job?.report===report)state.job={...state.job,report:storedReport};
   if(state.runtimeProgress?.sessionId===checkpoint.sessionId||state.runtimeBaseCheckpoint?.sessionId===checkpoint.sessionId)state.runtimeBaseCheckpoint=null;
+  if(state.importedCheckpoint?.checkpoint?.sessionId===checkpoint.sessionId&&state.importedCheckpoint.checkpoint.batch<=checkpoint.batch)state.importedCheckpoint=null;
   if(state.pendingSave?.report===report)state.pendingSave=null;
   if(recoveryBase&&state.runtimeRecoveryBase===recoveryBase)state.runtimeRecoveryBase=null;
   rememberOpenedSession(checkpoint.sessionId);return metadata;
@@ -1852,7 +1872,9 @@ async function importReport(report,{label='',startedAt=Date.now()}={}){
   const candidates=new Map(bundle.batches.map(item=>[item.batch,item.report])),selected=progressOf(scan);
   if(selected&&!scan.evidenceOnly){const clean={...scan};if(scan.continuation)clean.crawlProgress=progressSummary(scan.continuation);delete clean.savedCrawl;delete clean.continuation;delete clean.continuationDelta;candidates.set(selected.batch,clean);}
   const db=await openHistoryDb(),savedCheckpoint=await readJournalCheckpoint(db,bundle.sessionId,state.storageOptions),savedSession=await completeSessionMetadata(await databaseGet('crawlSessions',bundle.sessionId));
-  await storageTransaction(db,['crawlSessions','crawlBatches','crawlBatchMetadata',...CHECKPOINT_JOURNAL_STORES],'readwrite',(tx,controls)=>{
+  const importedCheckpoint=validCheckpoint(bundle.checkpoint)&&(!savedCheckpoint||bundle.checkpoint.batch>savedCheckpoint.batch)?bundle.checkpoint:savedCheckpoint;
+  const staged=importedCheckpoint?await stageCheckpointWrite(db,{checkpoint:importedCheckpoint},{...state.storageOptions,keyRange:IDBKeyRange}):null;
+  try{await storageTransaction(db,['crawlSessions','crawlBatches','crawlBatchMetadata',...CHECKPOINT_JOURNAL_STORES],'readwrite',(tx,controls)=>{
     const {guard}=controls,sessions=tx.objectStore('crawlSessions'),batches=tx.objectStore('crawlBatches'),batchMetadata=tx.objectStore('crawlBatchMetadata'),request=sessions.get(bundle.sessionId);
     request.onsuccess=guard(()=>{
       const previous=request.result;assertSessionReadable(previous,bundle.sessionId);
@@ -1860,11 +1882,11 @@ async function importReport(report,{label='',startedAt=Date.now()}={}){
       const metadata=new Map(asArray(savedSession?.batches||previous?.batches).map(item=>[item.batch,item]));let waiting=candidates.size+1;
       const finish=()=>{
         if(--waiting)return;
-        const checkpoint=validCheckpoint(bundle.checkpoint)&&(!savedCheckpoint||bundle.checkpoint.batch>savedCheckpoint.batch)?bundle.checkpoint:savedCheckpoint;
+        const checkpoint=importedCheckpoint;
         const latestBatch=Math.max(bundle.latestBatch,previous?.latestBatch||0),latest=candidates.get(latestBatch),progress=checkpoint||progressOf(latest)||progressOf(scan),updatedAt=new Date().toISOString();
         const result={...previous,id:bundle.sessionId,startUrl:progress.startUrl||scan.startUrl,createdAt:previous?.createdAt||scan.startedAt||updatedAt,updatedAt,latestBatch,batches:[...metadata.values()].sort((a,b)=>a.batch-b.batch),counts:{...(progress.counts||previous?.counts||{})},unavailable:unavailablePageCount(progress)??0,nonHtml:progress.nonHtml??progress.processedOther?.filter(item=>item.state==='not-html').length??0,pendingSitemapCount:progress.pendingSitemaps?.length??progress.pendingSitemapCount??0,canContinue:hasRemaining(progress),discoveryComplete:progress.discoveryComplete,discoveryIssues:asArray(progress.discoveryIssues||previous?.discoveryIssues),inspection:progress.inspection,inspectionPolicy:progress.inspectionPolicy,...(progress.crawlRecovery||previous?.crawlRecovery?{crawlRecovery:progress.crawlRecovery||previous.crawlRecovery}:{}),config:{...(previous?.config||bundle.config||scan.config),inspectionMode:progress.inspectionPolicy?'diagnostic':'full'},autoContinue:bundle.autoContinue!==false};
         for(const item of metadata.values())batchMetadata.put({sessionId:bundle.sessionId,...item});
-        sessions.put(compactSessionMetadata(result));if(checkpoint)prepareCheckpointWrite(tx,controls,{checkpoint});
+        sessions.put(compactSessionMetadata(result));if(checkpoint)prepareCheckpointWrite(tx,controls,{checkpoint,staged});
       };
       for(const [batch,candidate] of candidates){
         const get=batches.get([bundle.sessionId,batch]);
@@ -1884,7 +1906,7 @@ async function importReport(report,{label='',startedAt=Date.now()}={}){
       }
       finish();
     });
-  },state.storageOptions);
+  },state.storageOptions);}finally{await discardStagedCheckpointWrite(db,staged,{...state.storageOptions,keyRange:IDBKeyRange}).catch(()=>{});}
   state.sessionFindings=null;await loadHistory();await openSession(bundle.sessionId);
 }
 async function portableJsonBlob({currentOnly=false,report=state.report}={}){
@@ -1987,20 +2009,25 @@ async function executeBatch(payload){
   state.jobId=null;state.job={state:'running',phase:'starting',progress:{}};renderProgress();
   if(state.mode==='hosted'){
     const controller=new AbortController();state.hostedController=controller;if(state.stopRequested)controller.abort();
-    const runner=await(hostedRunnerPromise??=import('./runner.js'));
-    if(!payload.baseline&&!state.crawlRuntime){
-      state.crawlRuntime=await runner.createHostedCrawlSession(payload.current,payload.continuation);
-      const session=state.crawlRuntime;state.runtimeExport=()=>runner.exportHostedCrawlCheckpoint(session);
-    }
     try{
-      // A resumed/imported checkpoint is normalized once into a new snapshot.
-      // Later automatic batches use deltas against that exact saved baseline.
-      const checkpointMode=state.crawlRuntime?!state.runtimeProgress&&payload.continuation?'full':'delta':undefined;
+      const runner=await(hostedRunnerPromise??=import('./runner.js'));
+      if(!payload.baseline&&!state.crawlRuntime){
+        state.crawlRuntime=await runner.createHostedCrawlSession(payload.current,payload.continuation,{signal:controller.signal,onProgress:progress=>{
+          state.job={state:'running',phase:'resuming',progress:{...progress,url:t('resumeUrlProgress',{n:number(progress.processed||0),total:number(progress.total||0)})}};scheduleProgressRender();
+        }});
+        const session=state.crawlRuntime;state.runtimeExport=()=>runner.exportHostedCrawlCheckpoint(session);
+        // The live session owns the normalized frontier. Its input is needed
+        // only until the first atomic save establishes/matches the journal.
+        payload.continuation=null;
+      }
+      // Normal resume writes only its changes. The crawler itself requests a
+      // full snapshot when normalization actually changes an imported ledger.
+      const checkpointMode=state.crawlRuntime?!state.runtimeProgress&&state.runtimeRecoveryBase?'full':'delta':undefined;
       const report=await runner.runHostedCheck(state.crawlRuntime?{...payload,continuation:null}:payload,{signal:controller.signal,session:state.crawlRuntime||undefined,checkpointMode,onProgress:progress=>{state.job={state:'running',phase:progress.phase,progress};scheduleProgressRender();}});
-      state.runtimeProgress=progressOf(scanOf(report));return {report,cancelled:controller.signal.aborted,jobId:null};
+      const progress=progressOf(scanOf(report));state.runtimeProgress=progress?progressSummary(progress):null;return {report,cancelled:controller.signal.aborted,jobId:null};
     }finally{state.hostedController=null;}
   }
-  const job=await apiRequest('jobs',{method:'POST',headers:{'Content-Type':'application/json','X-PageGate-Token':state.token},body:JSON.stringify(payload.baseline?payload:{...payload,checkpointMode:'delta'})});
+  const job=await apiRequest('jobs',{method:'POST',headers:{'Content-Type':'application/json','X-PageGate-Token':state.token},body:JSON.stringify(payload.baseline?payload:{...payload,checkpointMode:!state.runtimeProgress&&state.runtimeRecoveryBase?'full':'delta'})});
   if(!job.id)throw new Error(t('requestFailed',{status:'invalid job'}));state.jobId=job.id;
   if(state.stopRequested)await apiRequest(`jobs/${encodeURIComponent(job.id)}/cancel`,{method:'POST',headers:{'Content-Type':'application/json','X-PageGate-Token':state.token},body:'{}'});
   let failures=0;
@@ -2008,27 +2035,36 @@ async function executeBatch(payload){
     try{
       const result=await apiRequest(`jobs/${encodeURIComponent(job.id)}`);failures=0;state.job=result;renderProgress();
       if(['done','cancelled','error'].includes(result.state)){
-        if(!result.report)throw new Error(result.error||t('runFailed'));
-        if(result.crawlSession){state.runtimeProgress=progressOf(scanOf(result.report));state.runtimeExport=async()=>scanOf(await apiRequest(`jobs/${encodeURIComponent(job.id)}/export?format=json`))?.continuation;}
+        if(!result.report){
+          if(result.state==='cancelled')throw resumeAbortError();
+          throw Object.assign(new Error(result.error||t('runFailed')),{code:'PAGEGATE_JOB_TERMINAL'});
+        }
+        if(result.crawlSession){const progress=progressOf(scanOf(result.report));state.runtimeProgress=progress?progressSummary(progress):null;state.runtimeExport=async()=>scanOf(await apiRequest(`jobs/${encodeURIComponent(job.id)}/export?format=json`))?.continuation;}
         return {report:result.report,cancelled:result.state==='cancelled',jobId:job.id,error:result.error,crawlSession:result.crawlSession};
       }
-    }catch(error){if(++failures>=3)throw error;}
+    }catch(error){if(error.name==='AbortError'||error.code==='PAGEGATE_JOB_TERMINAL'||++failures>=3)throw error;}
     await new Promise(resolve=>setTimeout(resolve,800));
   }
   throw new Error(t('runFailed'));
 }
-async function beginScan(initialPayload,automatic){
-  if(state.running){notify(t('scanInProgress'),true);return;}
+async function beginScan(initialPayload,automatic,{preparation=null}={}){
+  const ownsPreparation=()=>preparation&&state.resumePreparation===preparation;
+  if(state.running&&!ownsPreparation()){notify(t('scanInProgress'),true);return;}
+  const checkPreparation=()=>{if(preparation?.controller.signal.aborted)throw resumeAbortError();};
+  checkPreparation();
   initialPayload={...initialPayload,current:{...initialPayload.current,inspectionMode:'full'}};
   if(state.pendingSave)await persistPendingSave();
   if(initialPayload.continuation)await availableSession(initialPayload.continuation.sessionId);
-  if(state.running){notify(t('scanInProgress'),true);return;}
+  checkPreparation();
+  if(state.running&&!ownsPreparation()){notify(t('scanInProgress'),true);return;}
+  if(ownsPreparation())state.resumePreparation=null;
   state.running=true;state.cancelling=false;state.stopRequested=false;state.autoRun=!!automatic;state.persistenceError=false;state.pauseReason='';state.pauseSessionId=initialPayload.continuation?.sessionId||null;state.activeConfig={...initialPayload.current};state.checkpoint=initialPayload.continuation||null;state.lastSavedCheckpoint=initialPayload.continuation||null;
   state.crawlRuntime=null;state.runtimeExport=null;state.runtimeProgress=null;state.runtimeBaseCheckpoint=initialPayload.continuation||null;
   state.runtimeRecoveryBase=null;state.crawlRecoveryController=null;
   state.findingsGeneration++;state.sessionFindings=null;state.coverageCheckpoint=null;state.coverageModelCache=null;state.crawlModelCache=null;state.pendingCheckpoint=null;
   $('#current-url').value=initialPayload.current.startUrl;$('#checkpoint-import-panel').hidden=true;setScanControls(true);renderHistory();setView('scan');
   let payload=initialPayload,lastSignature=checkpointSignature(payload.continuation),finished=false;
+  initialPayload=null;
   try{
     if(needsLegacyRecovery(payload.continuation)){
       const id=payload.continuation.sessionId,before=await availableSession(id),controller=new AbortController();state.crawlRecoveryController=controller;
@@ -2097,8 +2133,8 @@ async function beginScan(initialPayload,automatic){
     }
     notify(state.persistenceError?t('storageStop'):state.pauseReason||t('scanDone'),state.persistenceError||!finished&&!state.stopRequested);
   }catch(error){
-    const cancelled=error.name==='AbortError'&&state.stopRequested;
-    state.pauseReason=cancelled?t(state.job?.phase==='restoring-inspection'?'inspectionRestoreCancelled':'crawlRecoveryCancelled'):error.code==='PAGEGATE_CRAWL_CONFLICT'?t('crawlRecoveryChanged'):error.message||t('runFailed');state.job={...state.job,state:cancelled?'cancelled':'error',error:cancelled?undefined:state.pauseReason};
+    const cancelled=error.name==='AbortError'&&(state.stopRequested||state.job?.state==='cancelled');
+    state.pauseReason=cancelled?t(state.job?.phase==='restoring-inspection'?'inspectionRestoreCancelled':state.job?.phase==='recovering'?'crawlRecoveryCancelled':'resumeCancelled'):error.code==='PAGEGATE_CRAWL_CONFLICT'?t('crawlRecoveryChanged'):error.message||t('runFailed');state.job={...state.job,state:cancelled?'cancelled':'error',error:cancelled?undefined:state.pauseReason};
     if(cancelled)notify(state.pauseReason);else showInlineError('#scan-error',state.pauseReason);
   }
   finally{
@@ -2115,23 +2151,28 @@ async function retryCurrentSave(){
   catch(error){state.persistenceError=true;state.pauseReason=storageFailureMessage(error);notify(state.pauseReason,true);}
   finally{state.running=false;state.cancelling=false;state.job={...state.job,state:'paused'};setScanControls(false);renderHistory();renderProgress();renderReport();}
 }
-async function latestCheckpoint(sessionId,fallback=null){
+async function latestCheckpoint(sessionId,fallback=null,options={}){
+  const storageOptions={...state.storageOptions,...options};
+  const checkCancelled=()=>{if(options.signal?.aborted)throw resumeAbortError();};
+  checkCancelled();
   assertSessionReadable(null,sessionId);
   let saved;
   try{
-    const db=await openHistoryDb();assertSessionReadable(await readCrawlRecord(db,'crawlSessions',sessionId,state.storageOptions),sessionId);
-    const head=await readCheckpointHead(db,sessionId,state.storageOptions);
+    const db=await openHistoryDb();assertSessionReadable(await readCrawlRecord(db,'crawlSessions',sessionId,storageOptions),sessionId);
+    const head=await readCheckpointHead(db,sessionId,storageOptions);
     // During a live run the full identity set already exists in the crawler.
     // Materialize it only here, when results/resume/export explicitly need it.
-    if(state.runtimeProgress?.sessionId===sessionId&&state.runtimeExport&&state.runtimeProgress.batch>=(head?.batch||0)&&state.runtimeProgress.batch>=(fallback?.batch||0)){
-      try{const current=await state.runtimeExport();assertSessionReadable(null,sessionId);if(validCheckpoint(current))return {...current,canContinue:hasRemaining(current)};}catch(error){if(error.code==='PAGEGATE_SESSION_DELETED'||error.code==='PAGEGATE_HISTORY_DELETING')throw error;}
+    if(state.runtimeProgress?.sessionId===sessionId&&state.runtimeExport&&state.runtimeProgress.batch>=(head?.batch||0)&&state.runtimeProgress.batch>=(fallback?.batch||0)&&(!options.preferSaved||state.runtimeProgress.batch>(head?.batch||0))){
+      try{const current=await state.runtimeExport();checkCancelled();assertSessionReadable(null,sessionId);if(validCheckpoint(current))return {...current,canContinue:hasRemaining(current)};}catch(error){if(error.name==='AbortError'||error.code==='PAGEGATE_SESSION_DELETED'||error.code==='PAGEGATE_HISTORY_DELETING')throw error;}
     }
-    saved=await readJournalCheckpoint(db,sessionId,state.storageOptions);
+    saved=await readJournalCheckpoint(db,sessionId,storageOptions);
   }catch(error){
-    if(error.code==='PAGEGATE_SESSION_DELETED'||error.code==='PAGEGATE_HISTORY_DELETING')throw error;
+    if(error.name==='AbortError'||error.code==='PAGEGATE_SESSION_DELETED'||error.code==='PAGEGATE_HISTORY_DELETING')throw error;
+    checkCancelled();
     if(state.runtimeProgress?.sessionId===sessionId&&state.runtimeExport){try{const current=await state.runtimeExport();if(validCheckpoint(current))fallback=current;}catch{}}
     if(!validCheckpoint(fallback))throw new Error(t('resumeUnavailable'));
   }
+  checkCancelled();
   assertSessionReadable(null,sessionId);
   const chosen=validCheckpoint(fallback)&&fallback.sessionId===sessionId&&(!validCheckpoint(saved)||fallback.batch>saved.batch)?fallback:saved;
   if(!validCheckpoint(chosen))throw new Error(t('resumeUnavailable'));
@@ -2143,29 +2184,69 @@ function restoreScanForm(config){
   $('#check-external').checked=!!config.checkExternal;$('#allow-private').checked=state.mode==='local'&&!!config.allowPrivate;$('#respect-robots').checked=config.respectRobots!==false;$('#discover-sitemaps').checked=config.discoverSitemaps!==false;$('#critical-links').value=Array.isArray(config.criticalLinks)?JSON.stringify(config.criticalLinks):'';
   state.forcedBaseline=null;selectScanPreset('custom');updateBaselineControl();
 }
+function resumeAbortError(){return Object.assign(new Error(t('resumeCancelled')),{name:'AbortError'});}
 async function resumeSession(sessionId){
-  if(state.running){notify(t('scanInProgress'),true);return;}
-  await persistPendingSave();
-  const current=currentScan(),currentProgress=progressOf(current),fallback=current?.continuation?.sessionId===sessionId?current.continuation:state.importedCheckpoint?.checkpoint?.sessionId===sessionId?state.importedCheckpoint.checkpoint:null;
-  let metadata;try{metadata=await availableSession(sessionId);}catch(error){if(error.code==='PAGEGATE_SESSION_DELETED'||error.code==='PAGEGATE_HISTORY_DELETING')throw error;}
-  const checkpoint=await latestCheckpoint(sessionId,fallback);
-  if(!canResumeSaved(checkpoint)&&!(usesRetiredInspection(checkpoint)&&(checkpoint.omitted?.length||checkpoint.linkOnlyChecked?.length||checkpoint.checkedResources?.length))){notify(t(checkpoint.discoveryComplete?'scanDone':legacyUrlLossStatus(checkpoint)==='present'||checkpoint.crawlRecovery?'crawlLossStop':'resumeNothingRemaining'),!checkpoint.discoveryComplete);return;}
-  if(state.mode==='static'){
-    state.resumeConnectionSession=sessionId;
-    await detectLocalMode();
-    if(state.mode==='static'){renderConnectionNotice();notify(t(state.connectionState==='viewer'?'resumeViewerHint':'connectionRetryHint'),true);return;}
+  if(state.running||state.resumePreparation){notify(t('scanInProgress'),true);return;}
+  // Claim the operation before its first await. Restoring a large journal is
+  // part of the run: another click cannot launch a second copy of the queue.
+  const preparation={sessionId,controller:new AbortController()};state.resumePreparation=preparation;
+  const signal=preparation.controller.signal,checkCancelled=()=>{if(signal.aborted)throw resumeAbortError();};
+  const options={...state.storageOptions,signal};
+  state.running=true;state.cancelling=false;state.stopRequested=false;state.pauseReason='';state.pauseSessionId=sessionId;state.checkpoint=null;
+  state.findingsGeneration++;cancelImprovements();
+  state.coverageCheckpoint=null;state.coverageModelCache=null;state.crawlModelCache=null;state.pendingCheckpoint=null;state.crawlFocusedRow=null;
+  if(state.report){reportGroupCache.delete(state.report);comparisonGroupCache.delete(state.report);}
+  state.jobId=null;state.job={state:'running',phase:'resuming',progress:{}};
+  setScanControls(true);renderHistory();setView('scan');renderProgress();
+  try{
+    await new Promise(resolve=>setTimeout(resolve,0));checkCancelled();
+    // A result already fetched must be committed before any queue is resumed.
+    // Stop waits for that atomic save, then cancels the preparation.
+    if(state.pendingSave){state.job={...state.job,state:'saving',report:state.pendingSave.report};renderProgress();await persistPendingSave();checkCancelled();state.job={state:'running',phase:'resuming',progress:{}};renderProgress();}
+    let current=currentScan(),currentProgress=progressOf(current),fallback=current?.continuation?.sessionId===sessionId?current.continuation:state.importedCheckpoint?.checkpoint?.sessionId===sessionId?state.importedCheckpoint.checkpoint:null;
+    let metadata;try{metadata=await availableSession(sessionId,options);}catch(error){if(error.name==='AbortError'||error.code==='PAGEGATE_SESSION_DELETED'||error.code==='PAGEGATE_HISTORY_DELETING')throw error;}
+    if(metadata?.id===sessionId&&state.runtimeProgress?.sessionId===sessionId&&metadata.latestBatch>=state.runtimeProgress.batch){
+      // The atomic session record proves this live frontier was committed.
+      // Release it before rebuilding the saved queue, avoiding two live Sets.
+      state.crawlRuntime=null;state.runtimeExport=null;state.runtimeProgress=null;state.runtimeBaseCheckpoint=null;
+    }
+    let checkpoint=await latestCheckpoint(sessionId,fallback,{...options,preferSaved:true,onProgress:progress=>{
+      const url=Number.isInteger(progress.processed)&&Number.isInteger(progress.total)?t('resumeUrlProgress',{n:number(progress.processed),total:number(progress.total)}):Number.isInteger(progress.chunks)&&progress.totalChunks>0?t('resumeReadingProgress',{percent:number(Math.floor(100*progress.chunks/progress.totalChunks))}):Number.isInteger(progress.batch)&&Number.isInteger(progress.latestBatch)?t('resumeJournalProgress',{n:number(progress.batch),total:number(progress.latestBatch)}):t('resumePreparing');
+      state.job={state:'running',phase:'resuming',progress:{...progress,url}};scheduleProgressRender();
+    }});checkCancelled();
+    if(!canResumeSaved(checkpoint)&&!(usesRetiredInspection(checkpoint)&&(checkpoint.omitted?.length||checkpoint.linkOnlyChecked?.length||checkpoint.checkedResources?.length))){notify(t(checkpoint.discoveryComplete?'scanDone':legacyUrlLossStatus(checkpoint)==='present'||checkpoint.crawlRecovery?'crawlLossStop':'resumeNothingRemaining'),!checkpoint.discoveryComplete);return;}
+    if(state.mode==='static'){
+      state.resumeConnectionSession=sessionId;
+      await detectLocalMode();checkCancelled();
+      if(state.mode==='static'){renderConnectionNotice();notify(t(state.connectionState==='viewer'?'resumeViewerHint':'connectionRetryHint'),true);return;}
+    }
+    state.resumeConnectionSession=null;renderConnectionNotice();
+    const config={...(metadata?.config||(currentProgress?.sessionId===sessionId?current.config:state.importedCheckpoint?.checkpoint?.sessionId===sessionId?state.importedCheckpoint.current:{})),startUrl:checkpoint.startUrl,basePath:checkpoint.basePath,inspectionMode:'full'};restoreScanForm(config);
+    const automatic=metadata?.autoContinue??true;$('#auto-continue').checked=automatic;updateScanBudget();
+    let payload=readScanConfig();payload.baseline=null;payload.continuation=checkpoint;
+    // An imported full report is saved first, before consuming its queue.
+    if(hasBatchCheckpoint(current)&&currentProgress?.sessionId===sessionId&&(!metadata||currentProgress.batch>metadata.latestBatch)){
+      state.job={...state.job,state:'saving',report:state.report};renderProgress();
+      await saveCrawlBatch(state.report,current.config||metadata?.config||{...payload.current,inspectionMode:checkpoint.inspectionPolicy?'diagnostic':'full'},automatic);checkCancelled();
+    }
+    current=null;currentProgress=null;fallback=null;checkpoint=null;
+    const running=beginScan(payload,automatic,{preparation});payload=null;await running;
+  }catch(error){
+    if(error.name==='AbortError'&&signal.aborted){state.pauseReason=t('resumeCancelled');notify(state.pauseReason);return;}
+    if(state.resumePreparation===preparation)state.job={state:'error',error:error.message||t('resumeUnavailable'),phase:'resuming',progress:{}};
+    throw error;
+  }finally{
+    if(state.resumePreparation===preparation){
+      state.resumePreparation=null;state.running=false;state.cancelling=false;
+      if(state.job?.state!=='error')state.job={...state.job,state:signal.aborted?'cancelled':'paused'};
+      setScanControls(false);renderHistory();renderProgress();
+    }
   }
-  state.resumeConnectionSession=null;renderConnectionNotice();
-  const config={...(metadata?.config||(currentProgress?.sessionId===sessionId?current.config:state.importedCheckpoint?.checkpoint?.sessionId===sessionId?state.importedCheckpoint.current:{})),startUrl:checkpoint.startUrl,basePath:checkpoint.basePath,inspectionMode:'full'};restoreScanForm(config);
-  const automatic=metadata?.autoContinue??true;$('#auto-continue').checked=automatic;updateScanBudget();
-  const payload=readScanConfig();payload.baseline=null;payload.continuation=checkpoint;
-  // An imported full report is saved first, before consuming its queue.
-  if(hasBatchCheckpoint(current)&&currentProgress?.sessionId===sessionId&&(!metadata||currentProgress.batch>metadata.latestBatch))await saveCrawlBatch(state.report,current.config||metadata?.config||{...payload.current,inspectionMode:checkpoint.inspectionPolicy?'diagnostic':'full'},automatic);
-  await beginScan(payload,automatic);
 }
 async function cancelScan(){
   if(!state.running||state.cancelling)return;
   state.stopRequested=true;state.cancelling=true;renderProgress();
+  if(state.resumePreparation){state.resumePreparation.controller.abort();return;}
   if(state.crawlRecoveryController){state.crawlRecoveryController.abort();return;}
   if(state.job?.state==='saving')return;
   if(state.mode==='hosted'){state.hostedController?.abort();return;}
@@ -2188,14 +2269,14 @@ function renderProgress(){
   $('#scan-form').setAttribute('aria-busy',String(state.running));
   const panel=$('#progress-panel');if(!state.job||!state.running&&['done','cancelled','paused'].includes(state.job.state)){panel.hidden=true;return;}panel.hidden=false;
   const job=state.job,p=job.progress||{},phase=job.phase||p.phase,stage=p.stage||(!['baseline','current'].includes(p.phase)?p.phase:'');
-  const inspection=p.inspection||state.checkpoint?.inspection;
-  const progressUrl=p.url||scanOf(job.report)?.startUrl||(state.running?t('waitingPage'):'');
-  const title=job.state==='saving'?t('batchSaving'):job.state==='done'?t('scanDone'):job.state==='cancelled'?t('scanCancelled'):job.state==='error'?t('scanFailed'):job.state==='paused'?t('coverageIncomplete'):phase==='restoring-inspection'?t('inspectionRestoreWorking'):phase==='recovering'?t('crawlRecoveryWorking'):phase==='baseline'?t('scanBaseline'):phase==='starting'?t('scanStarting'):stage==='discovering'?t('discoveryWorking'):t('scanCurrent');
+  const resuming=phase==='resuming'||stage==='resuming',inspection=p.inspection||state.checkpoint?.inspection;
+  const progressUrl=p.url||(resuming&&Number.isInteger(p.processed)&&Number.isInteger(p.total)?t('resumeUrlProgress',{n:number(p.processed),total:number(p.total)}):'')||scanOf(job.report)?.startUrl||(state.running?t('waitingPage'):'');
+  const title=job.state==='saving'?t('batchSaving'):job.state==='done'?t('scanDone'):job.state==='cancelled'?t('scanCancelled'):job.state==='error'?t('scanFailed'):job.state==='paused'?t('coverageIncomplete'):resuming?t('resumePreparing'):phase==='restoring-inspection'?t('inspectionRestoreWorking'):phase==='recovering'?t('crawlRecoveryWorking'):phase==='baseline'?t('scanBaseline'):phase==='starting'?t('scanStarting'):stage==='discovering'?t('discoveryWorking'):t('scanCurrent');
   const count=value=>Number.isInteger(value)&&value>=0?number(value):'—';
   const key=JSON.stringify([state.lang,state.running,state.cancelling,state.stopRequested,job.state,title,stage==='discovering',!!job.report,!!state.checkpoint,!!inspection,job.error]);
   if(progressPanelKey!==key){
     progressPanelKey=key;
-    panel.innerHTML=`<div class="progress-heading">${state.running?'<span class="spinner"></span>':`<span class="pill ${job.state==='error'?'error':['cancelled','paused'].includes(job.state)?'warning':'success'}">${icon(job.state==='error'?'alert':['cancelled','paused'].includes(job.state)?'clock':'check')}</span>`}<div><h2>${escapeHtml(title)}</h2><p>${escapeHtml(phase==='restoring-inspection'&&job.state==='running'?t('inspectionRestoreHint'):phase==='recovering'&&job.state==='running'?t('crawlRecoveryHint'):job.state==='saving'?t(state.stopRequested?'stoppingSaveHint':'savingHint'):job.state==='cancelled'?t('cancelledHint'):job.state==='done'?t('scanDone'):t('progressScopeHint'))}</p></div>${state.running?`<button class="button danger small" type="button" data-cancel ${state.cancelling?'disabled':''}>${icon('stop')}${escapeHtml(t(state.cancelling?'cancelling':'cancelCheck'))}</button>`:job.report?`<button class="button secondary small" type="button" data-view="report">${escapeHtml(t('viewResults'))}</button>`:''}</div><div class="progress-stats discovery-progress-stats"><div><strong id="progress-discovered">${count(p.discoveredPages)}</strong><span>${escapeHtml(t('progressDiscovered'))}</span></div><div><strong id="progress-audited">${count(p.auditedPages)}</strong><span>${escapeHtml(t('progressAudited'))}</span></div><div><strong id="progress-requests">${count(p.checksPerformed)}</strong><span>${escapeHtml(t('progressRequests'))}</span></div></div>${state.running?`<div class="discovery-progress-stage"><span>${icon(stage==='discovering'?'search':'file')}${escapeHtml(t(stage==='discovering'?'discoveryStage':'auditStage'))}</span><span>${escapeHtml(t('progressSitemaps'))}: <b id="progress-sitemaps">${count(p.sitemapsRead)}</b></span></div>`:''}<div class="progress-url" id="progress-url"></div>${job.error?`<p class="progress-note">${escapeHtml(job.error)}</p>`:''}${state.running&&state.checkpoint?'<p class="progress-note" id="progress-cumulative"></p>':''}${inspection?'<p class="progress-note" id="progress-inspection"></p>':''}${state.running?'<div class="progress-indicator"></div>':''}`;
+    panel.innerHTML=`<div class="progress-heading">${state.running?'<span class="spinner"></span>':`<span class="pill ${job.state==='error'?'error':['cancelled','paused'].includes(job.state)?'warning':'success'}">${icon(job.state==='error'?'alert':['cancelled','paused'].includes(job.state)?'clock':'check')}</span>`}<div><h2>${escapeHtml(title)}</h2><p>${escapeHtml(resuming&&job.state==='running'?t('resumePreparingHint'):phase==='restoring-inspection'&&job.state==='running'?t('inspectionRestoreHint'):phase==='recovering'&&job.state==='running'?t('crawlRecoveryHint'):job.state==='saving'?t(state.stopRequested?'stoppingSaveHint':'savingHint'):job.state==='cancelled'?t('cancelledHint'):job.state==='done'?t('scanDone'):t('progressScopeHint'))}</p></div>${state.running?`<button class="button danger small" type="button" data-cancel ${state.cancelling?'disabled':''}>${icon('stop')}${escapeHtml(t(state.cancelling?'cancelling':'cancelCheck'))}</button>`:job.report?`<button class="button secondary small" type="button" data-view="report">${escapeHtml(t('viewResults'))}</button>`:''}</div><div class="progress-stats discovery-progress-stats" ${resuming?'hidden':''}><div><strong id="progress-discovered">${count(p.discoveredPages)}</strong><span>${escapeHtml(t('progressDiscovered'))}</span></div><div><strong id="progress-audited">${count(p.auditedPages)}</strong><span>${escapeHtml(t('progressAudited'))}</span></div><div><strong id="progress-requests">${count(p.checksPerformed)}</strong><span>${escapeHtml(t('progressRequests'))}</span></div></div>${state.running&&!resuming?`<div class="discovery-progress-stage"><span>${icon(stage==='discovering'?'search':'file')}${escapeHtml(t(stage==='discovering'?'discoveryStage':'auditStage'))}</span><span>${escapeHtml(t('progressSitemaps'))}: <b id="progress-sitemaps">${count(p.sitemapsRead)}</b></span></div>`:''}<div class="progress-url" id="progress-url"></div>${job.error?`<p class="progress-note">${escapeHtml(job.error)}</p>`:''}${state.running&&state.checkpoint?'<p class="progress-note" id="progress-cumulative"></p>':''}${inspection?'<p class="progress-note" id="progress-inspection"></p>':''}${state.running?'<div class="progress-indicator"></div>':''}`;
   }
   const text=(id,value)=>{const node=$(id);if(node&&node.textContent!==value)node.textContent=value;};
   text('#progress-discovered',count(p.discoveredPages));text('#progress-audited',count(p.auditedPages));text('#progress-requests',count(p.checksPerformed));text('#progress-sitemaps',count(p.sitemapsRead));
@@ -2406,7 +2487,7 @@ async function detectLocalMode(){
         if(response.ok&&response.headers.get('content-type')?.includes('application/json')){
           const result=await response.json();
           if(result.mode==='hosted'||result.mode==='local'&&typeof result.token==='string'){
-            state.mode=result.mode;state.token=result.token||null;$('#version-label').textContent=result.version||'0.6.14';
+            state.mode=result.mode;state.token=result.token||null;$('#version-label').textContent=result.version||'0.6.15';
             for(const [key,id] of [['maxPages','max-pages'],['maxChecks','max-checks']]){const limit=result.limits?.[key];if(Number.isInteger(limit)&&limit>0){$(`#${id}`).max=String(limit);$(`#${id}`).value=String(Math.min(Number($(`#${id}`).value),limit));}}
             connected=true;break;
           }

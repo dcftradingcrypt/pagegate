@@ -27,6 +27,8 @@ Scans run on your computer and send requests to the websites you choose. Results
 
 ## One URL starts a site crawl
 
+**v0.6.15 fixes memory failures when saving and resuming large crawls.** Normal resumes append checkpoint changes; necessary full snapshots use small storage records with an atomic publication step. Resume preparation shows progress and can be cancelled without overwriting saved results. [Cause, storage guarantees, and verification](docs/large-crawl-recovery.md).
+
 ![PageGate site discovery and audit coverage](docs/screenshot-crawl-en.jpg)
 
 The app discovers same-site URLs from served HTML, `Sitemap:` declarations in `robots.txt`, and sitemap indexes, with `/sitemap.xml` as a fallback. **Version 0.6.14 removes the representative sampling introduced in 0.6.13.** Technical SEO needs evidence for each distinct HTML URL, including access rules, indexing directives, canonical declarations and internal links. URL formats, page numbers, languages and query strings do not justify skipping those checks. Duplicate requests and unnecessary file/error-body reads are avoided instead. Earlier omitted URLs can be restored without repeating completed HTML inspections or deleting findings. [What is inspected, safe optimizations, and recovery](docs/inspection-modes.md).

@@ -41,7 +41,7 @@ export async function buildHostedAssets() {
   assets[runnerName] = assets['/runner.js'];
   assets['/app.js'].body = assets['/app.js'].body.replaceAll("'./runner.js'", `'./${runnerName.slice(1)}'`).replaceAll('"./runner.js"', `"./${runnerName.slice(1)}"`);
   const sharedVersions = new Map();
-  for (const name of ['inspection-plan.js', 'inspection-recovery.js', 'coverage-diagnosis.js', 'crawl-details.js', 'session-store.js', 'crawl-recovery.js', 'crawl-integrity.js', 'checkpoint-journal.js', 'crawl-recovery-store.js', 'session-findings.js', 'ai-findings-export.js', 'history-identity.js']) {
+  for (const name of ['inspection-plan.js', 'inspection-recovery.js', 'coverage-diagnosis.js', 'crawl-details.js', 'session-store.js', 'crawl-recovery.js', 'crawl-integrity.js', 'checkpoint-chunks.js', 'checkpoint-journal.js', 'crawl-recovery-store.js', 'session-findings.js', 'ai-findings-export.js', 'history-identity.js']) {
     for (const [dependency, versioned] of sharedVersions) assets[`/${name}`].body = assets[`/${name}`].body.replaceAll(`'./${dependency}'`, `'./${versioned}'`).replaceAll(`"./${dependency}"`, `"./${versioned}"`);
     const versioned = `${path.basename(name, '.js')}.${digest(assets[`/${name}`].body)}.js`;
     assets[`/${versioned}`] = assets[`/${name}`];

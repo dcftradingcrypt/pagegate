@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { runCheck } from './run.mjs';
-import { createCrawlSession, exportCrawlCheckpoint, getCrawlSessionProgress } from './crawler.mjs';
+import { createCrawlSessionAsync, exportCrawlCheckpoint, getCrawlSessionProgress } from './crawler.mjs';
 import { validateConfig } from './config.mjs';
 import { SCAN_LIMITS } from './limits.mjs';
 import { validateReport, renderHtml, renderMarkdown, VERSION } from './report.mjs';
@@ -58,8 +58,9 @@ export async function startServer({port=4390,host='127.0.0.1',portFallback=false
               if(crawl.busy||requested.batch!==crawl.batch) return send(409,{error:'The crawl session has already advanced or is still running. Use the latest completed batch.'});
               if(configKey(current)!==crawl.configKey||(current.basePath!==undefined&&normalizedScope(current.basePath,current.startUrl)!==crawl.basePath)) return send(409,{error:'The crawl configuration or scope changed. Resume from a saved checkpoint with the intended settings.'});
             } else {
-              const runtime=createCrawlSession(current,body.continuation??null), progress=getCrawlSessionProgress(runtime);
-              crawl={id:randomBytes(16).toString('hex'),runtime,configKey:configKey(current),basePath:progress.basePath,batch:progress.batch,busy:false};
+              // Reserve the job before restoring a large saved frontier. The
+              // restore yields and can be cancelled through the same job API.
+              crawl={id:randomBytes(16).toString('hex'),runtime:null,configKey:configKey(current),basePath:current.basePath??body.continuation?.basePath??'/',batch:body.continuation?.batch??0,busy:false};
               while(crawlSessions.size>=MAX_CRAWL_SESSIONS) crawlSessions.delete(crawlSessions.keys().next().value);
             }
             // Map order tracks recent use, including a resumed existing crawl.
@@ -72,7 +73,24 @@ export async function startServer({port=4390,host='127.0.0.1',portFallback=false
           const job={id,state:'running',phase:baseline?'baseline':'current',progress:{},report:null,error:null,controller};jobs.set(id,job);
           if(crawl) job.crawlSession={id:crawl.id,batch:crawl.batch};
           send(202,{id,...(crawl?{crawlSession:job.crawlSession}:{})});
-          runCheck({current,baseline,continuation:crawl?null:body.continuation??null},{signal:controller.signal,...(crawl?{session:crawl.runtime,checkpointMode:body.continuation?'full':'delta'}:{}),onProgress:event=>{job.phase=event.phase;job.progress=event;}}).then(report=>{
+          const onProgress=event=>{job.phase=event.phase;job.progress=event;};
+          const execute=async()=>{
+            let session=crawl?.runtime??null;
+            if(!baseline&&((crawl&&!session)||body.continuation)) {
+              job.phase='preparing';job.progress={phase:'preparing'};
+              session=await createCrawlSessionAsync(current,body.continuation??null,{signal:controller.signal,onProgress});
+              if(crawl) {
+                const progress=getCrawlSessionProgress(session);
+                crawl.runtime=session;crawl.basePath=progress.basePath;crawl.batch=progress.batch;
+                job.crawlSession={id:crawl.id,batch:crawl.batch};
+              }
+              // The private runtime now owns the restored collections. Do not
+              // retain the input arrays for the lifetime of every saved job.
+              body.continuation=null;
+            }
+            return runCheck({current,baseline,continuation:session?null:body.continuation??null},{signal:controller.signal,...(session?{session,checkpointMode:crawl?'delta':body.checkpointMode??'full'}:{}),onProgress});
+          };
+          execute().then(report=>{
             if(crawl) {
               const progress=getCrawlSessionProgress(crawl.runtime);
               crawl.batch=progress.batch;crawl.basePath=progress.basePath;crawl.busy=false;

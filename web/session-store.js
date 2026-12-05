@@ -4,7 +4,7 @@
 export const STORAGE_TIMEOUT_MS = 30_000;
 // A version boundary also closes older tabs whose writers do not understand
 // deleted-session tombstones. They must reload before saving again.
-export const HISTORY_DATABASE_VERSION = 4;
+export const HISTORY_DATABASE_VERSION = 5;
 
 function storageError(code, message) {
   const error = new Error(message);
@@ -48,7 +48,11 @@ export function openCrawlDatabase(factory, { timeoutMs = STORAGE_TIMEOUT_MS, blo
             const store = db.createObjectStore('crawlSessions', { keyPath: 'id' });
             store.createIndex('updatedAt', 'updatedAt');
           }
-          if (!db.objectStoreNames.contains('crawlCheckpoints')) db.createObjectStore('crawlCheckpoints', { keyPath: 'id' });
+          const checkpoints = db.objectStoreNames.contains('crawlCheckpoints')
+            ? request.transaction.objectStore('crawlCheckpoints') : db.createObjectStore('crawlCheckpoints', { keyPath: 'id' });
+          // The index exposes only the old checkpoint's batch number, avoiding
+          // a full legacy URL clone just to compare it with a modern journal.
+          if (!checkpoints.indexNames.contains('checkpointBatch')) checkpoints.createIndex('checkpointBatch', ['id', 'checkpoint.batch']);
           if (!db.objectStoreNames.contains('crawlBatches')) db.createObjectStore('crawlBatches', { keyPath: ['sessionId', 'batch'] });
           // Add journal stores without copying, rewriting or deleting legacy
           // checkpoints/reports during the upgrade transaction. Old progress
@@ -56,6 +60,10 @@ export function openCrawlDatabase(factory, { timeoutMs = STORAGE_TIMEOUT_MS, blo
           if (!db.objectStoreNames.contains('crawlCheckpointHeads')) db.createObjectStore('crawlCheckpointHeads', { keyPath: 'id' });
           if (!db.objectStoreNames.contains('crawlCheckpointBases')) db.createObjectStore('crawlCheckpointBases', { keyPath: ['sessionId', 'batch'] });
           if (!db.objectStoreNames.contains('crawlCheckpointDeltas')) db.createObjectStore('crawlCheckpointDeltas', { keyPath: ['sessionId', 'batch'] });
+          if (!db.objectStoreNames.contains('crawlCheckpointChunks')) db.createObjectStore('crawlCheckpointChunks', { keyPath: ['sessionId', 'batch', 'id', 'index'] });
+          const stages = db.objectStoreNames.contains('crawlCheckpointStages')
+            ? request.transaction.objectStore('crawlCheckpointStages') : db.createObjectStore('crawlCheckpointStages', { keyPath: ['sessionId', 'batch', 'id'] });
+          if (!stages.indexNames.contains('sessionStatusBatch')) stages.createIndex('sessionStatusBatch', ['sessionId', 'status', 'batch']);
           if (!db.objectStoreNames.contains('crawlBatchMetadata')) {
             const store = db.createObjectStore('crawlBatchMetadata', { keyPath: ['sessionId', 'batch'] });
             store.createIndex('sessionId', 'sessionId');
@@ -219,9 +227,11 @@ export function assertCrawlSessionAvailable(record) {
 const SESSION_DELETE_STORES = Object.freeze([
   'crawlSessions', 'crawlBatches', 'crawlBatchMetadata', 'crawlCheckpoints',
   'crawlCheckpointHeads', 'crawlCheckpointBases', 'crawlCheckpointDeltas',
+  'crawlCheckpointChunks', 'crawlCheckpointStages',
 ]);
 const SESSION_RANGE_STORES = Object.freeze([
   'crawlBatches', 'crawlBatchMetadata', 'crawlCheckpointBases', 'crawlCheckpointDeltas',
+  'crawlCheckpointChunks', 'crawlCheckpointStages',
 ]);
 
 function requireHistoryId(value) {
@@ -265,7 +275,7 @@ export async function deleteSavedHistory(db, selection = {}, options = {}) {
   if (!sessions.length && !legacy.length) return { deletedSessions: [], deletedLegacy: [] };
   const keyRange = options.keyRange ?? globalThis.IDBKeyRange;
   if (sessions.length && typeof keyRange?.bound !== 'function') throw new TypeError('IndexedDB key ranges are unavailable.');
-  const ranges = new Map(sessions.map(item => [item.sessionId, keyRange.bound([item.sessionId, 0], [item.sessionId, Number.MAX_SAFE_INTEGER])]));
+  const ranges = new Map(sessions.map(item => [item.sessionId, keyRange.bound([item.sessionId, 0], [item.sessionId, Number.MAX_SAFE_INTEGER, []])]));
   const stores = [...(sessions.length ? SESSION_DELETE_STORES : []), ...(legacy.length ? ['checks'] : [])];
   return storageTransaction(db, stores, 'readwrite', (tx, { setResult, guard }) => {
     const liveSessions = new Set(), liveLegacy = new Set();

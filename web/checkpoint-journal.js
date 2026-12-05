@@ -2,13 +2,14 @@ import { readCrawlRecord, storageTransaction } from './session-store.js';
 import { LEGACY_URL_LIMIT_WARNING, validateCrawlRecovery } from './crawl-recovery.js';
 import { validateInspectionPolicy, validateInspectionGroup, validateInspectionSummary } from './inspection-plan.js';
 import { INSPECTION_RESOURCE_HISTORY_WARNING, validateInspectionResourceRecovery } from './inspection-recovery.js';
+import { CHECKPOINT_CHUNK_STORES, stageCheckpointPayloads, discardStagedCheckpointPayloads, queueCheckpointPayload, readCheckpointPayload, chunkedPayloadHeader, cleanupUnpublishedCheckpointStages, preparedCheckpointPayload } from './checkpoint-chunks.js';
 
 export const CHECKPOINT_JOURNAL_STORES = Object.freeze([
   'crawlCheckpoints', 'crawlCheckpointHeads', 'crawlCheckpointBases', 'crawlCheckpointDeltas',
+  ...CHECKPOINT_CHUNK_STORES,
 ]);
-// A journal entry contains one bounded batch of changes. Its cumulative
-// summary and immutable baseline may describe a much larger saved crawl.
-const DELTA_URL_LIMIT = 1_000_000;
+// Large batches of discovered identities are split into storage records;
+// neither a journal batch nor its cumulative baseline has a URL-count cap.
 const URL_FIELDS = [
   'auditedAdded', 'auditedRemoved', 'processedOtherRemoved',
   'pendingAdded', 'pendingRemoved', 'pendingResourcesAdded', 'pendingResourcesRemoved',
@@ -22,6 +23,24 @@ const fail = message => { throw new Error(`Saved crawl progress: ${message}`); }
 const list = value => Array.isArray(value) ? value : [];
 const sameScope = (a, b) => a?.sessionId === b?.sessionId && a?.startUrl === b?.startUrl && a?.origin === b?.origin && a?.basePath === b?.basePath;
 const identity = value => ({ sessionId: value.sessionId, startUrl: value.startUrl, origin: value.origin, basePath: value.basePath });
+const stagedHeads = new WeakMap();
+const pause = () => new Promise(resolve => setTimeout(resolve, 0));
+const checkAbort = signal => { if (signal?.aborted) throw Object.assign(new Error('Opening saved progress was cancelled.'), { name: 'AbortError' }); };
+
+async function completeSteps(steps, options = {}) {
+  const clock = () => globalThis.performance?.now?.() ?? Date.now();
+  let deadline = clock() + 8, count = 0;
+  checkAbort(options.signal);
+  for (let step = steps.next();; step = steps.next()) {
+    if (step.done) return step.value;
+    if (++count % 256 === 0 && clock() >= deadline) {
+      checkAbort(options.signal);
+      await pause();
+      checkAbort(options.signal);
+      deadline = clock() + 8;
+    }
+  }
+}
 
 function validHeader(value, { zero = false } = {}) {
   if (!value || typeof value !== 'object' || typeof value.sessionId !== 'string' || !/^[A-Za-z\d_-]{1,100}$/u.test(value.sessionId) ||
@@ -112,22 +131,29 @@ function checkedGroup(value, source) {
 const policyFromSummary = summary => summary?.inspection ? validateInspectionPolicy({ version: 1, mode: 'diagnostic', focusPath: summary.inspection.focusPath, strategy: 'section-and-url-patterns' }) : null;
 
 /** Validate changed entries only; never walk the entire historical URL set. */
-export function validateCheckpointDelta(delta) {
+function* validateCheckpointDeltaSteps(delta) {
   validHeader(delta);
   if (delta.version !== 1 || delta.kind !== 'crawl-checkpoint-delta' || !Number.isSafeInteger(delta.baseBatch) || delta.baseBatch < 0 || delta.batch !== delta.baseBatch + 1) fail('invalid journal sequence.');
   const result = { kind: delta.kind, version: 1, ...identity(delta), baseBatch: delta.baseBatch, batch: delta.batch };
   for (const field of URL_FIELDS) {
-    if (delta[field] != null && (!Array.isArray(delta[field]) || !field.startsWith('omitted') && delta[field].length > DELTA_URL_LIMIT)) fail(`invalid ${field}.`);
-    if (new Set(list(delta[field])).size !== list(delta[field]).length) fail(`duplicate ${field}.`);
-    for (const value of list(delta[field])) checkUrl(value, delta, { sitemap: field.includes('Sitemaps'), originalEntry: field === 'processedOtherRemoved' });
+    if (delta[field] != null && !Array.isArray(delta[field])) fail(`invalid ${field}.`);
+    const seen = new Set();
+    for (const value of list(delta[field])) {
+      if (seen.has(value)) fail(`duplicate ${field}.`);
+      seen.add(value);
+      checkUrl(value, delta, { sitemap: field.includes('Sitemaps'), originalEntry: field === 'processedOtherRemoved' });
+      yield;
+    }
     if (delta[field] !== undefined) result[field] = delta[field];
   }
-  if (delta.processedOtherAdded != null && (!Array.isArray(delta.processedOtherAdded) || delta.processedOtherAdded.length > DELTA_URL_LIMIT)) fail('invalid processed URL changes.');
+  if (delta.processedOtherAdded != null && !Array.isArray(delta.processedOtherAdded)) fail('invalid processed URL changes.');
+  const processed = new Set();
   for (const item of list(delta.processedOtherAdded)) {
     if (!item || !OTHER_STATES.has(item.state) || typeof item.reason !== 'string' || item.reason.length > 32768) fail('invalid processed URL change.');
     checkUrl(item.url, delta, { originalEntry: true });
+    if (processed.has(item.url)) fail('duplicate processed URL changes.');
+    processed.add(item.url); yield;
   }
-  if (new Set(list(delta.processedOtherAdded).map(item => item.url)).size !== list(delta.processedOtherAdded).length) fail('duplicate processed URL changes.');
   if (delta.processedOtherAdded !== undefined) result.processedOtherAdded = delta.processedOtherAdded;
   for (const field of ['discoveryIssuesAdded', 'discoveryIssuesRemoved']) {
     if (delta[field] != null && (!Array.isArray(delta[field]) || delta[field].length > 10000 || delta[field].some(value => typeof value !== 'string' || value.length > 32768))) fail(`invalid ${field}.`);
@@ -145,10 +171,19 @@ export function validateCheckpointDelta(delta) {
   }
   if (!result.summary.inspection && ['omittedAdded', 'linkOnlyPendingAdded', 'linkOnlyCheckedAdded', 'inspectionGroupsAdded'].some(field => list(result[field]).length)) fail('inspection changes require an inspection policy.');
   for (const field of SET_FIELDS) {
-    const added = new Set(list(delta[`${field}Added`]));
-    if (list(delta[`${field}Removed`]).some(value => added.has(value))) fail('a URL cannot be both added and removed from the same set.');
+    const added = new Set();
+    for (const value of list(delta[`${field}Added`])) { added.add(value); yield; }
+    for (const value of list(delta[`${field}Removed`])) {
+      if (added.has(value)) fail('a URL cannot be both added and removed from the same set.');
+      yield;
+    }
   }
   return result;
+}
+
+export function validateCheckpointDelta(delta) {
+  const steps = validateCheckpointDeltaSteps(delta);
+  for (let step = steps.next();; step = steps.next()) if (step.done) return step.value;
 }
 
 function progressSummary(checkpoint) {
@@ -227,16 +262,54 @@ function headFor(source, base) {
  * modified. A full checkpoint is accepted for a deliberate import/snapshot;
  * normal batches must supply their changes from the live crawler session.
  */
-export function prepareCheckpointWrite(tx, controls, { checkpoint = null, delta = null, baseCheckpoint = null, scopeTransition = null, transitionBase = null, onStored } = {}) {
+export async function stageCheckpointWrite(db, { checkpoint = null, delta = null, baseCheckpoint = null } = {}, options = {}) {
+  if (checkpoint) validateBaseline(checkpoint);
+  const validatedDelta = delta ? await completeSteps(validateCheckpointDeltaSteps(delta), options) : null;
+  const source = validatedDelta || checkpoint;
+  const head = source ? await readCheckpointHead(db, source.sessionId, options) : undefined;
+  // A supplied resume input is not necessarily a new baseline. The current
+  // journal already owns it, so ordinary resumes must stage only their changes.
+  let requiredBase = null;
+  if (validatedDelta && baseCheckpoint) {
+    if (head ? head.batch < validatedDelta.baseBatch : validatedDelta.baseBatch > 0) {
+      requiredBase = baseCheckpoint;
+      if (!head) {
+        const legacy = (await readCrawlRecord(db, 'crawlCheckpoints', validatedDelta.sessionId, options))?.checkpoint;
+        if (legacy?.batch === validatedDelta.baseBatch && sameScope(legacy, validatedDelta)) requiredBase = null;
+      }
+    }
+  }
+  if (requiredBase) validateBaseline(requiredBase);
+  const staged = await stageCheckpointPayloads(db, {
+    checkpoint: { source: checkpoint, property: 'checkpoint' },
+    delta: { source: validatedDelta, input: delta, property: 'delta' },
+    baseCheckpoint: { source: requiredBase, property: 'checkpoint' },
+  }, options);
+  if (source) stagedHeads.set(staged, { sessionId: source.sessionId, batch: source.batch, head: JSON.stringify(head ?? null) });
+  return staged;
+}
+
+export async function discardStagedCheckpointWrite(db, staged, options = {}) {
+  await discardStagedCheckpointPayloads(db, staged, options);
+  stagedHeads.delete(staged);
+}
+export { cleanupUnpublishedCheckpointStages };
+
+export function prepareCheckpointWrite(tx, controls, { checkpoint = null, delta = null, baseCheckpoint = null, scopeTransition = null, transitionBase = null, staged = null, onStored } = {}) {
   const { guard } = controls;
+  const submittedDelta = delta;
   if (delta && scopeTransition) fail('a scope transition requires a full checkpoint.');
-  if (delta) delta = validateCheckpointDelta(delta);
+  if (delta) delta = preparedCheckpointPayload(staged, 'delta', delta) || validateCheckpointDelta(delta);
   else validateBaseline(checkpoint);
   const source = delta || checkpoint;
-  const heads = tx.objectStore('crawlCheckpointHeads'), bases = tx.objectStore('crawlCheckpointBases'), changes = tx.objectStore('crawlCheckpointDeltas');
+  const heads = tx.objectStore('crawlCheckpointHeads');
   const request = heads.get(source.sessionId);
   request.onsuccess = guard(() => {
     const previous = request.result;
+    const expected = stagedHeads.get(staged);
+    if (expected && (expected.sessionId !== source.sessionId || expected.batch !== source.batch || expected.head !== JSON.stringify(previous ?? null))) {
+      throw Object.assign(new Error('The saved crawl advanced while preparing this checkpoint. Resume its latest saved progress.'), { code: 'PAGEGATE_CRAWL_CONFLICT' });
+    }
     if (previous && !sameScope(previous, source) && !scopeTransition) fail('the journal belongs to a different crawl scope.');
     if (scopeTransition) verifyEntryScopeTransition(previous, checkpoint, scopeTransition, transitionBase);
     if (previous?.batch > source.batch) fail('a newer checkpoint is already committed.');
@@ -251,8 +324,9 @@ export function prepareCheckpointWrite(tx, controls, { checkpoint = null, delta 
         verifyRecovery(previous?.summary, checkpoint, { snapshot: true });
         const base = { kind: 'snapshot', batch: checkpoint.batch };
         const head = headFor(checkpoint, base);
-        bases.add({ sessionId: checkpoint.sessionId, batch: checkpoint.batch, checkpoint });
-        heads.put(head); onStored?.(head);
+        queueCheckpointPayload(tx, controls, { store: 'crawlCheckpointBases', property: 'checkpoint', source: checkpoint, staged, slot: 'checkpoint', onStored: () => {
+          heads.put(head); onStored?.(head);
+        } });
       };
       if (scopeTransition) {
         if (!previous) {
@@ -274,8 +348,9 @@ export function prepareCheckpointWrite(tx, controls, { checkpoint = null, delta 
     }
     const writeDelta = (base, previousSummary) => {
       verifyTransition(previousSummary, delta);
-      changes.add({ sessionId: delta.sessionId, batch: delta.batch, delta });
-      const head = headFor(delta, base); heads.put(head); onStored?.(head);
+      queueCheckpointPayload(tx, controls, { store: 'crawlCheckpointDeltas', property: 'delta', source: delta, input: submittedDelta, staged, slot: 'delta', onStored: () => {
+        const head = headFor(delta, base); heads.put(head); onStored?.(head);
+      } });
     };
     if (previous) {
       if (previous.batch !== delta.baseBatch) {
@@ -283,8 +358,9 @@ export function prepareCheckpointWrite(tx, controls, { checkpoint = null, delta 
         // baseline must be exactly the input of this continued batch.
         if (!baseCheckpoint || baseCheckpoint.batch !== delta.baseBatch || baseCheckpoint.batch <= previous.batch || !sameScope(baseCheckpoint, delta)) fail('the preceding batch has not been committed.');
         validateBaseline(baseCheckpoint);
-        bases.add({ sessionId: delta.sessionId, batch: baseCheckpoint.batch, checkpoint: baseCheckpoint });
-        writeDelta({ kind: 'snapshot', batch: baseCheckpoint.batch }, progressSummary(baseCheckpoint)); return;
+        queueCheckpointPayload(tx, controls, { store: 'crawlCheckpointBases', property: 'checkpoint', source: baseCheckpoint, staged, slot: 'baseCheckpoint', onStored: () => {
+          writeDelta({ kind: 'snapshot', batch: baseCheckpoint.batch }, progressSummary(baseCheckpoint));
+        } }); return;
       }
       writeDelta(previous.base, previous.summary); return;
     }
@@ -295,8 +371,9 @@ export function prepareCheckpointWrite(tx, controls, { checkpoint = null, delta 
       if (saved?.batch === delta.baseBatch && sameScope(saved, delta)) { validateBaseline(saved); writeDelta({ kind: 'legacy', batch: saved.batch }, progressSummary(saved)); return; }
       if (!baseCheckpoint || baseCheckpoint.batch !== delta.baseBatch || !sameScope(baseCheckpoint, delta)) fail('the baseline for this continued crawl is unavailable.');
       validateBaseline(baseCheckpoint);
-      bases.add({ sessionId: delta.sessionId, batch: baseCheckpoint.batch, checkpoint: baseCheckpoint });
-      writeDelta({ kind: 'snapshot', batch: baseCheckpoint.batch }, progressSummary(baseCheckpoint));
+      queueCheckpointPayload(tx, controls, { store: 'crawlCheckpointBases', property: 'checkpoint', source: baseCheckpoint, staged, slot: 'baseCheckpoint', onStored: () => {
+        writeDelta({ kind: 'snapshot', batch: baseCheckpoint.batch }, progressSummary(baseCheckpoint));
+      } });
     });
   });
 }
@@ -314,27 +391,25 @@ function stateFrom(checkpoint) {
     checkpoint: { version: 1, ...identity(checkpoint), batch: checkpoint.batch, counts: checkpoint.counts, canContinue: checkpoint.canContinue, discoveryComplete: checkpoint.discoveryComplete,
       ...(checkpoint.unavailable !== undefined ? { unavailable: checkpoint.unavailable } : {}), ...(checkpoint.nonHtml !== undefined ? { nonHtml: checkpoint.nonHtml } : {}),
       ...(checkpoint.crawlRecovery ? { crawlRecovery: checkpoint.crawlRecovery } : {}), ...(checkpoint.inspection ? { inspection: checkpoint.inspection } : {}), ...(checkpoint.inspectionResourceRecovery ? { inspectionResourceRecovery: checkpoint.inspectionResourceRecovery } : {}) },
-    audited: new Set(list(checkpoint.audited)), processedOther: new Map(list(checkpoint.processedOther).map(item => [item.url, item])),
-    pending: new Set(list(checkpoint.pending)), pendingResources: new Set(list(checkpoint.pendingResources)), checkedResources: new Set(list(checkpoint.checkedResources)),
-    omitted: new Set(list(checkpoint.omitted)), linkOnlyPending: new Set(list(checkpoint.linkOnlyPending)), linkOnlyChecked: new Set(list(checkpoint.linkOnlyChecked)),
-    inspectionPolicy, inspectionGroups: new Map(list(checkpoint.inspectionGroups).map(group => [group.key, group])),
-    pendingSitemaps: new Set(list(checkpoint.pendingSitemaps)), reviewedSitemaps: new Set(list(checkpoint.reviewedSitemaps)), discoveryIssues: new Set(list(checkpoint.discoveryIssues)),
+    audited: new Set(), processedOther: new Map(), pending: new Set(), pendingResources: new Set(), checkedResources: new Set(),
+    omitted: new Set(), linkOnlyPending: new Set(), linkOnlyChecked: new Set(), inspectionPolicy, inspectionGroups: new Map(),
+    pendingSitemaps: new Set(), reviewedSitemaps: new Set(), discoveryIssues: new Set(),
   };
 }
 
-function applyDelta(state, delta) {
-  delta = validateCheckpointDelta(delta);
+function* applyDeltaSteps(state, delta) {
+  delta = yield* validateCheckpointDeltaSteps(delta);
   verifyRecovery(state.checkpoint, delta.summary);
   verifyInspection(state.checkpoint, delta.summary, { initial: delta.baseBatch === 0 });
   if (!sameScope(state.checkpoint, delta) || state.checkpoint.batch !== delta.baseBatch) fail('journal batches do not form a continuous saved crawl.');
   for (const field of SET_FIELDS) {
-    for (const value of list(delta[`${field}Removed`])) state[field].delete(value);
-    for (const value of list(delta[`${field}Added`])) state[field].add(value);
+    for (const value of list(delta[`${field}Removed`])) { state[field].delete(value); yield; }
+    for (const value of list(delta[`${field}Added`])) { state[field].add(value); yield; }
   }
-  for (const value of list(delta.processedOtherRemoved)) state.processedOther.delete(value);
-  for (const value of list(delta.processedOtherAdded)) state.processedOther.set(value.url, value);
-  for (const key of list(delta.inspectionGroupsRemoved)) state.inspectionGroups.delete(key);
-  for (const group of list(delta.inspectionGroupsAdded)) state.inspectionGroups.set(group.key, group);
+  for (const value of list(delta.processedOtherRemoved)) { state.processedOther.delete(value); yield; }
+  for (const value of list(delta.processedOtherAdded)) { state.processedOther.set(value.url, value); yield; }
+  for (const key of list(delta.inspectionGroupsRemoved)) { state.inspectionGroups.delete(key); yield; }
+  for (const group of list(delta.inspectionGroupsAdded)) { state.inspectionGroups.set(group.key, group); yield; }
   state.inspectionPolicy = policyFromSummary(delta.summary);
   const counts = delta.summary.counts;
   if (counts.audited !== state.audited.size || counts.processedOther !== state.processedOther.size || counts.pending !== state.pending.size || counts.checkedResources !== state.checkedResources.size || (counts.omitted ?? 0) !== state.omitted.size ||
@@ -342,48 +417,95 @@ function applyDelta(state, delta) {
       (delta.summary.pendingSitemapCount !== undefined && delta.summary.pendingSitemapCount !== state.pendingSitemaps.size)) fail('a journal entry does not match its progress totals.');
   if (delta.summary.inspection && (delta.summary.inspection.groupCount !== state.inspectionGroups.size || delta.summary.inspection.linkChecks !== state.linkOnlyChecked.size)) fail('inspection groups or link-check roles do not match their progress totals.');
   const changedUrls = new Set();
-  for (const field of URL_FIELDS) if (!field.includes('Sitemaps')) for (const url of list(delta[field])) changedUrls.add(url);
-  for (const item of list(delta.processedOtherAdded)) changedUrls.add(item.url);
+  for (const field of URL_FIELDS) if (!field.includes('Sitemaps')) for (const url of list(delta[field])) { changedUrls.add(url); yield; }
+  for (const item of list(delta.processedOtherAdded)) { changedUrls.add(item.url); yield; }
   for (const url of changedUrls) {
     const states = Number(state.audited.has(url)) + Number(state.processedOther.has(url)) + Number(state.pending.has(url)) + Number(state.checkedResources.has(url)) + Number(state.omitted.has(url));
     if (states > 1 || (state.pendingResources.has(url) && !state.pending.has(url)) || (state.linkOnlyPending.has(url) && !state.pendingResources.has(url)) || (state.linkOnlyChecked.has(url) && !state.checkedResources.has(url))) fail('a changed URL has conflicting crawl roles.');
+    yield;
   }
   state.checkpoint = delta.summary;
 }
 
-function fullCheckpoint(state) {
-  return {
-    ...state.checkpoint, version: 1, audited: [...state.audited], processedOther: [...state.processedOther.values()], pending: [...state.pending],
-    pendingResources: [...state.pendingResources], checkedResources: [...state.checkedResources],
-    ...(state.inspectionPolicy ? {
-      inspectionPolicy: state.inspectionPolicy, inspectionGroups: [...state.inspectionGroups.values()],
-      omitted: [...state.omitted], linkOnlyPending: [...state.linkOnlyPending], linkOnlyChecked: [...state.linkOnlyChecked],
-    } : {}),
-    pendingSitemaps: [...state.pendingSitemaps], reviewedSitemaps: [...state.reviewedSitemaps], discoveryIssues: [...state.discoveryIssues],
-  };
+function* restoreFieldSteps(state, field, values) {
+  if (!SET_FIELDS.includes(field) && field !== 'processedOther' && field !== 'inspectionGroups') return;
+  for (const value of values) {
+    if (field === 'processedOther') state.processedOther.set(value.url, value);
+    else if (field === 'inspectionGroups') state.inspectionGroups.set(value.key, value);
+    else state[field].add(value);
+    yield;
+  }
+}
+
+function* fullCheckpointSteps(state) {
+  const result = { ...state.checkpoint, version: 1 };
+  const fields = ['audited', 'processedOther', 'pending', 'pendingResources', 'checkedResources', 'pendingSitemaps', 'reviewedSitemaps', 'discoveryIssues'];
+  if (state.inspectionPolicy) {
+    result.inspectionPolicy = state.inspectionPolicy;
+    fields.push('inspectionGroups', 'omitted', 'linkOnlyPending', 'linkOnlyChecked');
+  }
+  for (const field of fields) {
+    result[field] = new Array(state[field].size);
+    let index = 0;
+    for (const value of state[field].values()) { result[field][index++] = value; yield; }
+    state[field].clear();
+  }
+  return result;
+}
+
+function readLegacyCheckpointBatch(db, sessionId, options) {
+  return storageTransaction(db, 'crawlCheckpoints', 'readonly', (tx, { guard, setResult }) => {
+    const store = tx.objectStore('crawlCheckpoints');
+    if (!store.indexNames.contains('checkpointBatch')) {
+      const request = store.get(sessionId);
+      request.onsuccess = guard(() => setResult(request.result?.checkpoint?.batch));
+      return;
+    }
+    let latest;
+    const ranges = options.keyRange ?? globalThis.IDBKeyRange;
+    const range = ranges?.bound?.([sessionId, 0], [sessionId, Number.MAX_SAFE_INTEGER]);
+    const request = store.index('checkpointBatch').openKeyCursor(range);
+    request.onsuccess = guard(() => {
+      const cursor = request.result;
+      if (!cursor || cursor.key[0] > sessionId) { setResult(latest); return; }
+      if (cursor.key[0] === sessionId) latest = cursor.key[1];
+      cursor.continue();
+    });
+  }, options);
 }
 
 /** Reconstruct once for explicit resume/export; no earlier report bodies read. */
 export async function readJournalCheckpoint(db, sessionId, options = {}) {
+  checkAbort(options.signal);
   const head = await readCheckpointHead(db, sessionId, options);
-  // Reading a complete queue is confined to explicit resume/export. This also
-  // respects a newer checkpoint imported by an older client. Ordinary writes
-  // never reread the legacy queue once the journal head exists.
-  let legacy = (await readCrawlRecord(db, 'crawlCheckpoints', sessionId, options))?.checkpoint;
-  if (!head) return legacy;
+  if (!head) return (await readCrawlRecord(db, 'crawlCheckpoints', sessionId, options))?.checkpoint;
   validHeader(head);
   if (head.version !== 1 || !head.base || !['legacy', 'snapshot', 'empty'].includes(head.base.kind) || !Number.isSafeInteger(head.base.batch) || head.base.batch < 0 || head.base.batch > head.batch || (head.base.kind === 'empty' && head.base.batch !== 0)) fail('invalid journal header.');
+  // Existing mixed-version databases may have a newer legacy import. Read its
+  // indexed batch number first, not its entire potentially million-URL body.
+  let legacy;
+  const legacyBatch = await readLegacyCheckpointBatch(db, sessionId, options);
+  if (legacyBatch > head.batch || head.base.kind === 'legacy') legacy = (await readCrawlRecord(db, 'crawlCheckpoints', sessionId, options))?.checkpoint;
   if (legacy?.batch > head.batch) {
     if (!sameScope(legacy, head)) fail('the imported checkpoint belongs to a different crawl scope.');
     return legacy;
   }
-  let baseline;
+  let baseline, baselineRecord;
   if (head.base.kind === 'legacy') baseline = legacy;
-  else if (head.base.kind === 'snapshot') baseline = (await readCrawlRecord(db, 'crawlCheckpointBases', [sessionId, head.base.batch], options))?.checkpoint;
+  else if (head.base.kind === 'snapshot') {
+    baselineRecord = await readCrawlRecord(db, 'crawlCheckpointBases', [sessionId, head.base.batch], options);
+    baseline = baselineRecord?.checkpoint ?? (baselineRecord?.checkpointChunks ? chunkedPayloadHeader(baselineRecord, 'checkpoint') : null);
+  }
   else if (head.base.kind === 'empty') baseline = { version: 1, ...identity(head), batch: 0, audited: [], processedOther: [], pending: [], pendingResources: [], checkedResources: [], pendingSitemaps: [], reviewedSitemaps: [], discoveryIssues: [], counts: { audited: 0, processedOther: 0, pending: 0, checkedResources: 0, known: 0 }, canContinue: false, discoveryComplete: false };
   if (!baseline || baseline.batch !== head.base.batch || !sameScope(baseline, head)) fail('the saved journal baseline is missing or changed.');
   const state = stateFrom(baseline);
+  if (baselineRecord?.checkpointChunks) {
+    await readCheckpointPayload(db, baselineRecord, 'checkpoint', { ...options, consume: (field, values) => completeSteps(restoreFieldSteps(state, field, values), options) });
+  } else {
+    for (const field of [...SET_FIELDS, 'processedOther', 'inspectionGroups']) await completeSteps(restoreFieldSteps(state, field, list(baseline[field])), options);
+  }
   baseline = null;
+  baselineRecord = null;
   legacy = null;
   for (let first = head.base.batch + 1; first <= head.batch; first += 8) {
     const last = Math.min(head.batch, first + 7);
@@ -396,13 +518,14 @@ export async function readJournalCheckpoint(db, sessionId, options = {}) {
       return values;
     }, options);
     for (const record of records) {
-      if (!record?.delta) fail('a committed progress record is missing.');
-      applyDelta(state, record.delta);
+      if (!record?.delta && !record?.deltaChunks) fail('a committed progress record is missing.');
+      const delta = await readCheckpointPayload(db, record, 'delta', options);
+      await completeSteps(applyDeltaSteps(state, delta), options);
     }
     options.onProgress?.({ batch: last, latestBatch: head.batch });
-    if (options.signal?.aborted) { const error = new Error('Opening saved progress was cancelled.'); error.name = 'AbortError'; throw error; }
-    await new Promise(resolve => setTimeout(resolve, 0));
+    checkAbort(options.signal);
+    await pause();
   }
   if (state.checkpoint.batch !== head.batch || !sameScope(state.checkpoint, head)) fail('the saved journal head does not match its entries.');
-  return fullCheckpoint(state);
+  return completeSteps(fullCheckpointSteps(state), options);
 }

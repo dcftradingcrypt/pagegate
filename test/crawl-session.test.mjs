@@ -111,7 +111,8 @@ test('legacy queues and extension-looking page URLs keep their original scope an
   const result = await scanSite(settings(site.origin), { session, checkpointMode: 'delta' });
   assert.equal(result.crawlProgress.counts.audited, 3);
   assert.equal(site.hits.get('/'), undefined);
-  assert.deepEqual(result.continuationDelta.auditedAdded, [`${site.origin}/article.png`, `${site.origin}/next/`]);
+  assert.equal(result.continuationDelta, undefined, 'the legacy checkpoint without saved totals establishes one normalized baseline');
+  assert.deepEqual(result.continuation.audited, [`${site.origin}/`, `${site.origin}/article.png`, `${site.origin}/next/`]);
   assert.equal(result.crawlProgress.counts.pending, 0);
 });
 
@@ -157,6 +158,7 @@ test('a 272726-URL imported frontier is validated once; each live batch emits on
     audited: Array.from({ length: 1013 }, (_, i) => `${site.origin}/old/${i}`), processedOther: [],
     pending: Array.from({ length: 272726 }, (_, i) => `${site.origin}/works/${i}.html`),
     pendingSitemaps: [], reviewedSitemaps: [], discoveryComplete: false, discoveryIssues: [], canContinue: true,
+    counts: { audited: 1013, processedOther: 0, pending: 272726, known: 273739 },
   };
   const session = createCrawlSession(current, checkpoint);
   const nativeURL = globalThis.URL;
@@ -197,6 +199,7 @@ test('a saved crawl above one million identities retains new links, redirect ali
     pending: [`${site.origin}/redirect`, `${site.origin}/waiting`, `${site.origin}/pending.png`],
     pendingResources: [`${site.origin}/pending.png`], checkedResources: [`${site.origin}/checked.png`],
     pendingSitemaps: [], reviewedSitemaps: [], discoveryComplete: false, discoveryIssues: [], canContinue: true,
+    counts: { audited: auditedCount, processedOther: 1, pending: 3, checkedResources: 1, known: auditedCount + 5 },
   };
   const session = createCrawlSession(current, checkpoint);
   const originalKnown = auditedCount + 5;

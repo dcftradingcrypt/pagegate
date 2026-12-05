@@ -5,9 +5,9 @@ import { createSeoAudit, withResponseSeo } from './seo.mjs';
 import { parseSitemap, robotsSitemaps, SITEMAP_LIMITS } from './sitemap.mjs';
 import { createResponseCache, ROBOTS_TRACE_LIMITS } from './network-core.mjs';
 import { SCAN_DEFAULTS, SCAN_LIMITS, RESPONSE_CACHE_LIMITS, BATCH_LIMITS } from './limits.mjs';
-import { validateContinuation, newSessionId } from './continuation.mjs';
+import { validateContinuation, continuationValidationSteps, newSessionId } from './continuation.mjs';
 import { normalizeInspectionMode } from '../web/inspection-plan.js';
-import { createRetiredInspectionRecovery } from '../web/inspection-recovery.js';
+import { INSPECTION_RESOURCE_HISTORY_WARNING } from '../web/inspection-recovery.js';
 
 const HTML_TYPES = new Set(['text/html', 'application/xhtml+xml']);
 const INSPECTION_HISTORY_NOTICE = 'The earlier full-crawl checkpoint does not identify which pending URLs came from HTML links. Unselected URL patterns from that checkpoint remain individually unverified; only links observed during this diagnostic inspection receive response checks.';
@@ -96,11 +96,12 @@ function normalizeConfig(input) {
 // current batch are recorded; creating a journal entry never scans the full
 // saved frontier or the growing list of completed pages.
 class ChangingSet extends Set {
-  constructor(values = []) {
-    super(); this.added = new Set(); this.removed = new Set();
+  constructor(values = [], tracking = true) {
+    super(); this.added = new Set(); this.removed = new Set(); this.tracking = tracking;
     for (const value of values) Set.prototype.add.call(this, value);
   }
   add(value) {
+    if (!this.tracking) return super.add(value);
     if (!this.has(value)) {
       super.add(value);
       if (!this.removed.delete(value)) this.added.add(value);
@@ -108,11 +109,12 @@ class ChangingSet extends Set {
     return this;
   }
   delete(value) {
+    if (!this.tracking) return super.delete(value);
     if (!super.delete(value)) return false;
     if (!this.added.delete(value)) this.removed.add(value);
     return true;
   }
-  reset() { this.added.clear(); this.removed.clear(); }
+  reset() { this.added.clear(); this.removed.clear(); this.tracking = true; }
   rollback() {
     for (const value of this.added) Set.prototype.delete.call(this, value);
     for (const value of this.removed) Set.prototype.add.call(this, value);
@@ -121,12 +123,12 @@ class ChangingSet extends Set {
 }
 
 class ChangingMap extends Map {
-  constructor(values, onChange) {
-    super(); this.changed = new Map(); this.onChange = onChange;
+  constructor(values = [], onChange = () => {}, tracking = true) {
+    super(); this.changed = new Map(); this.onChange = onChange; this.tracking = tracking;
     for (const [key, value] of values) { Map.prototype.set.call(this, key, value); onChange(undefined, value); }
   }
   set(key, value) {
-    if (!this.changed.has(key)) this.changed.set(key, this.get(key));
+    if (this.tracking && !this.changed.has(key)) this.changed.set(key, this.get(key));
     const previous = this.get(key);
     super.set(key, value); this.onChange(previous, value);
     return this;
@@ -134,11 +136,11 @@ class ChangingMap extends Map {
   delete(key) {
     if (!this.has(key)) return false;
     const previous = this.get(key);
-    if (!this.changed.has(key)) this.changed.set(key, previous);
+    if (this.tracking && !this.changed.has(key)) this.changed.set(key, previous);
     super.delete(key); this.onChange(previous, undefined);
     return true;
   }
-  reset() { this.changed.clear(); }
+  reset() { this.changed.clear(); this.tracking = true; }
   rollback() {
     for (const [key, previous] of this.changed) {
       const current = this.get(key);
@@ -167,39 +169,55 @@ function sessionState(session) {
 function* initializeCrawlSession(input, continuation = null) {
   if (continuation && input?.basePath === undefined) input = { ...input, basePath: continuation.basePath };
   const config = normalizeConfig(input);
-  const saved = continuation ? validateContinuation(continuation, config) : null;
-  const previous = saved ? createRetiredInspectionRecovery(saved).finish().checkpoint : null;
+  const validated = continuation ? yield* continuationValidationSteps(continuation, config, {
+    createSet: () => new ChangingSet([], false), createMap: () => new ChangingMap([], undefined, false),
+  }) : null;
+  const previous = validated?.checkpoint;
+  const collections = validated?.collections;
+  const progress = validated?.progress ?? { phase: 'resuming', processed: 0, total: 0 };
   const state = {
     sessionId: previous?.sessionId ?? newSessionId(), batch: previous?.batch ?? 0,
     startUrl: config.startUrl, origin: previous?.origin ?? new URL(config.startUrl).origin, basePath: config.basePath,
-    audited: new ChangingSet(previous?.audited), pending: new ChangingSet(previous?.pending),
-    pendingResources: new ChangingSet(previous?.pendingResources), checkedResources: new ChangingSet(previous?.checkedResources),
-    omitted: new ChangingSet(previous?.omitted), linkOnlyPending: new ChangingSet(previous?.linkOnlyPending), linkOnlyChecked: new ChangingSet(previous?.linkOnlyChecked),
+    audited: collections?.audited ?? new ChangingSet(), pending: collections?.pending ?? new ChangingSet(),
+    pendingResources: collections?.pendingResources ?? new ChangingSet(), checkedResources: collections?.checkedResources ?? new ChangingSet(),
+    omitted: collections?.omitted ?? new ChangingSet(), linkOnlyPending: collections?.linkOnlyPending ?? new ChangingSet(), linkOnlyChecked: collections?.linkOnlyChecked ?? new ChangingSet(),
     // Old sampling is retired. Restore its saved work at this resume boundary;
     // the first committed batch must replace the old partition in one snapshot.
     inspectionTransition: Boolean(previous?.inspectionPolicy),
-    pendingSitemaps: new ChangingSet(previous?.pendingSitemaps), reviewedSitemaps: new ChangingSet(previous?.reviewedSitemaps),
-    discoveryIssues: new ChangingSet(previous?.discoveryIssues), unavailable: 0, nonHtml: 0, busy: false,
+    // Canonical saved ledgers resume by appending a delta. Only inputs whose
+    // identities, roles or totals changed require a replacement baseline.
+    snapshotRequired: validated?.normalized ?? false,
+    pendingSitemaps: collections?.pendingSitemaps ?? new ChangingSet(), reviewedSitemaps: collections?.reviewedSitemaps ?? new ChangingSet(),
+    discoveryIssues: collections?.discoveryIssues ?? new ChangingSet(), unavailable: validated?.unavailable ?? 0, nonHtml: validated?.nonHtml ?? 0, busy: false,
     crawlRecovery: previous?.crawlRecovery ?? null,
     // Only completed responses deferred by a batch limit are carried forward.
     // Bodies are retained only for HTML still needing an audit. These bounded
     // responses are private runtime state, never checkpoint contents.
     deferredResponses: new Map(), deferredResponsesBytes: 0, deferredResponsesPolicy: null,
   };
-  state.processedOther = new ChangingMap((previous?.processedOther ?? []).map(item => [item.url, item]), (before, after) => {
+  state.processedOther = collections?.processedOther ?? new ChangingMap();
+  state.processedOther.onChange = (before, after) => {
     state.unavailable += Number(after?.state === 'unavailable') - Number(before?.state === 'unavailable');
     state.nonHtml += Number(after?.state === 'not-html') - Number(before?.state === 'not-html');
-  });
+  };
   {
     // Restore every retained page without repeating already audited HTML.
     // Legacy resource intent is repaired from saved evidence before this step.
-    for (const url of state.omitted) { state.pending.add(url); yield; }
-    for (const url of state.linkOnlyChecked) { state.checkedResources.delete(url); state.pending.add(url); yield; }
-    for (const url of state.linkOnlyPending) { state.pendingResources.delete(url); yield; }
+    // A standalone retired checkpoint has no historical evidence to change
+    // unknown resource roles. Keep that uncertainty visible without creating
+    // additional full-size resource Sets or snapshot arrays.
+    if (previous?.inspectionPolicy && !previous.inspectionResourceRecovery) {
+      if (state.pendingResources.size + state.checkedResources.size - state.linkOnlyPending.size - state.linkOnlyChecked.size > 0) state.discoveryIssues.add(INSPECTION_RESOURCE_HISTORY_WARNING);
+      else state.discoveryIssues.delete(INSPECTION_RESOURCE_HISTORY_WARNING);
+    }
+    for (const url of state.omitted) { state.pending.add(url); yield progress; }
+    for (const url of state.linkOnlyChecked) { state.checkedResources.delete(url); state.pending.add(url); yield progress; }
+    for (const url of state.linkOnlyPending) { state.pendingResources.delete(url); yield progress; }
     state.omitted = new ChangingSet(); state.linkOnlyPending = new ChangingSet(); state.linkOnlyChecked = new ChangingSet();
-    state.discoveryIssues.delete(INSPECTION_HISTORY_NOTICE);
+    if (state.discoveryIssues.delete(INSPECTION_HISTORY_NOTICE)) state.snapshotRequired = true;
   }
   state.collections = [state.audited, state.processedOther, state.pending, state.pendingResources, state.checkedResources, state.omitted, state.linkOnlyPending, state.linkOnlyChecked, state.pendingSitemaps, state.reviewedSitemaps, state.discoveryIssues];
+  for (const collection of state.collections) collection.reset();
   const handle = Object.freeze({});
   liveSessions.set(handle, state);
   return handle;
@@ -213,14 +231,30 @@ export function createCrawlSession(input, continuation = null) {
   do { step = initializing.next(); } while (!step.done);
   return step.value;
 }
-export async function createCrawlSessionAsync(input, continuation = null) {
+export async function createCrawlSessionAsync(input, continuation = null, { signal, onProgress } = {}) {
+  const cancelled = () => { if (signal?.aborted) throw Object.assign(new Error('Crawl session initialization was cancelled.'), { name: 'AbortError', cause: signal.reason }); };
+  const emit = progress => { if (typeof onProgress === 'function') { try { onProgress({ ...progress }); } catch { /* observational callback */ } } };
+  const yieldToControls = () => new Promise(resolve => setTimeout(resolve, 0));
+  cancelled();
   const initializing = initializeCrawlSession(input, continuation);
-  let step, work = 0;
-  do {
-    step = initializing.next();
-    if (!step.done && ++work % 512 === 0) await new Promise(resolve => setTimeout(resolve, 0));
-  } while (!step.done);
-  return step.value;
+  let started = performance.now(), first = true, progress;
+  try {
+    for (;;) {
+      cancelled();
+      const step = initializing.next();
+      if (step.done) { if (progress) emit(progress); cancelled(); return step.value; }
+      progress = step.value;
+      // A time budget, not a URL limit: every identity is validated. Give the
+      // browser a macrotask before starting and throughout all large loops.
+      if (first || performance.now() - started >= 8) {
+        emit(progress); await yieldToControls(); cancelled();
+        started = performance.now(); first = false;
+      }
+    }
+  } catch (error) {
+    initializing.return();
+    throw error;
+  }
 }
 
 function sessionProgress(state) {
@@ -332,7 +366,7 @@ export async function scanSite(input, { signal, onProgress, continuation = null,
   if (state.deferredResponsesPolicy !== deferredPolicy || signal?.aborted) clearDeferredResponses(state);
   state.deferredResponsesPolicy = deferredPolicy;
   while (state.deferredResponses.size > config.concurrency) removeDeferredResponse(state, state.deferredResponses.keys().next().value);
-  const before = { batch: state.batch, origin: state.origin, basePath: state.basePath, inspectionTransition: state.inspectionTransition };
+  const before = { batch: state.batch, origin: state.origin, basePath: state.basePath, inspectionTransition: state.inspectionTransition, snapshotRequired: state.snapshotRequired };
   state.busy = true;
   for (const collection of state.collections) collection.reset();
   try {
@@ -363,7 +397,7 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
   const releasedBodies = new WeakSet();
   const robotsCache = new Map();
   const crawlTrace = {
-    version: 1, product: 'PageGate', userAgent: 'PageGate/0.6.14', robots: [], robotsOmitted: 0, decisionsOmitted: 0,
+    version: 1, product: 'PageGate', userAgent: 'PageGate/0.6.15', robots: [], robotsOmitted: 0, decisionsOmitted: 0,
     limits: { ...ROBOTS_TRACE_LIMITS },
     crawlLimits: {
       references: SCAN_LIMITS.references, evidenceBytes: BATCH_LIMITS.evidenceBytes,
@@ -1029,12 +1063,12 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
   const scopeTransition = previous.batch > 0 && (previous.origin !== effectiveOrigin || previous.basePath !== config.basePath)
     ? { reason: 'entry-redirect', baseBatch: previous.batch, origin: previous.origin, basePath: previous.basePath }
     : null;
-  const checkpoint = checkpointMode === 'full' || scopeTransition || state.inspectionTransition ? fullCheckpoint(state) : null;
+  const checkpoint = checkpointMode === 'full' || scopeTransition || state.inspectionTransition || state.snapshotRequired ? fullCheckpoint(state) : null;
   if (scopeTransition) validateContinuation(checkpoint, config);
   const delta = checkpointDelta(state, previous.batch);
   if (!scopeTransition) validateChangedIdentities(state, delta);
   const report = {
-    schemaVersion: 1, kind: 'scan', toolVersion: '0.6.14',
+    schemaVersion: 1, kind: 'scan', toolVersion: '0.6.15',
     startUrl: config.startUrl, effectiveOrigin, startedAt, finishedAt: new Date().toISOString(), config,
     pages: [...pages.values()].sort((a, b) => a.url.localeCompare(b.url)),
     checks: [...checks.values()].sort((a, b) => a.requestedUrl.localeCompare(b.requestedUrl)),
@@ -1046,6 +1080,7 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
   report.seoAudit = createSeoAudit(report);
   report.findings = analyzeReport(report);
   state.inspectionTransition = false;
+  state.snapshotRequired = false;
   emit('done', { findings: report.findings.length, message: coverage.complete ? 'Scan completed.' : 'Scan completed with limited coverage.' });
   return report;
 }

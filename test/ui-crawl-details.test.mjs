@@ -213,15 +213,26 @@ test('latest checkpoint state does not rewrite earlier observed HTTP evidence', 
   second.continuation.counts.known = second.continuation.audited.length;
   const ui = app();
   for (const scan of [first, second]) await ui.call('saveCrawlBatch', scan, scan.config, true);
-  await ui.call('openSession', 'crawl-ui-latest');
-  await ui.click({ 'data-crawl-details': denied });
-  const row = ui.call('crawlViewModel').indexed.get(denied), html = ui.node('#workbench-results').innerHTML;
-  assert.equal(row.state, 'audited');
-  assert.equal(row.batch, 1);
-  assert.match(plain(html), /最新の保存記録では/);
-  assert.match(assertStatus(html, 'response', 'blocked'), /HTTP 403/);
-  assert.doesNotMatch(textOf(gate(html, 'response')), /HTTP 200/);
-  assertStatus(html, 'robots', 'unknown');
+  // Saving and reloading both keep the complete URL ledger out of the ordinary
+  // evidence view. The explicit inventory action loads its latest role state.
+  for (const view of [ui, app(ui.database)]) {
+    await view.call('openSession', 'crawl-ui-latest');
+    await view.click({ 'data-crawl-details': denied });
+    assert.equal(view.state.coverageCheckpoint, null, 'one URL detail does not replay the full ledger');
+    assert.equal(view.call('crawlViewModel').indexed.get(denied).state, 'unavailable');
+    assert.match(assertStatus(view.node('#workbench-results').innerHTML, 'response', 'blocked'), /HTTP 403/);
+    assert.doesNotMatch(plain(view.node('#workbench-results').innerHTML), /最新の保存記録では/, 'a lazy historical detail does not claim to know the latest queue state');
+
+    await view.call('openCoverage');
+    await view.click({ 'data-crawl-details': denied });
+    const row = view.call('crawlViewModel').indexed.get(denied), html = view.node('#workbench-results').innerHTML;
+    assert.equal(row.state, 'audited', 'the explicitly loaded latest ledger updates the URL role');
+    assert.equal(row.batch, 1, 'the HTTP observation still comes from its original batch');
+    assert.match(plain(html), /最新の保存記録では/);
+    assert.match(assertStatus(html, 'response', 'blocked'), /HTTP 403/);
+    assert.doesNotMatch(textOf(gate(html, 'response')), /HTTP 200/);
+    assertStatus(html, 'robots', 'unknown');
+  }
 });
 
 test('reading exports keep a clear detail cap and imported raw evidence cannot create active HTML', async () => {

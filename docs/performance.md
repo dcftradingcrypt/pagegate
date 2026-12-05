@@ -1,5 +1,9 @@
 # Large saved crawls: v0.6.10
 
+This page records the v0.6.10 changes. For the v0.6.15 memory and resume fix,
+including the version 5 storage schema, see
+[large-crawl recovery](large-crawl-recovery.md).
+
 The performance changes preserve saved reports, findings, URL identity and the
 append-only checkpoint journal. The history database remains version 4; there
 is no bulk data migration or history deletion on upgrade.

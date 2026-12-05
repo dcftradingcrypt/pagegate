@@ -6,7 +6,7 @@ import {
   openCrawlDatabase, readCrawlRecord, storageTransaction,
 } from '../web/session-store.js';
 
-const rangeStores = ['crawlBatches', 'crawlBatchMetadata', 'crawlCheckpointBases', 'crawlCheckpointDeltas'];
+const rangeStores = ['crawlBatches', 'crawlBatchMetadata', 'crawlCheckpointBases', 'crawlCheckpointDeltas', 'crawlCheckpointChunks', 'crawlCheckpointStages'];
 const scalarStores = ['crawlCheckpoints', 'crawlCheckpointHeads'];
 const stores = ['crawlSessions', ...rangeStores, ...scalarStores, 'checks'];
 const options = { keyRange: IDBKeyRange };
@@ -21,7 +21,7 @@ async function fixture(ids = ['saved', 'saved-extra']) {
       // Include a zero-number baseline and an orphan at the upper key boundary:
       // deletion must not depend on the latest batch or a ten-item UI window.
       for (const name of rangeStores) for (const batch of [0, 1, Number.MAX_SAFE_INTEGER]) {
-        tx.objectStore(name).put({ sessionId: id, batch, payload: `${name}:${id}:${batch}` });
+        tx.objectStore(name).put({ sessionId: id, batch, id: 'prepared', index: 0, payload: `${name}:${id}:${batch}` });
       }
       tx.objectStore('checks').put({ id, createdAt: selection.expectedUpdatedAt, report: { findings: [`independent legacy report ${id}`] } });
     }

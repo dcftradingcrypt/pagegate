@@ -60,8 +60,9 @@ test('the current upgrade adds journal stores and the history index without rewr
   first.close();
   const reopened = await openCrawlDatabase(factory);
   assert.equal(reopened.version, HISTORY_DATABASE_VERSION);
-  assert.equal(reopened.version, 4);
-  assert.deepEqual(Array.from(reopened.objectStoreNames), ['checks', 'crawlBatchMetadata', 'crawlBatches', 'crawlCheckpointBases', 'crawlCheckpointDeltas', 'crawlCheckpointHeads', 'crawlCheckpoints', 'crawlSessions']);
+  assert.equal(reopened.version, 5);
+  assert.deepEqual(Array.from(reopened.objectStoreNames), ['checks', 'crawlBatchMetadata', 'crawlBatches', 'crawlCheckpointBases', 'crawlCheckpointChunks', 'crawlCheckpointDeltas', 'crawlCheckpointHeads', 'crawlCheckpointStages', 'crawlCheckpoints', 'crawlSessions']);
+  assert.deepEqual(Array.from(reopened.transaction('crawlCheckpoints').objectStore('crawlCheckpoints').indexNames), ['checkpointBatch']);
   assert.deepEqual(Array.from(reopened.transaction('crawlBatchMetadata').objectStore('crawlBatchMetadata').indexNames), ['sessionId']);
   assert.deepEqual(Array.from(reopened.transaction('checks').objectStore('checks').indexNames), ['createdAt']);
   assert.deepEqual((await readCrawlRecord(reopened, 'checks', 'legacy')).report.findings, ['original evidence']);
@@ -72,7 +73,7 @@ test('the current upgrade adds journal stores and the history index without rewr
   reopened.close();
 });
 
-test('v4 indexes existing legacy reports and makes older v3 writers reload', async () => {
+test('v5 indexes existing legacy reports and makes older v3 writers reload', async () => {
   const factory = new IDBFactory();
   const old = await new Promise((resolve, reject) => {
     const request = factory.open('pagegate-history', 3);
@@ -99,7 +100,7 @@ test('v4 indexes existing legacy reports and makes older v3 writers reload', asy
   let versionChanges = 0;
   old.onversionchange = () => { versionChanges++; old.close(); };
   const current = await openCrawlDatabase(factory);
-  assert.equal(current.version, 4);
+  assert.equal(current.version, 5);
   assert.equal(versionChanges, 1);
   assert.throws(() => old.transaction('checks', 'readwrite'), { name: 'InvalidStateError' });
   await assert.rejects(new Promise((resolve, reject) => {
