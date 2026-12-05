@@ -46,7 +46,7 @@ For a small recovery file, use the **resume checkpoint export**. It contains the
 
 ## Starting fresh or continuing
 
-In v0.6.16, a saved batch that reports recursive navigation-history URLs pauses automatic continuation for review while preserving the entire queue. It remains resumable and incomplete. See [URL growth and page counts](url-growth.md) for the evidence, stop reason, and repair guidance.
+In v0.6.17, actual link-chain evidence can hold the reproduced URL-growth expansion while other URLs continue. Held URLs remain pending and uninspected. Ordinary resume preserves holds; an explicit one-batch held-URL check permits further inspection without releasing the entire expansion. See [URL growth and page counts](url-growth.md) for the evidence, stop reason, and repair guidance.
 
 **Rescan the whole site** starts fresh at root scope with sitemap discovery enabled. Use this for old v0.2 reports, which do not contain a complete pending-page inventory. It does not inherit the old 40/400 budget or a directory restriction.
 

@@ -171,7 +171,7 @@ export function crawlSettings(scan = {}, { lang = 'en' } = {}) {
     summary: t('These are the conditions saved for this inspection. A blank old setting or missing request record remains unknown.', 'この検査で保存された条件を表示します。古い結果に設定や通信記録がなければ、推測で埋めず「記録なし」と表示します。'),
     settings, policies: objects(index.trace?.robots), trace: index.trace, stopReasons,
     limits: index.trace?.limits || null,
-    progress: progress ? { batch: progress.batch, counts: progress.counts, canContinue: progress.canContinue, discoveryComplete: progress.discoveryComplete, ...(progress.inspection ? { inspection: progress.inspection } : {}) } : null,
+    progress: progress ? { batch: progress.batch, counts: progress.counts, canContinue: progress.canContinue, discoveryComplete: progress.discoveryComplete, heldPageCount: progress.heldPageCount ?? progress.heldPageUrls?.length ?? 0, runnablePendingCount: progress.runnablePendingCount ?? progress.counts.pending, ...(progress.urlGrowth ? { urlGrowth: progress.urlGrowth } : {}), ...(progress.inspection ? { inspection: progress.inspection } : {}) } : null,
     behavior: [
       t('Internal HTML links are followed recursively. Query strings are kept; #fragments do not create separate fetches.', '内部HTMLリンクを何段階もたどります。?以降のクエリは残し、#以降のページ内位置は別の通信にしません。'),
       t('noindex and canonical do not stop PageGate’s inspection. Page-level nofollow and link hints do not disable this audit’s link checks.', 'noindexやcanonicalがあってもPageGateの検査は続きます。ページのnofollowやリンク属性だけを理由に、この監査のリンク確認を止めることはありません。'),

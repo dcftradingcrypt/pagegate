@@ -2,6 +2,7 @@ import { readCrawlRecord, storageTransaction } from './session-store.js';
 import { LEGACY_URL_LIMIT_WARNING, validateCrawlRecovery } from './crawl-recovery.js';
 import { validateInspectionPolicy, validateInspectionGroup, validateInspectionSummary } from './inspection-plan.js';
 import { INSPECTION_RESOURCE_HISTORY_WARNING, validateInspectionResourceRecovery } from './inspection-recovery.js';
+import { matchUrlGrowthCause, validateUrlGrowthState } from './url-growth-state.js';
 import { CHECKPOINT_CHUNK_STORES, stageCheckpointPayloads, discardStagedCheckpointPayloads, queueCheckpointPayload, readCheckpointPayload, chunkedPayloadHeader, cleanupUnpublishedCheckpointStages, preparedCheckpointPayload } from './checkpoint-chunks.js';
 
 export const CHECKPOINT_JOURNAL_STORES = Object.freeze([
@@ -13,12 +14,14 @@ export const CHECKPOINT_JOURNAL_STORES = Object.freeze([
 const URL_FIELDS = [
   'auditedAdded', 'auditedRemoved', 'processedOtherRemoved',
   'pendingAdded', 'pendingRemoved', 'pendingResourcesAdded', 'pendingResourcesRemoved',
+  'heldPageUrlsAdded', 'heldPageUrlsRemoved',
+  'growthExemptPageUrlsAdded', 'growthExemptPageUrlsRemoved',
   'checkedResourcesAdded', 'checkedResourcesRemoved',
   'omittedAdded', 'omittedRemoved', 'linkOnlyPendingAdded', 'linkOnlyPendingRemoved', 'linkOnlyCheckedAdded', 'linkOnlyCheckedRemoved',
   'pendingSitemapsAdded', 'pendingSitemapsRemoved', 'reviewedSitemapsAdded', 'reviewedSitemapsRemoved',
 ];
 const OTHER_STATES = new Set(['unavailable', 'not-html', 'redirect-alias']);
-const SET_FIELDS = ['audited', 'pending', 'pendingResources', 'checkedResources', 'omitted', 'linkOnlyPending', 'linkOnlyChecked', 'pendingSitemaps', 'reviewedSitemaps', 'discoveryIssues'];
+const SET_FIELDS = ['audited', 'pending', 'pendingResources', 'heldPageUrls', 'growthExemptPageUrls', 'checkedResources', 'omitted', 'linkOnlyPending', 'linkOnlyChecked', 'pendingSitemaps', 'reviewedSitemaps', 'discoveryIssues'];
 const fail = message => { throw new Error(`Saved crawl progress: ${message}`); };
 const list = value => Array.isArray(value) ? value : [];
 const sameScope = (a, b) => a?.sessionId === b?.sessionId && a?.startUrl === b?.startUrl && a?.origin === b?.origin && a?.basePath === b?.basePath;
@@ -99,19 +102,54 @@ function checkedSummary(value, source) {
     if (!Number.isSafeInteger(value[key]) || value[key] < 0) fail(`invalid ${key}.`);
     summary[key] = value[key];
   }
+  // A hold is a pending page role, not a completed result. Older summaries
+  // have no hold fields and keep their historical shape and interpretation.
+  if (value.heldPageCount !== undefined || value.runnablePendingCount !== undefined || value.urlGrowth !== undefined) {
+    const held = value.heldPageCount === undefined ? 0 : value.heldPageCount;
+    const runnable = value.runnablePendingCount === undefined ? counts.pending - held : value.runnablePendingCount;
+    if (!Number.isSafeInteger(held) || held < 0 || !Number.isSafeInteger(runnable) || runnable < 0 ||
+        held + runnable !== counts.pending || held > counts.pending - (summary.pendingResourceCount ?? 0)) fail('invalid held-page progress counts.');
+    if (held && value.discoveryComplete) fail('held URLs are uninspected and cannot establish complete discovery.');
+    if (summary.pendingSitemapCount !== undefined && value.canContinue !== Boolean(runnable || summary.pendingSitemapCount)) fail('continuation does not match runnable work.');
+    summary.heldPageCount = held;
+    summary.runnablePendingCount = runnable;
+  }
+  if (value.urlGrowth !== undefined) summary.urlGrowth = validateUrlGrowthState(value.urlGrowth, source);
+  if (summary.heldPageCount && !summary.urlGrowth?.causes?.length) fail('held URLs require saved URL-growth evidence.');
+  if (value.growthExemptPageCount !== undefined) {
+    if (!Number.isSafeInteger(value.growthExemptPageCount) || value.growthExemptPageCount < 0 || value.growthExemptPageCount > counts.pending - (summary.pendingResourceCount ?? 0) - (summary.heldPageCount ?? 0)) fail('invalid independent page count.');
+    summary.growthExemptPageCount = value.growthExemptPageCount;
+  }
   return summary;
 }
 
 function validateBaseline(checkpoint) {
   validHeader(checkpoint);
   if (checkpoint.version !== 1 || !['audited', 'processedOther', 'pending', 'pendingSitemaps', 'reviewedSitemaps', 'discoveryIssues'].every(key => Array.isArray(checkpoint[key])) ||
-      ['pendingResources', 'checkedResources', 'omitted', 'linkOnlyPending', 'linkOnlyChecked', 'inspectionGroups'].some(key => checkpoint[key] != null && !Array.isArray(checkpoint[key]))) fail('a full baseline checkpoint is required.');
+      ['pendingResources', 'heldPageUrls', 'growthExemptPageUrls', 'checkedResources', 'omitted', 'linkOnlyPending', 'linkOnlyChecked', 'inspectionGroups'].some(key => checkpoint[key] != null && !Array.isArray(checkpoint[key]))) fail('a full baseline checkpoint is required.');
   const policy = validateInspectionPolicy(checkpoint.inspectionPolicy), summary = progressSummary(checkpoint);
   const resourceRecovery = validateInspectionResourceRecovery(checkpoint.inspectionResourceRecovery, checkpoint);
   if (resourceRecovery?.unresolvedResources && (checkpoint.discoveryComplete || !checkpoint.discoveryIssues.includes(INSPECTION_RESOURCE_HISTORY_WARNING))) fail('unresolved resource history must remain visible.');
   if (!policy && (summary.inspection || list(checkpoint.omitted).length || list(checkpoint.linkOnlyPending).length || list(checkpoint.linkOnlyChecked).length || list(checkpoint.inspectionGroups).length)) fail('inspection classification requires its saved policy.');
   if (policy && (!summary.inspection || summary.inspection.focusPath !== policy.focusPath)) fail('inspection policy and progress do not match.');
   if ((checkpoint.counts.omitted ?? 0) !== list(checkpoint.omitted).length) fail('individually uninspected totals do not match the saved queue.');
+  if ((summary.heldPageCount ?? 0) !== list(checkpoint.heldPageUrls).length) fail('held-page totals do not match the saved queue.');
+  if ((summary.growthExemptPageCount ?? 0) !== list(checkpoint.growthExemptPageUrls).length) fail('independent page totals do not match the saved queue.');
+  if (checkpoint.heldPageUrls?.length || checkpoint.growthExemptPageUrls?.length) {
+    // Index only the additional held role; never duplicate the much larger
+    // pending ledger just to validate a deliberately imported baseline.
+    const unmatched = new Set(list(checkpoint.heldPageUrls));
+    if (unmatched.size !== list(checkpoint.heldPageUrls).length) fail('duplicate held page URL.');
+    for (const url of unmatched) if (!matchUrlGrowthCause(url, summary.urlGrowth, checkpoint)) fail('a held URL does not match its saved growth evidence.');
+    for (const url of list(checkpoint.growthExemptPageUrls)) {
+      if (unmatched.has(url)) fail('independent page URLs must be unique and cannot be held.');
+      unmatched.add(url);
+    }
+    for (const url of unmatched) checkUrl(url, checkpoint);
+    for (const url of list(checkpoint.pendingResources)) if (unmatched.has(url)) fail('a held or independent page URL cannot be a resource.');
+    for (const url of checkpoint.pending) { unmatched.delete(url); if (!unmatched.size) break; }
+    if (unmatched.size) fail('held and independent page URLs must remain in the pending queue.');
+  }
   if (summary.inspection && (summary.inspection.groupCount !== list(checkpoint.inspectionGroups).length || summary.inspection.linkChecks !== list(checkpoint.linkOnlyChecked).length)) fail('inspection records do not match their summary.');
   const keys = new Set();
   for (const group of list(checkpoint.inspectionGroups)) {
@@ -160,6 +198,12 @@ function* validateCheckpointDeltaSteps(delta) {
     if (delta[field] !== undefined) result[field] = delta[field];
   }
   result.summary = checkedSummary(delta.summary, delta);
+  if ((list(delta.heldPageUrlsAdded).length || list(delta.heldPageUrlsRemoved).length) && result.summary.heldPageCount === undefined) fail('held-page changes require their progress counts.');
+  if ((list(delta.growthExemptPageUrlsAdded).length || list(delta.growthExemptPageUrlsRemoved).length) && result.summary.growthExemptPageCount === undefined) fail('independent page changes require their progress counts.');
+  for (const url of list(result.heldPageUrlsAdded)) {
+    if (!matchUrlGrowthCause(url, result.summary.urlGrowth, delta)) fail('a held URL does not match its saved growth evidence.');
+    yield;
+  }
   if (delta.inspectionGroupsAdded !== undefined) {
     if (!Array.isArray(delta.inspectionGroupsAdded)) fail('invalid inspection group changes.');
     result.inspectionGroupsAdded = delta.inspectionGroupsAdded.map(group => checkedGroup(group, delta));
@@ -195,6 +239,10 @@ function progressSummary(checkpoint) {
     ...(checkpoint.crawlRecovery ? { crawlRecovery: checkpoint.crawlRecovery } : {}),
     ...(checkpoint.inspection ? { inspection: checkpoint.inspection } : {}),
     ...(checkpoint.inspectionPolicy ? { inspectionPolicy: checkpoint.inspectionPolicy } : {}),
+    ...(checkpoint.urlGrowth !== undefined ? { urlGrowth: checkpoint.urlGrowth } : {}),
+    ...(checkpoint.heldPageUrls !== undefined || checkpoint.heldPageCount !== undefined ? { heldPageCount: checkpoint.heldPageCount ?? list(checkpoint.heldPageUrls).length } : {}),
+    ...(checkpoint.runnablePendingCount !== undefined ? { runnablePendingCount: checkpoint.runnablePendingCount } : {}),
+    ...(checkpoint.growthExemptPageUrls !== undefined || checkpoint.growthExemptPageCount !== undefined ? { growthExemptPageCount: checkpoint.growthExemptPageCount ?? list(checkpoint.growthExemptPageUrls).length } : {}),
     unavailable: checkpoint.unavailable ?? list(checkpoint.processedOther).filter(item => item.state === 'unavailable').length,
     nonHtml: checkpoint.nonHtml ?? list(checkpoint.processedOther).filter(item => item.state === 'not-html').length,
     pendingSitemapCount: list(checkpoint.pendingSitemaps).length,
@@ -208,6 +256,7 @@ function verifyTransition(previous, delta) {
   const next = delta.summary;
   verifyRecovery(previous, next);
   verifyInspection(previous, next, { initial: delta.baseBatch === 0 });
+  verifyHoldProgress(previous, next);
   // The live crawler emits net Set additions/removals. Replacing an existing
   // processed result emits both its removal and its replacement. Counts can
   // therefore be checked using this small header without rereading URL sets.
@@ -215,9 +264,9 @@ function verifyTransition(previous, delta) {
     const expected = (previous.counts[field] ?? 0) + list(delta[`${field}Added`]).length - list(delta[`${field}Removed`]).length;
     if ((next.counts[field] ?? 0) !== expected) fail('a journal entry does not match the preceding progress totals.');
   }
-  for (const [field, key] of [['pendingSitemaps', 'pendingSitemapCount'], ['reviewedSitemaps', 'reviewedSitemapCount'], ['pendingResources', 'pendingResourceCount']]) {
-    if (previous[key] === undefined || next[key] === undefined) continue;
-    const expected = previous[key] + list(delta[`${field}Added`]).length - list(delta[`${field}Removed`]).length;
+  for (const [field, key] of [['pendingSitemaps', 'pendingSitemapCount'], ['reviewedSitemaps', 'reviewedSitemapCount'], ['pendingResources', 'pendingResourceCount'], ['heldPageUrls', 'heldPageCount'], ['growthExemptPageUrls', 'growthExemptPageCount']]) {
+    if ((previous[key] === undefined && !['heldPageCount', 'growthExemptPageCount'].includes(key)) || next[key] === undefined) continue;
+    const expected = (previous[key] ?? 0) + list(delta[`${field}Added`]).length - list(delta[`${field}Removed`]).length;
     if (next[key] !== expected) fail('a journal entry does not match the preceding queue totals.');
   }
   if (next.inspection) {
@@ -236,6 +285,23 @@ function verifyRecovery(previous, next, { snapshot = false } = {}) {
   if (!snapshot && !previous?.crawlRecovery && next.crawlRecovery) fail('URL recovery requires its full restored checkpoint before delta saves.');
 }
 
+function verifyGrowthEvidence(previous, next) {
+  if (!previous?.urlGrowth) return;
+  if (!next?.urlGrowth) fail('saved URL-growth evidence cannot be removed.');
+  const nextCauses = new Map((next.urlGrowth.causes ?? []).map(cause => [cause.id, cause]));
+  for (const cause of previous.urlGrowth.causes ?? []) {
+    if (JSON.stringify(nextCauses.get(cause.id)) !== JSON.stringify(cause)) fail('a reproduced URL-growth cause cannot be removed or changed.');
+  }
+  const limit = previous.urlGrowth.limitation, after = next.urlGrowth.limitation;
+  if (limit && (!after || after.reason !== limit.reason || after.byteBudget !== limit.byteBudget || after.unretainedEdges < limit.unretainedEdges)) fail('the saved URL-growth evidence limitation cannot be removed or reduced.');
+}
+
+function verifyHoldProgress(previous, next) {
+  verifyGrowthEvidence(previous, next);
+  if (previous.heldPageCount !== undefined && next.heldPageCount === undefined) fail('saved hold progress cannot be removed.');
+  if (previous.growthExemptPageCount !== undefined && next.growthExemptPageCount === undefined) fail('saved independent page progress cannot be removed.');
+}
+
 function verifyEntryScopeTransition(previous, checkpoint, transition, baseline) {
   if (!transition || transition.reason !== 'entry-redirect' || !baseline) fail('the crawl scope changed without its saved entry checkpoint.');
   validateBaseline(baseline);
@@ -243,7 +309,7 @@ function verifyEntryScopeTransition(previous, checkpoint, transition, baseline) 
       checkpoint.sessionId !== baseline.sessionId || checkpoint.startUrl !== baseline.startUrl || sameScope(checkpoint, baseline)) fail('invalid entry redirect transition.');
   if (previous && (previous.batch !== baseline.batch || !sameScope(previous, baseline))) fail('the entry redirect baseline is no longer current.');
   const counts = previous?.summary?.counts ?? baseline.counts;
-  if (baseline.pending.length !== 1 || baseline.pending[0] !== baseline.startUrl || baseline.audited.length || baseline.processedOther.length || list(baseline.checkedResources).length || list(baseline.pendingResources).length || list(baseline.omitted).length || list(baseline.linkOnlyPending).length || list(baseline.linkOnlyChecked).length || list(baseline.inspectionGroups).length || baseline.pendingSitemaps.length || baseline.reviewedSitemaps.length ||
+  if (baseline.pending.length !== 1 || baseline.pending[0] !== baseline.startUrl || baseline.audited.length || baseline.processedOther.length || list(baseline.checkedResources).length || list(baseline.pendingResources).length || list(baseline.heldPageUrls).length || list(baseline.growthExemptPageUrls).length || list(baseline.omitted).length || list(baseline.linkOnlyPending).length || list(baseline.linkOnlyChecked).length || list(baseline.inspectionGroups).length || baseline.pendingSitemaps.length || baseline.reviewedSitemaps.length ||
       counts.audited !== 0 || counts.processedOther !== 0 || (counts.checkedResources ?? 0) !== 0 || counts.pending !== 1 || counts.known !== 1 ||
       (previous?.summary?.pendingSitemapCount ?? 0) !== 0 || (previous?.summary?.reviewedSitemapCount ?? 0) !== 0 || (previous?.summary?.pendingResourceCount ?? 0) !== 0) fail('only an untouched saved entry can change crawl scope.');
 }
@@ -322,6 +388,7 @@ export function prepareCheckpointWrite(tx, controls, { checkpoint = null, delta 
     if (!delta) {
       const writeSnapshot = () => {
         verifyRecovery(previous?.summary, checkpoint, { snapshot: true });
+        verifyGrowthEvidence(previous?.summary, checkpoint);
         const base = { kind: 'snapshot', batch: checkpoint.batch };
         const head = headFor(checkpoint, base);
         queueCheckpointPayload(tx, controls, { store: 'crawlCheckpointBases', property: 'checkpoint', source: checkpoint, staged, slot: 'checkpoint', onStored: () => {
@@ -390,8 +457,11 @@ function stateFrom(checkpoint) {
     // arrays as well would double the long-lived queue while replaying.
     checkpoint: { version: 1, ...identity(checkpoint), batch: checkpoint.batch, counts: checkpoint.counts, canContinue: checkpoint.canContinue, discoveryComplete: checkpoint.discoveryComplete,
       ...(checkpoint.unavailable !== undefined ? { unavailable: checkpoint.unavailable } : {}), ...(checkpoint.nonHtml !== undefined ? { nonHtml: checkpoint.nonHtml } : {}),
-      ...(checkpoint.crawlRecovery ? { crawlRecovery: checkpoint.crawlRecovery } : {}), ...(checkpoint.inspection ? { inspection: checkpoint.inspection } : {}), ...(checkpoint.inspectionResourceRecovery ? { inspectionResourceRecovery: checkpoint.inspectionResourceRecovery } : {}) },
-    audited: new Set(), processedOther: new Map(), pending: new Set(), pendingResources: new Set(), checkedResources: new Set(),
+      ...(checkpoint.crawlRecovery ? { crawlRecovery: checkpoint.crawlRecovery } : {}), ...(checkpoint.inspection ? { inspection: checkpoint.inspection } : {}), ...(checkpoint.inspectionResourceRecovery ? { inspectionResourceRecovery: checkpoint.inspectionResourceRecovery } : {}),
+      ...(checkpoint.urlGrowth !== undefined ? { urlGrowth: checkpoint.urlGrowth } : {}),
+      ...(checkpoint.heldPageCount !== undefined || Array.isArray(checkpoint.heldPageUrls) ? { heldPageCount: checkpoint.heldPageCount ?? checkpoint.heldPageUrls.length } : {}), ...(checkpoint.runnablePendingCount !== undefined ? { runnablePendingCount: checkpoint.runnablePendingCount } : {}),
+      ...(checkpoint.growthExemptPageCount !== undefined || Array.isArray(checkpoint.growthExemptPageUrls) ? { growthExemptPageCount: checkpoint.growthExemptPageCount ?? checkpoint.growthExemptPageUrls.length } : {}) },
+    audited: new Set(), processedOther: new Map(), pending: new Set(), pendingResources: new Set(), heldPageUrls: new Set(), growthExemptPageUrls: new Set(), checkedResources: new Set(),
     omitted: new Set(), linkOnlyPending: new Set(), linkOnlyChecked: new Set(), inspectionPolicy, inspectionGroups: new Map(),
     pendingSitemaps: new Set(), reviewedSitemaps: new Set(), discoveryIssues: new Set(),
   };
@@ -401,6 +471,7 @@ function* applyDeltaSteps(state, delta) {
   delta = yield* validateCheckpointDeltaSteps(delta);
   verifyRecovery(state.checkpoint, delta.summary);
   verifyInspection(state.checkpoint, delta.summary, { initial: delta.baseBatch === 0 });
+  verifyHoldProgress(state.checkpoint, delta.summary);
   if (!sameScope(state.checkpoint, delta) || state.checkpoint.batch !== delta.baseBatch) fail('journal batches do not form a continuous saved crawl.');
   for (const field of SET_FIELDS) {
     for (const value of list(delta[`${field}Removed`])) { state[field].delete(value); yield; }
@@ -414,6 +485,8 @@ function* applyDeltaSteps(state, delta) {
   const counts = delta.summary.counts;
   if (counts.audited !== state.audited.size || counts.processedOther !== state.processedOther.size || counts.pending !== state.pending.size || counts.checkedResources !== state.checkedResources.size || (counts.omitted ?? 0) !== state.omitted.size ||
       (delta.summary.pendingResourceCount !== undefined && delta.summary.pendingResourceCount !== state.pendingResources.size) ||
+      (delta.summary.heldPageCount ?? 0) !== state.heldPageUrls.size ||
+      (delta.summary.growthExemptPageCount ?? 0) !== state.growthExemptPageUrls.size ||
       (delta.summary.pendingSitemapCount !== undefined && delta.summary.pendingSitemapCount !== state.pendingSitemaps.size)) fail('a journal entry does not match its progress totals.');
   if (delta.summary.inspection && (delta.summary.inspection.groupCount !== state.inspectionGroups.size || delta.summary.inspection.linkChecks !== state.linkOnlyChecked.size)) fail('inspection groups or link-check roles do not match their progress totals.');
   const changedUrls = new Set();
@@ -421,7 +494,10 @@ function* applyDeltaSteps(state, delta) {
   for (const item of list(delta.processedOtherAdded)) { changedUrls.add(item.url); yield; }
   for (const url of changedUrls) {
     const states = Number(state.audited.has(url)) + Number(state.processedOther.has(url)) + Number(state.pending.has(url)) + Number(state.checkedResources.has(url)) + Number(state.omitted.has(url));
-    if (states > 1 || (state.pendingResources.has(url) && !state.pending.has(url)) || (state.linkOnlyPending.has(url) && !state.pendingResources.has(url)) || (state.linkOnlyChecked.has(url) && !state.checkedResources.has(url))) fail('a changed URL has conflicting crawl roles.');
+    if (states > 1 || (state.pendingResources.has(url) && !state.pending.has(url)) ||
+        (state.heldPageUrls.has(url) && (!state.pending.has(url) || state.pendingResources.has(url))) ||
+        (state.growthExemptPageUrls.has(url) && (!state.pending.has(url) || state.pendingResources.has(url) || state.heldPageUrls.has(url))) ||
+        (state.linkOnlyPending.has(url) && !state.pendingResources.has(url)) || (state.linkOnlyChecked.has(url) && !state.checkedResources.has(url))) fail('a changed URL has conflicting crawl roles.');
     yield;
   }
   state.checkpoint = delta.summary;
@@ -437,9 +513,30 @@ function* restoreFieldSteps(state, field, values) {
   }
 }
 
+function* verifyRestoredHoldRoles(state) {
+  const checkpoint = state.checkpoint;
+  if (checkpoint.heldPageCount !== undefined || checkpoint.growthExemptPageCount !== undefined || checkpoint.urlGrowth !== undefined) {
+    checkedSummary({ ...checkpoint, pendingResourceCount: state.pendingResources.size, pendingSitemapCount: state.pendingSitemaps.size }, checkpoint);
+    if ((checkpoint.heldPageCount ?? 0) !== state.heldPageUrls.size || (checkpoint.growthExemptPageCount ?? 0) !== state.growthExemptPageUrls.size) fail('saved page roles do not match their progress totals.');
+    for (const url of state.heldPageUrls) {
+      checkUrl(url, checkpoint);
+      if (!state.pending.has(url) || state.pendingResources.has(url) || state.growthExemptPageUrls.has(url)) fail('a held URL has conflicting crawl roles.');
+      if (!matchUrlGrowthCause(url, checkpoint.urlGrowth, checkpoint)) fail('a held URL does not match its saved growth evidence.');
+      yield;
+    }
+    for (const url of state.growthExemptPageUrls) {
+      checkUrl(url, checkpoint);
+      if (!state.pending.has(url) || state.pendingResources.has(url)) fail('an independent page URL has conflicting crawl roles.');
+      yield;
+    }
+  }
+}
+
 function* fullCheckpointSteps(state) {
   const result = { ...state.checkpoint, version: 1 };
   const fields = ['audited', 'processedOther', 'pending', 'pendingResources', 'checkedResources', 'pendingSitemaps', 'reviewedSitemaps', 'discoveryIssues'];
+  if (state.checkpoint.heldPageCount !== undefined || state.heldPageUrls.size) fields.push('heldPageUrls');
+  if (state.checkpoint.growthExemptPageCount !== undefined || state.growthExemptPageUrls.size) fields.push('growthExemptPageUrls');
   if (state.inspectionPolicy) {
     result.inspectionPolicy = state.inspectionPolicy;
     fields.push('inspectionGroups', 'omitted', 'linkOnlyPending', 'linkOnlyChecked');
@@ -504,6 +601,7 @@ export async function readJournalCheckpoint(db, sessionId, options = {}) {
   } else {
     for (const field of [...SET_FIELDS, 'processedOther', 'inspectionGroups']) await completeSteps(restoreFieldSteps(state, field, list(baseline[field])), options);
   }
+  await completeSteps(verifyRestoredHoldRoles(state), options);
   baseline = null;
   baselineRecord = null;
   legacy = null;

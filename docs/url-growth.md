@@ -1,10 +1,12 @@
 # URL growth and page counts
 
-PageGate counts inspected **HTML URLs**, not distinct products, articles, or pieces of content. A site can expose a small catalog through millions of different URLs by carrying navigation history, filters, or other state in every link.
+PageGate counts inspected **HTML URLs**, not distinct products, articles, or pieces of content. Finding a URL-generation problem does not require requesting every URL the problem could generate.
 
-## An observed recursive pattern
+## Detect, reproduce, then hold the demonstrated expansion
 
-For example, a product links to a comparison and the comparison links back to the product. If each new link embeds the complete previous URL, the destinations keep changing:
+Starting in v0.6.17, the crawler examines a successfully read HTML page's links **before adding its descendants to the runnable queue**. A suspicious nested URL is an observation; it does not by itself hold a URL or stop the crawl.
+
+For example, a product links to a comparison and the comparison links back to the product. Each link embeds the previous URL:
 
 ```text
 /product
@@ -13,59 +15,78 @@ For example, a product links to a comparison and the comparison links back to th
 /compare?return=/product?return=/compare?return=/product
 ```
 
-The example is shown decoded for readability. Real links percent-encode the nested URLs. A set of completed URL strings prevents fetching the exact same URL again, but it cannot stop this pattern: every destination has a new string.
+This example is decoded for readability. Actual href values percent-encode their nested URLs. Exact-URL deduplication cannot stop the sequence because each URL string is different.
 
-Declaring the same canonical URL does not prove that two responses have identical content, and it does not remove the links that generate the variants. PageGate keeps the actual HTTP and SEO observations for each inspected URL.
+The incremental detector follows actual served links and records their source response, exact href, resolved destination and transformations. A hold requires a connected chain in which the same history-copy transformation recurs after the relevant source history has itself been observed. The detector does not construct hypothetical URLs or infer repeated content from canonical URLs, titles or a fixed sample count.
 
-## Findings added in v0.6.16
+Only descendants matching those demonstrated transformations and their witness ancestry are held. Matching preserves the origin, path, ordinary query values, parameter order and repeated parameters. Product IDs, comparison items, languages, pagination and other content choices are not stripped. Independent seed, sitemap, contract and non-copy links remain eligible for checking. Actual copy links receive a fair diagnostic priority so a connected chain can be reproduced before a broad queue fills the evidence store. Other pages and resource checks continue.
 
-| Rule | Evidence and meaning |
-| --- | --- |
-| `seo-url-recursive-history` | A completely read successful HTML response or a link in that response contains same-origin URL parameters with a repeated path in their nested chain. The finding records the affected URL, parameter chain, source response, and link evidence. Review the link generator for recursive navigation state. |
-| `seo-url-history-propagation` | A link embeds its source URL and that source already carries another same-origin URL parameter. Navigation context is being copied into another destination. The finding does not assert that every resulting URL has identical content. |
+A finite observation does not prove mathematically infinite growth or identical future content. The purpose of a hold is to record an actionable, reproduced URL-generation mechanism without spending all subsequent requests on that same expansion. Unique content or further defects behind a held URL remain unknown.
 
-These rules inspect URL values, regardless of the parameter name. Ordinary page numbers, product options, and a single return destination do not by themselves establish recursive navigation history. External destinations and credential-bearing URL values are not treated as local history. The rules do not click buttons, submit forms, or execute JavaScript.
+## What remains saved
 
-An observed link is evidence that the source emits that destination. It is not proof that an unrequested destination returned HTTP 200. Findings distinguish the successful source response from an unverified linked target. The original source location and decoded URL chain remain available in saved results, HTML/Markdown reports, and **Save all findings for AI**.
+`heldPageUrls` is a subset of `pending`, disjoint from resource checks and independent page candidates. A held URL is neither removed nor counted as HTML-inspected. `heldPageCount` and `runnablePendingCount` make the difference visible without loading the full URL ledger.
 
-## Automatic continuation pauses for review
+A compact `urlGrowth` record carries independently validated causes and the original connected link evidence across batch boundaries. Cause IDs group the mechanism without replacing existing finding keys or counts. Findings, original references and response results remain in their own saved batches. AI JSONL includes the causes, proof, holds, unknown scope and count definitions. Full JSON and resume checkpoints preserve every recorded pending identity.
 
-When a batch contains `seo-url-recursive-history` and more work remains, the automatic whole-site workflow saves the report and checkpoint, then pauses with a specific explanation. The CLI `--all` workflow records `url-growth-review` as its stop reason.
+The journal appends changes to URL membership. Already saved page evidence is not loaded just to show the counters. Large pending inventories are classified cooperatively so Stop remains responsive; storage boundaries do not discard work.
 
-The pending queue, inspected URLs, and earlier findings are retained. `canContinue` remains true. The pause is not a completed inspection, a new page-count limit, or an exclusion rule. An explicit resume can inspect another batch; a one-batch scan remains a one-batch scan. The propagation warning alone does not pause automatic continuation.
+If only held URLs remain, `canContinue` is false and coverage stays incomplete. The app says **“Automatic work ended with an uninspected area.”** The CLI records `url-growth-held`. Ordinary resume preserves holds. **Inspect one batch of held URLs** permits an additional bounded batch while keeping the proof and any remaining or newly generated holds. The CLI equivalent is:
 
-This diagnostic is deliberately narrower than a general guarantee that all infinite URL spaces will be detected. Endless page numbers, generated identifiers, and malformed growing paths can require other evidence. A finite response sample cannot prove that every possible future URL has the same response.
+```sh
+pagegate scan https://example.com --continue reports/pagegate-crawl/checkpoint.json --release-held
+```
+
+The former v0.6.16 `url-growth-review` pause remains readable in historical reports. New crawls no longer stop the entire queue because one batch contains a nested-URL finding.
+
+### Diagnostic memory is separate from crawl scope
+
+The additional cross-page reproduction witnesses have a 2 MiB serialized UTF-16 working-memory allowance. Established proof is retained. If additional witnesses cannot fit, the diagnostic records `urlGrowth.limitation` and its unretained-link count; the app and AI export explain that reproduction is incomplete. No pending URL is dropped, treated as checked, or held without proof because of this allowance. Ordinary HTML, SEO and link checks continue. This bounds the diagnostic's saved state; it is not a lifetime URL-count cap.
 
 ## Read the counters separately
 
-| Counter | What it measures |
+| Counter | Meaning |
 | --- | --- |
-| HTML-inspected URLs | Distinct final URLs whose successful HTML was fully inspected. The same content at different URLs can count more than once. |
-| Pending page URLs | Known URLs waiting for page inspection. Some may ultimately be non-HTML or unavailable. |
-| Pending file checks | Known URLs discovered as resources, such as images, scripts, stylesheets, or frames, waiting for response checks. |
-| Checked file URLs | Completed resource response checks. These are excluded from the HTML-inspected total. |
-| All known URLs | The full known identity count, including pages, resources, unavailable URLs, and redirect aliases. |
+| HTML-inspected URLs | Distinct final URLs whose successful HTML was fully inspected. This is not a count of unique content. |
+| Page URLs waiting for inspection | Known runnable page candidates, excluding held URLs and resource checks. |
+| Held URLs · not inspected | Actual observed URL identities whose additional automatic requests are held for a reproduced cause. |
+| File URLs awaiting checks | Response checks for images, scripts, stylesheets, frames and other resources. |
+| All URLs awaiting checks | Runnable pages, held pages and resources. Holds remain part of this total. |
+| All known URLs | Pages, resources, unavailable URLs and redirect aliases. |
+| Response checks this batch | Check operations, including reused responses. Redirect hops and robots requests mean it is not an exact HTTP request count. |
 
-The page/file breakdown uses saved scalar counts and does not load the full URL ledger just to display totals. An older record without that breakdown says it is unrecorded; it is not silently converted to zero. Failed historical resource URLs cannot always be classified from older records, so subtracting only successful files from the known total does not establish an exact page count.
+Old records without a page/file breakdown remain unrecorded, not zero. Future URLs behind held or otherwise uninspected pages have an unknown count; no imaginary total or completion percentage is shown.
 
-## Repair the source of the variants
+## The sitemap count is not the target
 
-When the varying parameters carry only the visitor's previous locations, keep that state in browser navigation history or other appropriate client state. Public links should identify the destination content. Preserve parameters that genuinely choose content, such as a page number, selected comparison items, or a meaningful filter. Preserve links to specific sections too.
+A sitemap is one source of URL discovery. Internal links can expose legitimate pages absent from it, pagination, redirects, or broken destinations worth reporting. The same site may also have several sitemap files. Neither equality with a sitemap count nor a small count proves a good site.
 
-Keep a usable normal link when JavaScript or storage is unavailable, and keep back/forward navigation working. Review existing bookmarked URLs deliberately; do not indiscriminately strip all parameters or redirect every variant to the homepage.
+The aim is to inspect real published routes and crawler-facing behavior, detect and explain unnecessary URL generation, and clearly retain any scope not individually inspected. PageGate does not force its totals to equal a sitemap or skip everything outside it.
 
-For a fresh view after repairing the site, start a new inspection. Resuming an old queue continues the URLs already discovered before the repair; it does not erase them or reinterpret old results as current facts.
+## Diagnostic rules and limits
 
-References: [Google URL structure guidance](https://developers.google.com/search/docs/crawling-indexing/url-structure), [Google guidance on excessive URL combinations](https://developers.google.com/crawling/docs/faceted-navigation).
+- `seo-url-recursive-history`: a completed successful HTML page or one of its links exposes same-site URL values with a repeated path in the nested chain.
+- `seo-url-history-propagation`: a served link embeds its source URL, which already contains another URL value.
+- `causeId` and `urlGrowthStatus: reproduced`: a retained actual link chain separately establishes a repeated transformation. A shape finding alone stays `observed` and does not authorize a hold.
+
+The rules inspect the served HTML, not JavaScript actions, button clicks, forms or external-site crawl trees. They do not claim to detect every type of endless pagination, generated identifier, growing path, search or filter combination. Meaningful combinations require their own evidence and indexing decisions.
+
+## Website repairs are a separate task
+
+For history-only state, retain the visitor's navigation context in browser history or appropriate client state and keep public hrefs focused on the intended destination. Preserve meaningful parameters and usable links when JavaScript or storage is unavailable. A canonical declaration alone does not remove the links that generate variants. Review legacy URLs deliberately; do not strip every query or redirect every variant to the homepage.
+
+After the website is repaired, start a fresh inspection for a current view. Resuming an old queue preserves its historical URLs and results; it does not relabel the old findings as current observations.
+
+References: [Google URL structure guidance](https://developers.google.com/search/docs/crawling-indexing/url-structure), [excessive URL combinations](https://developers.google.com/crawling/docs/faceted-navigation), [sitemap overview](https://developers.google.com/search/docs/crawling-indexing/sitemaps/overview).
 
 ## 日本語
 
-商品と比較表を往復するたびに、URLへ「戻り先のURL」を入れ、その戻り先にも前のURLが入る作りだと、同じ商品でも別のURLが次々に生まれます。記事の「前の記事」「さらに前の記事」をリンクへ持ち回る作りでも、経路の組み合わせだけURLが増えます。商品や記事の数と、取得したHTMLのURL数は同じではありません。
+v0.6.17では、HTMLを読んだ時点で、現在のURLを次のURLへ埋め込むリンクを調べます。入れ子の形だけでは巡回を止めません。実際のリンクをたどり、同じ生成処理が繰り返されることを確認してから、その経路の追加巡回を保留します。ほかのページ、通常のページ送り、言語別・商品別のページ、ファイルの確認は続けます。
 
-v0.6.16では、こうした戻り先の入れ子と履歴の引き継ぎを「改善候補」に表示します。リンク元・リンク先・どのURLパラメーターで増えたかを保存し、AI用の全結果にも含めます。canonicalの指定だけから、未取得のページを同じ内容だと決めることはしません。
+画面は「観測・再現できたこと」「まだ分からないこと」と、原因になった実際のリンクを表示します。URLは削除せず、「通常のページ検査待ち」「追加巡回を保留・未検査」に分けます。保留だけが残った場合は「自動検査を終了しました。未確認の範囲があります」と表示し、サイト全体の検査完了とは扱いません。
 
-戻り先の入れ子が見つかり、続きがある場合は、保存後に自動継続を一時停止します。画面には原因を表示します。残りのURLと過去の結果は保持し、検査完了にはしません。手動で再開することもできます。件数だけで止める新しい上限はありません。
+通常の再開では保留を維持します。「保留したURLを1回分だけ調べる」で追加確認できます。未検査のURL、その原因、元のリンクの証拠は、保存・再開・AI向け全結果でも残ります。同じ原因の表示をまとめても、以前の指摘や延べ件数は消しません。
 
-画面の数は「HTMLを検査したURL」「確認待ちページURL」「ファイル確認待ち」「判明済み全URL」に分けて読みます。古い記録に内訳がなければ「未記録」と表示します。画像などの通信確認を、HTMLを検査した数へ加えることはありません。
+サイトマップと検査件数を同じにする修正ではありません。サイトマップにない正常なページや404のリンク先も調べます。余計なURLの生成を少ない実例で発見し、追加巡回を制御し、調べていない範囲を明示するための修正です。
 
-サイト側では、戻るための履歴をブラウザー内へ持たせ、リンクには行き先を表すURLを使うのが修正の中心です。ページ番号や比較する商品など、本文を選ぶ条件は残します。修正後のサイトを調べ直すときは新しい検査を開始します。過去の続きから再開すると、修正前に発見したURLも残っているためです。
+再現確認用の追加根拠は2 MiBの保持枠を設けています。枠に収まらない場合は、その件数と再現確認が未完了であることを画面・AI保存に明示します。この理由でURLを捨てたり、検査済みや保留に変えたりはせず、通常の検査を続けます。累計URL数の上限ではありません。

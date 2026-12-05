@@ -35,6 +35,7 @@ test('saved navigation and sitemap evidence recover HTML hidden behind resource 
   assert.deepEqual(cp, before);
   assert.deepEqual(new Set(result.checkpoint.pending), new Set([paths[0], paths[1], paths[6]]));
   assert.deepEqual(result.checkpoint.pendingResources, []);
+  assert.equal(result.checkpoint.runnablePendingCount, 3, 'promoting saved navigation updates the compact runnable total before the next crawl');
   assert.deepEqual(result.checkpoint.checkedResources, [paths[2], paths[3], paths[4], paths[5]]);
   assert.equal(result.promotedResources, 3);
   assert.equal(result.unresolvedResources, 1);

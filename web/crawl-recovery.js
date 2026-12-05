@@ -238,7 +238,8 @@ export function createLegacyUrlRecovery(checkpoint, { previousRecovery = null } 
       ...(inspectionPolicy ? { inspectionGroups: [...inspectionGroups.values()], omitted: [...omitted], linkOnlyPending: [...linkOnlyPending], linkOnlyChecked: [...linkOnlyChecked],
         inspection: { ...checkpoint.inspection, groupCount: inspectionGroups.size, omitted: omitted.size, linkChecks: linkOnlyChecked.size,
           activePending: pending.size, planComplete: !pending.size && !pendingSitemaps.size } } : {}),
-      canContinue: Boolean(pending.size || pendingSitemaps.size), discoveryComplete: false, crawlRecovery };
+      ...(checkpoint.heldPageUrls ? { heldPageCount: checkpoint.heldPageUrls.length, runnablePendingCount: pending.size - checkpoint.heldPageUrls.length } : {}),
+      canContinue: Boolean(pending.size - (checkpoint.heldPageUrls?.length || 0) || pendingSitemaps.size), discoveryComplete: false, crawlRecovery };
     // Newly recovered references can change the resource partition after a
     // prior preparation. Its small inspection marker no longer covers it.
     delete next.inspectionResourceRecovery;

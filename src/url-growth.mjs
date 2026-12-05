@@ -1,4 +1,6 @@
 import { canonicalSiteUrl, findCheck, withReportIndex } from './compare.mjs';
+import { matchUrlGrowthCause, matchUrlGrowthEdge } from '../web/url-growth-state.js';
+export { createUrlGrowthMonitor } from '../web/url-growth-state.js';
 
 export const URL_GROWTH_RULES = Object.freeze(['seo-url-recursive-history', 'seo-url-history-propagation']);
 const GUIDE = 'https://developers.google.com/search/docs/crawling-indexing/url-structure';
@@ -177,6 +179,12 @@ function analyzeIndexedUrlGrowth(report) {
     evidence.urlGrowth.sourceUrlLength = source.urlLength;
     evidence.urlGrowth.sourceHistory = source.firstNested;
     add(URL_GROWTH_RULES[1], target, evidence, reference, source);
+  }
+  const growth = report.crawlProgress?.urlGrowth ?? report.continuation?.urlGrowth ?? report.urlGrowth;
+  for (const finding of findings.values()) {
+    const cause = matchUrlGrowthEdge(finding.sourceUrl, { kind: 'link', targetUrl: finding.targetUrl }, growth, { origin }) ?? matchUrlGrowthCause(finding.targetUrl, growth, { origin });
+    if (cause) { finding.causeId = cause.id; finding.urlGrowthStatus = 'reproduced'; }
+    else finding.urlGrowthStatus = 'observed';
   }
   return [...findings.values()];
 }

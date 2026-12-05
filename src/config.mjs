@@ -10,6 +10,7 @@ export function httpUrl(value,label='URL') {
 export function validateConfig(input) {
   if(!input||typeof input!=='object') throw new Error('A scan configuration is required.');
   const config={startUrl:httpUrl(input.startUrl,'Site URL')};
+  if(input.releaseUrlGrowthHolds!==undefined){if(typeof input.releaseUrlGrowthHolds!=='boolean')throw new Error('releaseUrlGrowthHolds must be true or false.');config.releaseUrlGrowthHolds=input.releaseUrlGrowthHolds;}
   if(input.inspectionMode!==undefined) config.inspectionMode=normalizeInspectionMode(input.inspectionMode);
   for(const [key,[min,max,defaultValue]] of Object.entries(numbers)) {
     const val=input[key]===undefined?defaultValue:Number(input[key]);

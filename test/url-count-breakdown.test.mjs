@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { gunzipSync } from 'node:zlib';
-import { crawlUrlCounts, resourceProgressCounts } from '../web/crawl-integrity.js';
+import { crawlUrlCounts, resourceProgressCounts, holdProgressCounts, crawlIntegrity, crawlStopReason } from '../web/crawl-integrity.js';
 import { exportAiFindings } from '../web/ai-findings-export.js';
 import { renderHtml, renderMarkdown } from '../src/report.mjs';
 import { app, config, report } from './helpers/ui-app.mjs';
@@ -18,8 +18,46 @@ function mixedReport(id = 'mixed-url-counts') {
 test('URL breakdown uses compact counts for a large crawl without reading its URL arrays', () => {
   const progress = { counts: { audited: 10, pending: 4_000_000, checkedResources: 20, known: 4_000_030 }, pendingResourceCount: 3_999_900, checkedResourceCount: 20 };
   for (const field of ['pending', 'pendingResources', 'checkedResources']) Object.defineProperty(progress, field, { get() { throw new Error(`Unexpected URL ledger access: ${field}`); } });
-  assert.deepEqual(crawlUrlCounts(progress), { auditedHtmlUrls: 10, knownUrls: 4_000_030, pendingUrls: 4_000_000, pendingPageUrls: 100, pendingResourceUrls: 3_999_900, checkedResourceUrls: 20 });
+  assert.deepEqual(crawlUrlCounts(progress), { auditedHtmlUrls: 10, knownUrls: 4_000_030, pendingUrls: 4_000_000, pendingPageUrls: 100, pendingResourceUrls: 3_999_900, checkedResourceUrls: 20, heldPageUrls: 0, runnablePendingUrls: 4_000_000, runnablePageUrls: 100 });
   assert.deepEqual(resourceProgressCounts(progress), { pendingResourceCount: 3_999_900, checkedResourceCount: 20 });
+});
+
+test('held pages stay pending while compact counters distinguish remaining runnable work', () => {
+  const progress = {
+    counts: { audited: 20, pending: 4_000_000, checkedResources: 10, known: 4_000_030 },
+    pendingResourceCount: 7, checkedResourceCount: 10,
+    heldPageCount: 3_999_990, runnablePendingCount: 10, growthExemptPageCount: 3,
+    urlGrowth: { version: 1, causes: [], evidenceEdges: [] }, canContinue: true, discoveryComplete: false,
+  };
+  for (const field of ['pending', 'pendingResources', 'heldPageUrls', 'growthExemptPageUrls', 'checkedResources']) Object.defineProperty(progress, field, { get() { throw new Error(`Unexpected URL ledger access: ${field}`); } });
+  assert.deepEqual(crawlUrlCounts(progress), {
+    auditedHtmlUrls: 20, knownUrls: 4_000_030, pendingUrls: 4_000_000, pendingPageUrls: 3_999_993,
+    pendingResourceUrls: 7, checkedResourceUrls: 10, heldPageUrls: 3_999_990, runnablePendingUrls: 10, runnablePageUrls: 3,
+  });
+  assert.deepEqual(holdProgressCounts(progress), { heldPageCount: 3_999_990, runnablePendingCount: 10, growthExemptPageCount: 3, urlGrowth: progress.urlGrowth });
+  const warning = crawlIntegrity({ crawlProgress: progress }, null, { lang: 'ja' });
+  assert.equal(warning.incomplete, true);
+  assert.equal(warning.held, 3_999_990);
+  assert.match(warning.message, /未検査のまま保留/);
+  assert.match(warning.message, /さらに何件あるかは分かりません/);
+});
+
+test('hold count helpers do not overwrite legacy records or produce negative runnable totals', () => {
+  assert.deepEqual(holdProgressCounts({ counts: { pending: 4 } }), {});
+  assert.equal(crawlUrlCounts({ counts: { pending: 4 }, pendingResourceCount: 2, heldPageCount: 3 }).heldPageUrls, null);
+  assert.equal(crawlUrlCounts({ counts: { pending: 4 }, pendingResourceCount: 1, heldPageCount: 2, runnablePendingCount: 4 }).runnablePendingUrls, null);
+  const checkpoint = { counts: { pending: 3 }, pendingResources: [], heldPageUrls: ['https://example.com/a', 'https://example.com/b'] };
+  assert.deepEqual(holdProgressCounts(checkpoint), { heldPageCount: 2, runnablePendingCount: 1 });
+  assert.equal(crawlUrlCounts(checkpoint).runnablePageUrls, 1);
+});
+
+test('saved selective hold status belongs to its exact batch and keeps older review records readable', () => {
+  for (const stopReason of ['url-growth-held', 'url-growth-review']) {
+    const scan = { batchSession: { sessionId: 'held', batch: 2, stopReason }, crawlProgress: { sessionId: 'held', batch: 2 } };
+    assert.equal(crawlStopReason(scan), stopReason);
+    assert.equal(crawlStopReason({ ...scan, crawlProgress: { sessionId: 'held', batch: 3 } }), null);
+    assert.equal(crawlStopReason({ ...scan, crawlProgress: { sessionId: 'different', batch: 2 } }), null);
+  }
 });
 
 test('old missing resource counts remain unknown while explicit zero resources yields a page count', () => {
@@ -84,7 +122,7 @@ test('live progress distinguishes pending pages and files instead of calling all
 test('portable reports and AI JSONL preserve count definitions and an unknown legacy breakdown', async () => {
   const scan = mixedReport('ai-url-counts');
   for (const output of [renderHtml(scan, { lang: 'ja' }), renderMarkdown(scan, { lang: 'ja' })]) {
-    assert.match(output, /確認待ちページURL 2/);
+    assert.match(output, /通常のページ検査待ち 2/);
     assert.match(output, /ファイル確認待ち 3/);
     assert.match(output, /判明済み全URL 8/);
     assert.match(output, /商品や記事の数ではなく/);

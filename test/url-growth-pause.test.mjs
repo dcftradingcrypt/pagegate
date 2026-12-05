@@ -30,13 +30,14 @@ async function recursiveSite(t) {
   return { directory, current: { startUrl: `${origin}/product`, basePath: '/', allowPrivate: true, respectRobots: false, discoverSitemaps: false, concurrency: 1, maxPages: 3, maxChecks: 20 } };
 }
 
-test('CLI saves recursive URL evidence and the full remaining queue before pausing automatic batches', { timeout: 10000 }, async t => {
+test('CLI continues until only reproduced URL-growth holds remain, and keeps the complete pending record', { timeout: 10000 }, async t => {
   const { directory, current } = await recursiveSite(t);
   const result = await runBatches({ directory, current });
-  assert.equal(result.manifest.stopReason, 'url-growth-review');
-  assert.equal(result.manifest.batches.length, 1);
+  assert.equal(result.manifest.stopReason, 'url-growth-held');
+  assert.ok(result.manifest.batches.length > 1, 'a shape warning alone must not stop the earlier batch');
   assert.equal(result.manifest.complete, false);
-  assert.equal(result.checkpoint.canContinue, true);
+  assert.equal(result.checkpoint.canContinue, false);
+  assert.equal(result.checkpoint.heldPageUrls.length, result.checkpoint.pending.length);
   assert.ok(result.checkpoint.pending.length > 0);
   const saved = JSON.parse(await readFile(path.join(result.manifest.directory, 'checkpoint.json'), 'utf8'));
   assert.deepEqual(saved.pending, result.checkpoint.pending);
@@ -44,18 +45,22 @@ test('CLI saves recursive URL evidence and the full remaining queue before pausi
   const firstBytes = await readFile(firstFile, 'utf8');
   assert.ok(JSON.parse(firstBytes).findings.some(finding => finding.rule === 'seo-url-recursive-history'));
   for (const format of ['html', 'markdown']) {
-    const rendered = await readFile(path.join(result.manifest.directory, result.manifest.batches[0][format]), 'utf8');
-    assert.match(rendered, /自動継続を一時停止/u);
+    const rendered = await readFile(path.join(result.manifest.directory, result.manifest.batches.at(-1)[format]), 'utf8');
+    assert.match(rendered, /保留|未確認の範囲/u);
   }
   const resumed = await runBatches({ directory, current, continuation: saved });
-  assert.equal(resumed.manifest.stopReason, 'url-growth-review');
-  assert.equal(resumed.manifest.batches.length, 2, 'an explicit resume can inspect the next saved batch');
-  assert.equal(resumed.checkpoint.counts.audited, 6);
+  assert.equal(resumed.manifest.stopReason, 'url-growth-held');
+  assert.equal(resumed.manifest.batches.length, result.manifest.batches.length, 'normal resume must not start an empty batch or release a hold');
+  const released = await runBatches({ directory, current: { ...current, releaseUrlGrowthHolds: true }, continuation: saved });
+  assert.equal(released.manifest.batches.length, result.manifest.batches.length + 1);
+  assert.ok(released.checkpoint.counts.audited > saved.counts.audited);
+  assert.ok(released.checkpoint.heldPageUrls.length > 0, 'new expansion stays held after the explicit extra check');
   assert.equal(await readFile(firstFile, 'utf8'), firstBytes, 'the original evidence is preserved');
 });
 
-test('browser pauses after saving a real URL-growth report and exports the evidence for AI', { timeout: 10000 }, async t => {
+test('browser saves selective holds, preserves them across reload and portable import, and exports evidence for AI', { timeout: 10000 }, async t => {
   const { current } = await recursiveSite(t);
+  current.maxPages = 30;
   const scanned = await scanSite(current);
   assert.ok(scanned.findings.some(finding => finding.rule === 'seo-url-recursive-history'));
   const originalReport = structuredClone(scanned);
@@ -66,40 +71,48 @@ test('browser pauses after saving a real URL-growth report and exports the evide
   await ui.call('beginScan', { current, baseline: null }, true);
   assert.equal(ui.context.__runs, 1);
   assert.equal(ui.state.job.state, 'paused');
-  assert.match(ui.state.pauseReason, /戻り先URL|入れ子/u);
+  assert.match(ui.state.pauseReason, /未確認の範囲|保留/u);
   assert.deepEqual(scanned, originalReport, 'saving the stop reason does not mutate the runner report or its commit identity');
   const sessionId = scanned.continuation.sessionId;
-  assert.equal(ui.state.sessions[0].stopReason, 'url-growth-review');
+  assert.equal(ui.state.sessions[0].stopReason, 'url-growth-held');
   const savedBatch = await ui.call('databaseGet', 'crawlBatches', [sessionId, 1]);
-  assert.equal(savedBatch.report.batchSession.stopReason, 'url-growth-review');
-  assert.equal(ui.call('findingSnapshot', savedBatch.report).batchSession.stopReason, 'url-growth-review');
+  assert.equal(savedBatch.report.batchSession.stopReason, 'url-growth-held');
+  assert.equal(ui.call('findingSnapshot', savedBatch.report).batchSession.stopReason, 'url-growth-held');
   const saved = await ui.call('latestCheckpoint', sessionId);
   assert.deepEqual([...saved.pending], pending);
-  assert.equal(saved.canContinue, true);
+  assert.equal(saved.heldPageUrls.length, pending.length);
+  assert.equal(saved.urlGrowth.causes.length, 1);
+  assert.match(ui.node('#report-content').innerHTML, /通常のページ検査待ち|追加巡回を保留/u);
+  assert.equal(saved.canContinue, false);
   assert.equal(saved.discoveryComplete, false);
   const restored = app(ui.database);
   await restored.call('openSession', sessionId);
   assert.ok(restored.call('entriesForFilter').some(entry => entry.finding.rule === 'seo-url-recursive-history'));
   assert.equal(restored.state.pauseReason, '', 'the new tab has no transient pause message');
-  assert.match(restored.node('#report-content').innerHTML, /class="session-stop-note"[^>]*>[^<]*自動継続を一時停止/u);
-  for (const rendered of [restored.call('makeHtml'), restored.call('makeMarkdown')]) assert.match(rendered, /自動継続を一時停止/u);
+  assert.match(restored.node('#report-content').innerHTML, /未確認の範囲|保留/u);
+  for (const rendered of [restored.call('makeHtml'), restored.call('makeMarkdown')]) assert.match(rendered, /未確認の範囲|保留/u);
   const portable = await restored.call('portableReport'), fresh = app();
-  assert.equal(portable.savedCrawl.batches[0].report.batchSession.stopReason, 'url-growth-review');
+  assert.equal(portable.savedCrawl.batches[0].report.batchSession.stopReason, 'url-growth-held');
   await fresh.call('importReport', structuredClone(portable));
-  assert.equal(fresh.state.sessions[0].stopReason, 'url-growth-review');
-  assert.match(fresh.node('#report-content').innerHTML, /class="session-stop-note"[^>]*>[^<]*自動継続を一時停止/u);
+  assert.equal(fresh.state.sessions[0].stopReason, 'url-growth-held');
+  assert.match(fresh.node('#report-content').innerHTML, /未確認の範囲|保留/u);
   const rekeyed = rekeySavedCrawl(portable, 'restored-growth-session'), renamed = app();
   await renamed.call('importReport', rekeyed);
-  assert.equal(renamed.state.sessions[0].stopReason, 'url-growth-review');
-  assert.match(renamed.node('#report-content').innerHTML, /class="session-stop-note"[^>]*>[^<]*自動継続を一時停止/u);
+  assert.equal(renamed.state.sessions[0].stopReason, 'url-growth-held');
+  assert.match(renamed.node('#report-content').innerHTML, /未確認の範囲|保留/u);
   await restored.call('exportAiResults');
   assert.equal(restored.downloads.length, 1);
   const text = gunzipSync(Buffer.from(await restored.downloads[0].blob.arrayBuffer())).toString();
   const records = text.trim().split('\n').map(JSON.parse);
   const findings = records.filter(record => record.type === 'finding');
-  assert.equal(records.find(record => record.type === 'inspection-context').stopReason, 'url-growth-review');
+  assert.equal(records.find(record => record.type === 'inspection-context').stopReason, 'url-growth-held');
   assert.ok(findings.some(record => JSON.stringify(record).includes('seo-url-recursive-history')));
   assert.ok(findings.some(record => JSON.stringify(record).includes('return')));
+  const context = records.find(record => record.type === 'inspection-context');
+  assert.equal(context.progress.heldPageCount, pending.length);
+  assert.equal(context.progress.urlGrowth.causes.length, 1);
+  assert.equal(records.at(-1).summary?.crawlComplete ?? records.at(-1).crawlComplete, false);
+  assert.ok(findings.some(record => record.finding?.causeId || record.causeId || JSON.stringify(record).includes('causeId')));
 });
 
 test('later clean, manual, or completed batches clear the saved growth pause without erasing its earlier evidence', async () => {
@@ -122,7 +135,7 @@ test('later clean, manual, or completed batches clear the saved growth pause wit
     assert.equal(ui.state.sessions[0].stopReason, null, name);
     const stored = await ui.call('databaseGet', 'crawlBatches', [sessionId, 2]);
     assert.equal(stored.report.batchSession.stopReason, null, name);
-    assert.equal((await ui.call('databaseGet', 'crawlBatches', [sessionId, 1])).report.batchSession.stopReason, 'url-growth-review');
+    assert.equal((await ui.call('databaseGet', 'crawlBatches', [sessionId, 1])).report.batchSession.stopReason, null, 'a shape-only warning does not create a hold or stop the crawl');
     await ui.call('openSession', sessionId);
     assert.doesNotMatch(ui.node('#report-content').innerHTML, /class="session-stop-note"[^>]*>[^<]*自動継続を一時停止/u, name);
     await ui.call('importReport', structuredClone(olderBackup));

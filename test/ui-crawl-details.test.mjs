@@ -45,6 +45,7 @@ function pending(scan, urls) {
   scan.continuation.canContinue = urls.length > 0;
   scan.continuation.discoveryComplete = urls.length === 0;
   scan.continuation.counts.pending = urls.length;
+  scan.continuation.runnablePendingCount = urls.length - scan.continuation.heldPageCount;
   scan.continuation.counts.known = scan.continuation.audited.length + scan.continuation.processedOther.length + urls.length;
 }
 

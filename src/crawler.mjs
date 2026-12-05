@@ -8,6 +8,8 @@ import { SCAN_DEFAULTS, SCAN_LIMITS, RESPONSE_CACHE_LIMITS, BATCH_LIMITS } from 
 import { validateContinuation, continuationValidationSteps, newSessionId } from './continuation.mjs';
 import { normalizeInspectionMode } from '../web/inspection-plan.js';
 import { INSPECTION_RESOURCE_HISTORY_WARNING } from '../web/inspection-recovery.js';
+import { inspectUrlNesting } from './url-growth.mjs';
+import { createUrlGrowthMonitor } from '../web/url-growth-state.js';
 
 const HTML_TYPES = new Set(['text/html', 'application/xhtml+xml']);
 const INSPECTION_HISTORY_NOTICE = 'The earlier full-crawl checkpoint does not identify which pending URLs came from HTML links. Unselected URL patterns from that checkpoint remain individually unverified; only links observed during this diagnostic inspection receive response checks.';
@@ -70,7 +72,7 @@ function normalizeConfig(input) {
     integer(link.minOccurrences, 1, 1, 10000, 'minOccurrences');
   }
   if (!Array.isArray(input.seedUrls ?? []) || (input.seedUrls ?? []).length > SCAN_LIMITS.seedUrls) throw new TypeError(`seedUrls must be an array of at most ${SCAN_LIMITS.seedUrls} URLs.`);
-  for (const name of ['checkExternal', 'allowPrivate', 'respectRobots', 'discoverSitemaps']) {
+  for (const name of ['checkExternal', 'allowPrivate', 'respectRobots', 'discoverSitemaps', 'releaseUrlGrowthHolds']) {
     if (input[name] != null && typeof input[name] !== 'boolean') throw new TypeError(`${name} must be a boolean.`);
   }
   return {
@@ -87,6 +89,7 @@ function normalizeConfig(input) {
     allowPrivate: input.allowPrivate ?? false,
     respectRobots: input.respectRobots ?? true,
     discoverSitemaps: input.discoverSitemaps ?? true,
+    ...(input.releaseUrlGrowthHolds ? { releaseUrlGrowthHolds: true } : {}),
     seedUrls: [...new Set((input.seedUrls ?? []).map((value) => normalizeHttpUrl(value, startUrl)))],
     criticalLinks: criticalLinks.map((link) => ({ id: link.id, label: String(link.label ?? link.id), sourcePath: link.sourcePath, destination: link.destination, minOccurrences: link.minOccurrences ?? 1 })),
   };
@@ -180,6 +183,12 @@ function* initializeCrawlSession(input, continuation = null) {
     startUrl: config.startUrl, origin: previous?.origin ?? new URL(config.startUrl).origin, basePath: config.basePath,
     audited: collections?.audited ?? new ChangingSet(), pending: collections?.pending ?? new ChangingSet(),
     pendingResources: collections?.pendingResources ?? new ChangingSet(), checkedResources: collections?.checkedResources ?? new ChangingSet(),
+    heldPageUrls: collections?.heldPageUrls ?? new ChangingSet(), growthExemptPageUrls: collections?.growthExemptPageUrls ?? new ChangingSet(),
+    urlGrowth: previous?.urlGrowth ?? null,
+    frontierCursor: null,
+    // Scheduling only: serialized one-page resumes also give ordinary work a
+    // turn at least every third batch. URL eligibility never uses this value.
+    probeStreak: (previous?.batch ?? 0) % 3,
     omitted: collections?.omitted ?? new ChangingSet(), linkOnlyPending: collections?.linkOnlyPending ?? new ChangingSet(), linkOnlyChecked: collections?.linkOnlyChecked ?? new ChangingSet(),
     // Old sampling is retired. Restore its saved work at this resume boundary;
     // the first committed batch must replace the old partition in one snapshot.
@@ -216,7 +225,7 @@ function* initializeCrawlSession(input, continuation = null) {
     state.omitted = new ChangingSet(); state.linkOnlyPending = new ChangingSet(); state.linkOnlyChecked = new ChangingSet();
     if (state.discoveryIssues.delete(INSPECTION_HISTORY_NOTICE)) state.snapshotRequired = true;
   }
-  state.collections = [state.audited, state.processedOther, state.pending, state.pendingResources, state.checkedResources, state.omitted, state.linkOnlyPending, state.linkOnlyChecked, state.pendingSitemaps, state.reviewedSitemaps, state.discoveryIssues];
+  state.collections = [state.audited, state.processedOther, state.pending, state.pendingResources, state.checkedResources, state.heldPageUrls, state.growthExemptPageUrls, state.omitted, state.linkOnlyPending, state.linkOnlyChecked, state.pendingSitemaps, state.reviewedSitemaps, state.discoveryIssues];
   for (const collection of state.collections) collection.reset();
   const handle = Object.freeze({});
   liveSessions.set(handle, state);
@@ -266,10 +275,13 @@ function sessionProgress(state) {
   };
   return {
     version: 1, sessionId: state.sessionId, batch: state.batch, startUrl: state.startUrl, origin: state.origin, basePath: state.basePath,
-    counts, canContinue: Boolean(state.pending.size || state.pendingSitemaps.size),
+    counts, canContinue: Boolean(state.pending.size - state.heldPageUrls.size || state.pendingSitemaps.size),
     discoveryComplete: state.batch > 0 && !state.pending.size && !state.pendingSitemaps.size && !state.omitted.size && !state.linkOnlyChecked.size && !state.discoveryIssues.size && !state.crawlRecovery,
     unavailable: state.unavailable, nonHtml: state.nonHtml, pendingSitemapCount: state.pendingSitemaps.size, reviewedSitemapCount: state.reviewedSitemaps.size,
     pendingResourceCount: state.pendingResources.size, checkedResourceCount: state.checkedResources.size,
+    heldPageCount: state.heldPageUrls.size, runnablePendingCount: state.pending.size - state.heldPageUrls.size,
+    growthExemptPageCount: state.growthExemptPageUrls.size,
+    ...(state.urlGrowth ? { urlGrowth: state.urlGrowth } : {}),
     discoveryIssues: [...state.discoveryIssues],
     ...(state.crawlRecovery ? { crawlRecovery: state.crawlRecovery } : {}),
   };
@@ -283,6 +295,7 @@ function fullCheckpoint(state) {
   return {
     ...summary, audited: [...state.audited], processedOther: [...state.processedOther.values()].map(item => ({ ...item })), pending: [...state.pending],
     pendingResources: [...state.pendingResources], checkedResources: [...state.checkedResources],
+    heldPageUrls: [...state.heldPageUrls], growthExemptPageUrls: [...state.growthExemptPageUrls],
     pendingSitemaps: [...state.pendingSitemaps], reviewedSitemaps: [...state.reviewedSitemaps],
   };
 }
@@ -309,6 +322,8 @@ function checkpointDelta(state, baseBatch) {
     pendingAdded: [...state.pending.added], pendingRemoved: [...state.pending.removed],
     pendingResourcesAdded: [...state.pendingResources.added], pendingResourcesRemoved: [...state.pendingResources.removed],
     checkedResourcesAdded: [...state.checkedResources.added], checkedResourcesRemoved: [...state.checkedResources.removed],
+    heldPageUrlsAdded: [...state.heldPageUrls.added], heldPageUrlsRemoved: [...state.heldPageUrls.removed],
+    growthExemptPageUrlsAdded: [...state.growthExemptPageUrls.added], growthExemptPageUrlsRemoved: [...state.growthExemptPageUrls.removed],
     pendingSitemapsAdded: [...state.pendingSitemaps.added], pendingSitemapsRemoved: [...state.pendingSitemaps.removed],
     reviewedSitemapsAdded: [...state.reviewedSitemaps.added], discoveryIssuesAdded: [...state.discoveryIssues.added],
     summary: sessionProgress(state),
@@ -323,7 +338,9 @@ function validateChangedIdentities(state, delta) {
   validateContinuation({
     version: 1, sessionId: state.sessionId, batch: state.batch, startUrl: state.startUrl, origin: state.origin, basePath: state.basePath,
     audited: delta.auditedAdded, processedOther: delta.processedOtherAdded,
-    pending: [...delta.pendingAdded, ...delta.pendingResourcesAdded], pendingResources: delta.pendingResourcesAdded, checkedResources: delta.checkedResourcesAdded,
+    pending: [...delta.pendingAdded, ...delta.pendingResourcesAdded, ...delta.heldPageUrlsAdded, ...delta.growthExemptPageUrlsAdded], pendingResources: delta.pendingResourcesAdded, checkedResources: delta.checkedResourcesAdded,
+    heldPageUrls: delta.heldPageUrlsAdded, growthExemptPageUrls: delta.growthExemptPageUrlsAdded,
+    ...(state.urlGrowth ? { urlGrowth: state.urlGrowth } : {}),
     pendingSitemaps: delta.pendingSitemapsAdded, reviewedSitemaps: delta.reviewedSitemapsAdded,
     discoveryIssues: delta.discoveryIssuesAdded, discoveryComplete: false, canContinue: delta.summary.canContinue,
   });
@@ -366,7 +383,7 @@ export async function scanSite(input, { signal, onProgress, continuation = null,
   if (state.deferredResponsesPolicy !== deferredPolicy || signal?.aborted) clearDeferredResponses(state);
   state.deferredResponsesPolicy = deferredPolicy;
   while (state.deferredResponses.size > config.concurrency) removeDeferredResponse(state, state.deferredResponses.keys().next().value);
-  const before = { batch: state.batch, origin: state.origin, basePath: state.basePath, inspectionTransition: state.inspectionTransition, snapshotRequired: state.snapshotRequired };
+  const before = { batch: state.batch, origin: state.origin, basePath: state.basePath, inspectionTransition: state.inspectionTransition, snapshotRequired: state.snapshotRequired, urlGrowth: state.urlGrowth, probeStreak: state.probeStreak };
   state.busy = true;
   for (const collection of state.collections) collection.reset();
   try {
@@ -377,6 +394,9 @@ export async function scanSite(input, { signal, onProgress, continuation = null,
     for (const collection of state.collections) collection.rollback();
     clearDeferredResponses(state);
     Object.assign(state, before);
+    // Iterators cannot be rewound after a failed batch. A fresh lazy walk
+    // starts from the restored committed identities on the next attempt.
+    state.frontierCursor = null;
     throw error;
   } finally {
     if (signal?.aborted || !state.pending.size) clearDeferredResponses(state);
@@ -397,7 +417,7 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
   const releasedBodies = new WeakSet();
   const robotsCache = new Map();
   const crawlTrace = {
-    version: 1, product: 'PageGate', userAgent: 'PageGate/0.6.16', robots: [], robotsOmitted: 0, decisionsOmitted: 0,
+    version: 1, product: 'PageGate', userAgent: 'PageGate/0.6.17', robots: [], robotsOmitted: 0, decisionsOmitted: 0,
     limits: { ...ROBOTS_TRACE_LIMITS },
     crawlLimits: {
       references: SCAN_LIMITS.references, evidenceBytes: BATCH_LIMITS.evidenceBytes,
@@ -408,14 +428,25 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
   const tasks = new Map();
   const auditedUrls = state.audited, processedOther = state.processedOther, pendingPageUrls = state.pending;
   const pendingResources = state.pendingResources, checkedResources = state.checkedResources;
+  const heldPageUrls = state.heldPageUrls, growthExemptPageUrls = state.growthExemptPageUrls;
+  let urlGrowthMonitor, urlGrowthSnapshot = state.urlGrowth;
   const omitted = state.omitted, linkOnlyPending = state.linkOnlyPending, linkOnlyChecked = state.linkOnlyChecked;
   const pendingSitemaps = state.pendingSitemaps, reviewedSitemaps = state.reviewedSitemaps, discoveryIssues = state.discoveryIssues;
   // Set iterators are lazy. A batch with a 300,000-URL saved queue creates
   // tasks only for URLs it attempts, not 300,000 temporary task objects.
-  const previousFrontier = pendingPageUrls.values();
+  const previousFrontier = state.frontierCursor ??= pendingPageUrls.values();
+  // Explicit release applies to the identities held when this batch began.
+  // A lazy iterator avoids duplicating a large hold ledger; additions made by
+  // this batch are excluded below and keep their normal hold policy.
+  const releasedFrontier = config.releaseUrlGrowthHolds ? heldPageUrls.values() : null;
+  let releasedFrontierDone = !releasedFrontier || !heldPageUrls.size;
   let frontierDone = !pendingPageUrls.size;
+  let preferNewWork = false;
+  const YIELD_TASK = Symbol('yield-frontier-classification');
   const queues = [[], [], []];
   const queueHeads = [0, 0, 0];
+  const probeStacks = [[], [], [], []];
+  let probeStreak = state.probeStreak;
   let queuedTasks = 0;
   const candidates = new Map();
   const discovery = { version: 1, inventoryScope: 'batch', method: config.discoverSitemaps ? 'links+sitemaps' : 'links', status: 'complete', pages: [], resources: [], sitemaps: [], excluded: [], counts: {}, notes: [] };
@@ -431,7 +462,7 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
     if (discovery.excluded.length < 1000) discovery.excluded.push(item);
     else discovery.exclusionsTruncated = true;
   };
-  let stopReason = null, evidenceBytes = 0;
+  let stopReason = null, evidenceBytes = 0, classificationBytes = 0;
   let checksPerformed = 0;
   let auditedPages = 0, sitemapsRead = 0;
   const coverage = {
@@ -447,6 +478,9 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
       auditedPages, discoveredPages: candidates.size, sitemapsRead,
       cumulativeAuditedPages: auditedUrls.size, cumulativeDiscoveredPages: auditedUrls.size + processedOther.size + pendingPageUrls.size + checkedResources.size + omitted.size, pendingPages: pendingPageUrls.size,
       pendingResourceCount: pendingResources.size, checkedResourceCount: checkedResources.size,
+      heldPageCount: heldPageUrls.size, runnablePendingCount: pendingPageUrls.size - heldPageUrls.size,
+      urlGrowthCauseCount: urlGrowthSnapshot?.causes?.length ?? 0,
+      ...(urlGrowthSnapshot ? { urlGrowth: urlGrowthSnapshot } : {}),
       ...extra }); } catch { /* observational callback */ }
   };
   const withinScope = (value) => {
@@ -589,7 +623,7 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
   }
 
   const wasProcessed = (url, asPage = true) => auditedUrls.has(url) || processedOther.has(url) || (!asPage && checkedResources.has(url));
-  function removePending(url) { pendingPageUrls.delete(url); pendingResources.delete(url); linkOnlyPending.delete(url); removeDeferredResponse(state, url); }
+  function removePending(url) { pendingPageUrls.delete(url); pendingResources.delete(url); heldPageUrls.delete(url); growthExemptPageUrls.delete(url); linkOnlyPending.delete(url); removeDeferredResponse(state, url); }
   function finishOther(url, state, reason) {
     removePending(url); checkedResources.delete(url); linkOnlyChecked.delete(url); omitted.delete(url);
     if (!auditedUrls.has(url)) processedOther.set(url, { url, state, reason });
@@ -600,7 +634,7 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
     if (!auditedUrls.has(url) && !processedOther.has(url)) { checkedResources.add(url); if (linkOnly) linkOnlyChecked.add(url); }
   }
 
-  function enqueue(value, asPage = false, source = 'link') {
+  function enqueue(value, asPage = false, source = 'link', reference = null) {
     let url;
     try { url = normalizeHttpUrl(value); } catch { return; }
     const scoped = withinScope(url);
@@ -610,41 +644,136 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
     if (new URL(url).origin !== effectiveOrigin && !config.checkExternal) { recordExternal(url); return; }
     asPage = scoped && (asPage || (pendingPageUrls.has(url) && !pendingResources.has(url)));
     if (wasProcessed(url, asPage)) return;
+    const sourceCopy = asPage && reference?.kind === 'link'
+      ? inspectUrlNesting(url, { origin: effectiveOrigin, sourceUrl: reference.sourceUrl })?.copiedSource : null;
+    const probePriority = sourceCopy?.nestedDepth === 1 ? urlGrowthMonitor?.probePriority?.(url) || 1 : 0;
     // Navigation and sitemap URLs need their own HTML/SEO evidence. A shared
     // folder, filename pattern, language, or query shape cannot replace it.
     if (asPage) {
       omitted.delete(url); checkedResources.delete(url); linkOnlyChecked.delete(url); pendingResources.delete(url); linkOnlyPending.delete(url); pendingPageUrls.add(url);
       if (source !== 'continuation') candidate(url, source);
+      const matchingCause = urlGrowthMonitor?.matchUrl(url);
+      const independent = ['baseline', 'contract', 'sitemap', 'entry'].includes(source) ||
+        Boolean(reference?.kind === 'link' && !sourceCopy);
+      if (independent) { growthExemptPageUrls.add(url); heldPageUrls.delete(url); }
+      else if (!growthExemptPageUrls.has(url) && (heldPageUrls.has(url) || (reference ? urlGrowthMonitor?.matchEdge(reference.sourceUrl, reference) : matchingCause))) {
+        // Already running requests finish normally. Holding another expansion
+        // must never discard an HTML response or findings that already arrived.
+        if (!tasks.get(url)?.started) heldPageUrls.add(url);
+        if (heldPageUrls.has(url)) return;
+      }
     } else if (scoped && !pendingPageUrls.has(url)) {
       omitted.delete(url);
       pendingPageUrls.add(url); pendingResources.add(url);
     }
-    if (pages.has(url) || (tasks.has(url) && (!asPage || tasks.get(url).page))) return;
+    if (pages.has(url)) return;
     const existing = tasks.get(url);
     const priority = asPage ? ['baseline', 'contract', 'continuation'].includes(source) ? 0 : 1 : 2;
     if (existing && !existing.done) {
       existing.page ||= asPage;
+      if (probePriority > (existing.probePriority ?? 0)) {
+        existing.probePriority = probePriority;
+        if (!existing.started) probeStacks[probePriority].push(existing);
+      }
       if (priority < existing.priority) {
         existing.priority = priority;
         if (!existing.started) queues[priority].push(existing);
       }
       return;
     }
-    const task = { url, page: asPage, source, priority, done: false, started: false };
+    // A finished response-only check can later become a real page link.
+    // Requeue that promotion so getCheck reads (or refetches) its HTML body;
+    // only an already-page task is complete for the same page role.
+    if (existing?.done && !existing.held && (existing.page || !asPage)) return;
+    const task = { url, page: asPage, source, priority, probePriority, done: false, started: false };
     tasks.set(url, task);
     queues[priority].push(task); queuedTasks++;
+    if (probePriority) probeStacks[probePriority].push(task);
   }
 
   function takeTask() {
-    for (let priority = 0; priority < queues.length; priority++) {
+    const deadline = performance.now() + 8;
+    let examined = 0;
+    const shouldYield = () => ++examined % 128 === 0 && performance.now() >= deadline;
+    const held = url => {
+      if (growthExemptPageUrls.has(url)) return false;
+      if (heldPageUrls.has(url)) return true;
+      if (!urlGrowthMonitor?.matchUrl(url)) return false;
+      heldPageUrls.add(url);
+      classificationBytes += url.length * 2 + 64;
+      // This is a save boundary for new ledger mutations, not a URL limit.
+      // A large old frontier may yield no HTTP requests at all; without a
+      // storage boundary its changed-URL delta could itself exhaust memory.
+      if (classificationBytes + evidenceBytes >= BATCH_LIMITS.evidenceBytes) stopReason ||= 'checkpoint-save';
+      return true;
+    };
+    // Only the hold entries that existed at the start of this explicitly
+    // requested batch are released. Children added now stay held, even if a
+    // live Set iterator encounters them before reaching its end.
+    while (!releasedFrontierDone) {
+      const next = releasedFrontier.next();
+      if (next.done) { releasedFrontierDone = true; break; }
+      const url = next.value;
+      if (heldPageUrls.added.has(url) || !pendingPageUrls.has(url) || !heldPageUrls.has(url) || tasks.has(url) || wasProcessed(url)) {
+        if (shouldYield()) return YIELD_TASK;
+        continue;
+      }
+      const task = { url, page: true, source: 'held-release', priority: 0, started: true, done: false, released: true };
+      tasks.set(url, task);
+      probeStreak = 0;
+      return task;
+    }
+    const takeProbe = () => {
+      // Every probe is a real served href. Prefer a connected return in the
+      // observed chain, then its newest edge, without inventing a test URL.
+      for (let priority = probeStacks.length - 1; priority > 0; priority--) {
+        const stack = probeStacks[priority];
+        while (stack.length) {
+          const task = stack.pop();
+          if (task.started || task.done || task.probePriority !== priority) { if (shouldYield()) return YIELD_TASK; continue; }
+          if (wasProcessed(task.url, task.page)) { task.done = true; queuedTasks--; continue; }
+          if (held(task.url)) {
+            task.done = true; task.held = true; queuedTasks--;
+            if (stopReason === 'checkpoint-save') return null;
+            if (shouldYield()) return YIELD_TASK;
+            continue;
+          }
+          task.started = true; queuedTasks--; probeStreak++;
+          return task;
+        }
+      }
+      return null;
+    };
+    // Reproducing one connected generation path should not wait behind the
+    // whole sitemap. Two probe requests at a time still leave regular pages,
+    // independent errors and resources a turn in the scheduler.
+    if (!preferNewWork && probeStreak < 2) {
+      const probe = takeProbe();
+      if (probe || stopReason) return probe;
+    }
+    // A very large already-saved frontier can need classification without a
+    // request. Between those cooperative slices let newly discovered normal
+    // navigation/resources advance instead of waiting behind millions of
+    // matching old URL variants. This changes order, never eligibility.
+    const priorityOrder = preferNewWork ? [1, 2, 0] : [0, 1, 2];
+    preferNewWork = false;
+    for (const priority of priorityOrder) {
       const queue = queues[priority];
       while (queueHeads[priority] < queue.length) {
         const task = queue[queueHeads[priority]++];
         // Promotion leaves one stale entry in the old, lower-priority queue.
-        if (task.started || task.done || task.priority !== priority) continue;
+        if (task.started || task.done || task.priority !== priority) { if (shouldYield()) return YIELD_TASK; continue; }
+        if (task.probePriority) { if (shouldYield()) return YIELD_TASK; continue; }
         if (omitted.has(task.url) && !pendingPageUrls.has(task.url)) { task.done = true; queuedTasks--; continue; }
         if (wasProcessed(task.url, task.page)) { task.done = true; queuedTasks--; if (!pages.has(task.url)) candidates.delete(task.url); continue; }
+        if (task.page && held(task.url)) {
+          task.done = true; task.held = true; queuedTasks--;
+          if (stopReason === 'checkpoint-save') return null;
+          if (shouldYield()) return YIELD_TASK;
+          continue;
+        }
         task.started = true; queuedTasks--;
+        probeStreak = 0;
         if (queueHeads[priority] > 1024 && queueHeads[priority] * 2 > queue.length) {
           queue.splice(0, queueHeads[priority]); queueHeads[priority] = 0;
         }
@@ -659,16 +788,22 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
           // New discoveries already have batch-local tasks. Existing seeds
           // can also have been queued or completed before this iterator gets
           // to them. Neither needs another task.
-          if (pendingPageUrls.added.has(url) || tasks.has(url) || !pendingPageUrls.has(url)) continue;
+          if (pendingPageUrls.added.has(url) || tasks.has(url) || !pendingPageUrls.has(url)) { if (shouldYield()) return YIELD_TASK; continue; }
           const page = !pendingResources.has(url);
           if (wasProcessed(url, page)) continue;
+          if (page && held(url)) {
+            if (stopReason === 'checkpoint-save') return null;
+            if (shouldYield()) return YIELD_TASK;
+            continue;
+          }
           const task = { url, page, source: 'continuation', priority: 0, started: true, done: false };
           tasks.set(url, task);
+          probeStreak = 0;
           return task;
         }
       }
     }
-    return null;
+    return takeProbe();
   }
 
   async function processPage(url, result) {
@@ -742,7 +877,10 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
       omitted.delete(finalUrl); linkOnlyChecked.delete(finalUrl);
       if (url !== finalUrl) finishOther(url, 'redirect-alias', `Audited as ${finalUrl}`);
     } else finishOther(url, parseState === 'not-html' ? 'not-html' : 'unavailable', check.reason ?? (parseState === 'not-html' ? 'non-html' : parseState === 'truncated' ? 'body-limit' : 'html-unavailable'));
-    for (const reference of retainedReferences) enqueue(reference.targetUrl, reference.kind === 'link', 'link');
+    // Diagnose the HTML's actual links before any matching expansion enters
+    // the runnable queue. Other links and resources keep their normal checks.
+    urlGrowthSnapshot = urlGrowthMonitor.observePage(page, retainedReferences);
+    for (const reference of retainedReferences) enqueue(reference.targetUrl, reference.kind === 'link', 'link', reference);
     emit('crawling', { url });
   }
 
@@ -849,6 +987,13 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
                 if (kind === 'sitemapindex') discoveryIssue(`A declared sitemap outside the crawl origin was listed in ${record.url}.`);
                 return false;
               }
+              if (kind !== 'sitemapindex' && !wasProcessed(url) && pendingPageUrls.has(url) && !pendingResources.has(url)) {
+                // Keep independent sitemap provenance even if an HTML link
+                // discovered the same identity first, without charging it as
+                // another newly discovered sitemap location.
+                if (heldPageUrls.has(url)) enqueue(url, true, 'sitemap');
+                else growthExemptPageUrls.add(url);
+              }
               return kind === 'sitemapindex' ? !mapKnown(url) : !wasProcessed(url) && !omitted.has(url) && (!pendingPageUrls.has(url) || pendingResources.has(url));
             },
           });
@@ -906,6 +1051,15 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
   config.criticalLinks = config.criticalLinks.map((contract) => /^https?:\/\//i.test(contract.destination)
     ? { ...contract, destination: remapSeed(contract.destination, initialScope, { origin: effectiveOrigin, basePath: config.basePath }) }
     : contract);
+  urlGrowthMonitor = createUrlGrowthMonitor({ origin: effectiveOrigin, state: state.urlGrowth });
+  urlGrowthSnapshot = urlGrowthMonitor.snapshot();
+  // Retained witnesses provide exact observed probe destinations after a
+  // restart. They are a compact index, not a copy of the saved URL frontier.
+  for (const edge of urlGrowthSnapshot?.evidenceEdges ?? []) {
+    if (pendingPageUrls.has(edge.targetUrl) && !pendingResources.has(edge.targetUrl) && withinScope(edge.targetUrl)) {
+      enqueue(edge.targetUrl, true, 'continuation', { ...edge, kind: 'link' });
+    }
+  }
   // Prior routes and important source pages get a place in the queue before
   // newly discovered navigation. Removing a menu link cannot hide a lost route.
   for (const seed of config.seedUrls) {
@@ -925,17 +1079,27 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
 
   await new Promise((resolve) => {
     let active = 0;
+    let frontierYieldScheduled = false;
     const stopped = () => {
       if (signal?.aborted) { stopReason = 'cancelled'; return true; }
       if (stopReason) return true;
-      if (pages.size >= config.maxPages && pendingPageUrls.size > pendingResources.size) { coverage.pageLimitReached = true; stopReason = 'page-limit'; return true; }
-      if (checksPerformed >= config.maxChecks && (queuedTasks || !frontierDone)) { coverage.checkLimitReached = true; stopReason = 'check-limit'; return true; }
+      const runnablePages = pendingPageUrls.size - pendingResources.size - heldPageUrls.size;
+      if (pages.size >= config.maxPages && (runnablePages > 0 || !releasedFrontierDone)) { coverage.pageLimitReached = true; stopReason = 'page-limit'; return true; }
+      if (checksPerformed >= config.maxChecks && (queuedTasks || !frontierDone || !releasedFrontierDone)) { coverage.checkLimitReached = true; stopReason = 'check-limit'; return true; }
       return false;
     };
     const pump = () => {
+      if (frontierYieldScheduled) return;
       if (!pendingPageUrls.size) frontierDone = true;
-      while (active < config.concurrency && (queuedTasks || !frontierDone) && !stopped()) {
+      while (active < config.concurrency && (queuedTasks || !frontierDone || !releasedFrontierDone) && !stopped()) {
         const task = takeTask();
+        if (task === YIELD_TASK) {
+          preferNewWork = true;
+          emit('classifying', { message: 'Classifying saved URLs against reproduced URL-growth evidence.' });
+          frontierYieldScheduled = true;
+          setTimeout(() => { frontierYieldScheduled = false; pump(); }, 0);
+          break;
+        }
         if (!task) break;
         if (task.page) candidate(task.url, task.source);
         active += 1;
@@ -958,7 +1122,7 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
           note(`A URL could not be processed: ${task.url}`);
         }).finally(() => { task.done = true; active -= 1; pump(); });
       }
-      if (!active && ((!queuedTasks && frontierDone) || stopped())) resolve();
+      if (!active && !frontierYieldScheduled && ((!queuedTasks && frontierDone && releasedFrontierDone) || stopped())) resolve();
     };
     pump();
   });
@@ -1000,6 +1164,7 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
     let state = 'unvisited', reason = check?.reason ?? null;
     if (omitted.has(url)) { state = 'not-selected'; reason = 'inspection-not-selected'; }
     else if (page?.parseState === 'complete' && page.seo?.version === 1) { state = 'audited'; reason = null; }
+    else if (heldPageUrls.has(url)) { state = 'unvisited'; reason = 'url-growth-held'; }
     else if (['cancelled', 'check-limit'].includes(reason)) state = 'unvisited';
     else if (check?.finalUrl && check.status >= 200 && check.status < 300 && url !== config.startUrl && !withinScope(check.finalUrl)) { state = 'unavailable'; reason = 'redirect-outside-scope'; }
     else if (page?.parseState === 'not-html' || (check?.status >= 200 && check.status < 300 && !HTML_TYPES.has(check.contentType))) { state = 'not-html'; reason = 'non-html'; }
@@ -1015,6 +1180,7 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
     pagesUnvisited: discovery.pages.filter((page) => page.state === 'unvisited').length,
     pagesUnavailable: discovery.pages.filter((page) => page.state === 'unavailable').length,
     pagesNotHtml: discovery.pages.filter((page) => page.state === 'not-html').length,
+    pagesHeld: discovery.pages.filter((page) => page.reason === 'url-growth-held').length,
     fromLinks: discovery.pages.filter((page) => page.sources.includes('link')).length,
     fromSitemaps: discovery.pages.filter((page) => page.sources.includes('sitemap')).length,
     fromBaseline: discovery.pages.filter((page) => page.sources.includes('baseline')).length,
@@ -1039,6 +1205,12 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
   if (coverage.pageLimitReached) note('This batch reached its page limit. Uninspected URLs remain in the continuation checkpoint; new page requests stopped promptly.');
   if (coverage.checkLimitReached) note('The URL-check limit was reached. Some discovered destinations were not checked.');
   if (coverage.referenceLimitReached || coverage.reportSizeLimitReached) note('This batch reached its evidence-size limit. Deferred pages remain in the continuation checkpoint; an oversized single page is recorded as unavailable.');
+  if (stopReason === 'checkpoint-save') note('Classification of saved URLs reached this batch’s storage budget. Every remaining URL is retained; save this batch and continue classification from the next recorded URL.');
+  if (heldPageUrls.size) note(`Additional navigation along reproduced URL-growth paths is held. ${heldPageUrls.size} observed URLs remain uninspected in the saved queue; other URLs continue normally. Content beyond the held paths is unknown.`);
+  if (urlGrowthSnapshot?.limitation) {
+    coverage.complete = false;
+    note('URL-growth diagnosis reached its witness-memory budget. Existing reproduction evidence and held URLs remain saved; ordinary URL, HTML and SEO checks continue. Further URL-growth reproduction could not be confirmed.');
+  }
   if (checks.size && [...checks.values()].some((check) => check.reason?.startsWith('robots-'))) note('Some URLs could not be checked under the site’s robots.txt policy.');
   if (!config.checkExternal) note('External destinations were listed but not checked.');
   if (state.inspectionTransition) note('The retired representative inspection was removed. Its unfetched URLs and response-only page links were restored for individual HTML and SEO inspection. Previously audited HTML and saved findings were retained.');
@@ -1050,14 +1222,24 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
   discovery.status = coverage.cancelled ? 'cancelled' : !coverage.complete || discovery.counts.pagesRemaining ? 'limited' : 'complete';
   note('Checks use server-delivered HTML and HTTP responses. JavaScript is not executed.');
   note('HTML/SEO findings and page-anchor checks apply only to pages read in this batch. Cross-batch duplicate metadata and anchors are not verified; earlier batch findings are not marked resolved by their absence here.');
-  const progressed = state.inspectionTransition || processedOther.changed.size > 0 || [auditedUrls, pendingPageUrls, pendingResources, checkedResources, omitted, linkOnlyPending, linkOnlyChecked, pendingSitemaps, reviewedSitemaps].some(collection => collection.added.size || collection.removed.size);
-  const canContinue = Boolean(pendingPageUrls.size || pendingSitemaps.size);
+  const progressed = state.inspectionTransition || processedOther.changed.size > 0 || [auditedUrls, pendingPageUrls, pendingResources, checkedResources, heldPageUrls, growthExemptPageUrls, omitted, linkOnlyPending, linkOnlyChecked, pendingSitemaps, reviewedSitemaps].some(collection => collection.added.size || collection.removed.size);
+  const canContinue = Boolean(pendingPageUrls.size - heldPageUrls.size || pendingSitemaps.size);
   if (canContinue && !signal?.aborted && !progressed) {
     coverage.complete = false;
     const message = 'Automatic continuation paused because this batch made no progress. Review the limits and settings, then resume the saved queue.';
     discoveryNote(message); note(message);
   }
   state.batch = previous.batch + 1; state.origin = effectiveOrigin; state.basePath = config.basePath;
+  state.urlGrowth = urlGrowthMonitor.snapshot();
+  state.probeStreak = Math.min(2, probeStreak);
+  // A selected request can remain pending when a page/check/evidence limit
+  // or cancellation defers it. Keeping an iterator past that identity would
+  // skip it next time. Retain the cursor only for a clean classification save
+  // with no outstanding runnable batch task; every other pause starts a fresh
+  // cooperative walk of the retained frontier.
+  let outstandingTask = false;
+  for (const task of tasks.values()) if (withinScope(task.url) && pendingPageUrls.has(task.url) && !heldPageUrls.has(task.url)) { outstandingTask = true; break; }
+  if (frontierDone || stopReason !== 'checkpoint-save' || outstandingTask) state.frontierCursor = null;
   // The only permitted live scope change after a saved batch is resolving an
   // otherwise untouched entry that was cancelled before its redirect. It is
   // an explicit, validated snapshot boundary, never a cross-scope delta.
@@ -1069,11 +1251,12 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
   const delta = checkpointDelta(state, previous.batch);
   if (!scopeTransition) validateChangedIdentities(state, delta);
   const report = {
-    schemaVersion: 1, kind: 'scan', toolVersion: '0.6.16',
+    schemaVersion: 1, kind: 'scan', toolVersion: '0.6.17',
     startUrl: config.startUrl, effectiveOrigin, startedAt, finishedAt: new Date().toISOString(), config,
     pages: [...pages.values()].sort((a, b) => a.url.localeCompare(b.url)),
     checks: [...checks.values()].sort((a, b) => a.requestedUrl.localeCompare(b.requestedUrl)),
     references: [...references.values()].sort((a, b) => a.id.localeCompare(b.id)), findings: [], coverage, discovery, crawlTrace,
+    ...(state.urlGrowth ? { urlGrowth: state.urlGrowth } : {}),
     ...(checkpointMode === 'delta' ? { crawlProgress: sessionProgress(state) } : {}),
     ...(checkpoint ? { continuation: checkpoint } : { continuationDelta: delta }),
     ...(scopeTransition ? { scopeTransition } : {}),

@@ -202,6 +202,7 @@ test('restoration reads saved navigation evidence once, restores HTML candidates
     completed.config.inspectionMode = 'full';
     checkpoint.batch++;
     checkpoint.audited.push(...checkpoint.pending); checkpoint.pending = [];
+    checkpoint.runnablePendingCount = 0;
     checkpoint.canContinue = false; checkpoint.discoveryComplete = true;
     checkpoint.counts = { audited: checkpoint.audited.length, processedOther: 0, pending: 0, checkedResources: 1, known: checkpoint.audited.length + 1 };
     completed.continuation = checkpoint;

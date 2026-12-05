@@ -68,7 +68,7 @@ test('saved batch exports retain cumulative progress without implying that pendi
     assert.match(output, /7回目までの巡回の累計/);
     assert.match(output, /HTMLを検査したURL 1250件/);
     assert.match(output, /未確認の全URL 48000件/);
-    assert.match(output, /確認待ちページURL 内訳未記録/);
+    assert.match(output, /通常のページ検査待ち 内訳未記録/);
     assert.match(output, /別の回に分かれたページ同士の重複は判定していません/);
   }
   scan.crawlProgress.counts.pending = -1;

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { runCheck } from './run.mjs';
 import { validateContinuation } from './continuation.mjs';
 import { renderHtml, renderMarkdown, validateReport } from './report.mjs';
-import { crawlUrlCounts, resourceProgressCounts } from '../web/crawl-integrity.js';
+import { crawlUrlCounts, resourceProgressCounts, holdProgressCounts } from '../web/crawl-integrity.js';
 
 const MANIFEST_KIND = 'pagegate-batch-manifest';
 const URL_GROWTH_PAUSE_JA = '戻り先URLが入れ子になり、別URLが増える構造のあるリンクを見つけたため、自動継続を一時停止しました。改善候補で原因のリンクを確認してください。保存済みの結果と残りのURLは保持しています。';
@@ -16,7 +16,7 @@ const batchFiles = batch => {
 const total = (values, key) => values.reduce((sum, value) => sum + (Number(value[key]) || 0), 0);
 const isAudit = finding => Boolean(finding.auditVersion) || ['seo', 'accessibility', 'usability'].includes(finding.category);
 const unique = values => [...new Set(values)];
-const temporaryReasons = new Set(['page-limit', 'check-limit', 'cancelled', 'not-visited', 'batch-limit', 'reference-limit', 'report-size-limit']);
+const temporaryReasons = new Set(['page-limit', 'check-limit', 'cancelled', 'not-visited', 'batch-limit', 'reference-limit', 'report-size-limit', 'checkpoint-save']);
 
 function positiveLimit(value, fallback, label) {
   const limit = value ?? fallback;
@@ -111,7 +111,7 @@ function updateManifest(manifest, checkpoint, { report = null, stopReason = null
     !manifest.previousBatchesUnavailable && !['cancelled', 'no-progress', 'error'].includes(stopReason) &&
     (report ? report.coverage.complete : manifest.complete === true);
   Object.assign(manifest, {
-    batch: checkpoint.batch, counts: { ...checkpoint.counts }, ...resourceProgressCounts(checkpoint), discoveryComplete: checkpoint.discoveryComplete,
+    batch: checkpoint.batch, counts: { ...checkpoint.counts }, ...resourceProgressCounts(checkpoint), ...holdProgressCounts(checkpoint), ...(checkpoint.urlGrowth ? { urlGrowth: checkpoint.urlGrowth } : {}), discoveryComplete: checkpoint.discoveryComplete,
     canContinue: checkpoint.canContinue, unavailable, coverageIssues: issues,
     confirmedErrors, improvementCount: total(manifest.batches, 'improvementCount'),
     complete, exitCode: confirmedErrors ? 1 : complete ? 0 : 2,
@@ -122,14 +122,14 @@ function updateManifest(manifest, checkpoint, { report = null, stopReason = null
 
 function renderIndex(manifest) {
   const counts = manifest.counts, urls = crawlUrlCounts(manifest);
-  const status = manifest.complete ? '見つかった検査範囲の処理が完了しました' : manifest.canContinue ? '続きの検査が残っています' : '確認できない範囲があります';
+  const status = manifest.complete ? '見つかった検査範囲の処理が完了しました' : manifest.canContinue ? '続きの検査が残っています' : urls.heldPageUrls > 0 ? '自動検査を終了しました。未確認の範囲があります。' : '確認できない範囲があります';
   const items = [
     ['HTMLを検査したURL', counts.audited], ['判明済み全URL', counts.known],
-    ['確認待ちページURL', urls.pendingPageUrls ?? '内訳未記録'], ['ファイル確認待ち', urls.pendingResourceUrls ?? '内訳未記録'],
+    ['通常のページ検査待ち', urls.runnablePageUrls ?? '内訳未記録'], ['追加巡回を保留・未検査', urls.heldPageUrls ?? '内訳未記録'], ['ファイル確認待ち', urls.pendingResourceUrls ?? '内訳未記録'],
     ['未確認の全URL', counts.pending], ['ファイル通信確認済み', urls.checkedResourceUrls ?? '内訳未記録'], ['その他の処理済みURL', counts.processedOther],
     ['確認済みエラーの延べ件数', manifest.confirmedErrors], ['改善候補の延べ件数', manifest.improvementCount],
   ];
-  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PageGate — 分割検査の結果</title><style>body{font:16px/1.7 system-ui,sans-serif;color:#172033;background:#f4f6fa;margin:0}main{max-width:1100px;margin:32px auto;padding:0 20px}section{background:#fff;padding:24px;border-radius:12px;margin:20px 0}h1{font-size:28px}h2{font-size:21px}dl{display:flex;flex-wrap:wrap;gap:20px}dl div{min-width:160px}dt{color:#526073;font-size:14px}dd{font-size:25px;font-weight:700;margin:0}code,.url{overflow-wrap:anywhere}table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:10px;border-bottom:1px solid #dce2ec}a{color:#2154aa}.table{overflow:auto}.note{color:#526073}.status{font-weight:700}</style></head><body><main><h1>PageGate — 分割検査の結果</h1><p class="url">${escapeHtml(manifest.startUrl)}</p><section><p class="status">${escapeHtml(status)}</p>${manifest.stopReason === 'url-growth-review' ? `<p class="note">${URL_GROWTH_PAUSE_JA}</p>` : ''}<dl>${items.map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join('')}</dl><p class="note">商品や記事の数ではなく、URLの数です。同じ内容でもURLが異なれば別に数えます。判明済み全URLにはファイルも含みますが、ファイル確認はHTMLを検査した数に含みません。内訳未記録は0件という意味ではありません。</p><p>保存済みレポート：${manifest.batches.length} 回分。停止理由：<code>${escapeHtml(manifest.stopReason || 'running')}</code>。</p><p><a href="checkpoint.json">続きから検査するための記録（JSON）</a> · <a href="manifest.json">集計データ（JSON）</a></p>${manifest.previousBatchesUnavailable ? '<p>この保存先には以前の回のレポートがありません。以前の指摘を含めた全体の合否は確定できません。</p>' : ''}<p class="note">各レポートのSEO判定は、その回で読んだページ同士の比較です。別の回をまたぐタイトル・説明文の重複は検査していません。指摘の件数は各回の延べ件数です。同じリンク先への指摘が複数回に含まれることがあります。</p><p class="note">完了は発見できた範囲の処理完了です。リンクにもサイトマップにもないURL、ログイン内、JavaScriptでのみ現れるページの発見を保証しません。</p></section>${manifest.coverageIssues.length ? `<section><h2>確認できていない範囲</h2><ul>${manifest.coverageIssues.slice(0, 20).map(issue => `<li>${escapeHtml(issue)}</li>`).join('')}</ul>${manifest.coverageIssues.length > 20 ? '<p>補足の全件は集計データに保存しています。</p>' : ''}</section>` : ''}<section><h2>各回のレポート</h2><div class="table"><table><thead><tr><th>回</th><th>終了日時</th><th>ページ記録</th><th>URL確認</th><th>エラー</th><th>レポート</th></tr></thead><tbody>${manifest.batches.map(batch => {
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PageGate — 分割検査の結果</title><style>body{font:16px/1.7 system-ui,sans-serif;color:#172033;background:#f4f6fa;margin:0}main{max-width:1100px;margin:32px auto;padding:0 20px}section{background:#fff;padding:24px;border-radius:12px;margin:20px 0}h1{font-size:28px}h2{font-size:21px}dl{display:flex;flex-wrap:wrap;gap:20px}dl div{min-width:160px}dt{color:#526073;font-size:14px}dd{font-size:25px;font-weight:700;margin:0}code,.url{overflow-wrap:anywhere}table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:10px;border-bottom:1px solid #dce2ec}a{color:#2154aa}.table{overflow:auto}.note{color:#526073}.status{font-weight:700}</style></head><body><main><h1>PageGate — 分割検査の結果</h1><p class="url">${escapeHtml(manifest.startUrl)}</p><section><p class="status">${escapeHtml(status)}</p>${manifest.stopReason === 'url-growth-held' ? '<p>移動履歴を重ねるリンクを再現し、その経路の追加巡回を保留しました。保留URLのHTML・SEOは未検査です。原因と元のリンクは各回のレポートに残しています。</p>' : ''}${manifest.stopReason === 'url-growth-review' ? `<p class="note">${URL_GROWTH_PAUSE_JA}</p>` : ''}<dl>${items.map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join('')}</dl><p class="note">商品や記事の数ではなく、URLの数です。同じ内容でもURLが異なれば別に数えます。判明済み全URLにはファイルも含みますが、ファイル確認はHTMLを検査した数に含みません。内訳未記録は0件という意味ではありません。</p><p>保存済みレポート：${manifest.batches.length} 回分。停止理由：<code>${escapeHtml(manifest.stopReason || 'running')}</code>。</p><p><a href="checkpoint.json">続きから検査するための記録（JSON）</a> · <a href="manifest.json">集計データ（JSON）</a></p>${manifest.previousBatchesUnavailable ? '<p>この保存先には以前の回のレポートがありません。以前の指摘を含めた全体の合否は確定できません。</p>' : ''}<p class="note">各レポートのSEO判定は、その回で読んだページ同士の比較です。別の回をまたぐタイトル・説明文の重複は検査していません。指摘の件数は各回の延べ件数です。同じリンク先への指摘が複数回に含まれることがあります。</p><p class="note">完了は発見できた範囲の処理完了です。リンクにもサイトマップにもないURL、ログイン内、JavaScriptでのみ現れるページの発見を保証しません。</p></section>${manifest.coverageIssues.length ? `<section><h2>確認できていない範囲</h2><ul>${manifest.coverageIssues.slice(0, 20).map(issue => `<li>${escapeHtml(issue)}</li>`).join('')}</ul>${manifest.coverageIssues.length > 20 ? '<p>補足の全件は集計データに保存しています。</p>' : ''}</section>` : ''}<section><h2>各回のレポート</h2><div class="table"><table><thead><tr><th>回</th><th>終了日時</th><th>ページ記録</th><th>URL確認</th><th>エラー</th><th>レポート</th></tr></thead><tbody>${manifest.batches.map(batch => {
     const files = batchFiles(batch.batch);
     return `<tr><td>${batch.batch}</td><td>${escapeHtml(batch.finishedAt)}</td><td>${batch.pages}</td><td>${batch.checks}</td><td>${batch.confirmedErrors}</td><td><a href="${files.html}">HTML</a> · <a href="${files.markdown}">Markdown</a> · <a href="${files.json}">JSON</a></td></tr>`;
   }).join('')}</tbody></table></div></section></main></body></html>`;
@@ -153,7 +153,7 @@ async function saveIndex(session, checkpoint) {
 function progressKey(checkpoint) {
   if (!checkpoint) return null;
   return JSON.stringify({
-    ...checkpoint.counts, discoveryComplete: checkpoint.discoveryComplete,
+    ...checkpoint.counts, heldPageCount: checkpoint.heldPageCount ?? checkpoint.heldPageUrls?.length ?? 0, discoveryComplete: checkpoint.discoveryComplete,
     pendingSitemaps: [...checkpoint.pendingSitemaps].sort(), reviewedSitemaps: [...checkpoint.reviewedSitemaps].sort(),
   });
 }
@@ -180,7 +180,7 @@ export async function runBatches({ current, continuation = null, directory, maxP
     if (signal?.aborted) { stopReason = 'cancelled'; break; }
     if (remainingPages <= 0) { stopReason = 'page-budget'; break; }
     if (remainingChecks <= 0) { stopReason = 'check-budget'; break; }
-    if (checkpoint && !checkpoint.canContinue) { stopReason = checkpoint.discoveryComplete ? 'finished' : 'discovery-incomplete'; break; }
+    if (checkpoint && !checkpoint.canContinue && !(current.releaseUrlGrowthHolds && (holdProgressCounts(checkpoint).heldPageCount || 0) > 0)) { stopReason = checkpoint.discoveryComplete ? 'finished' : (holdProgressCounts(checkpoint).heldPageCount || 0) > 0 ? 'url-growth-held' : 'discovery-incomplete'; break; }
     const before = checkpoint;
     const beforeKey = progressKey(before);
     const result = await runCheck({ current: { ...current, maxPages: Math.min(perBatchPages, remainingPages), maxChecks: Math.min(perBatchChecks, remainingChecks) }, continuation: checkpoint }, { signal, onProgress });
@@ -197,17 +197,17 @@ export async function runBatches({ current, continuation = null, directory, maxP
       checks: result.coverage.checksPerformed, confirmedErrors: result.findings.filter(finding => finding.severity === 'error').length,
       improvementCount: result.findings.filter(isAudit).length, coverageIssues: coverageIssues(result), ...files,
     };
-    const urlGrowthReview = next.canContinue && result.findings.some(finding => finding.rule === 'seo-url-recursive-history');
+    const growthHeld = (holdProgressCounts(next).heldPageCount || 0) > 0 && !next.canContinue;
     const { continuation: omitted, ...storedReport } = result;
     storedReport.crawlProgress = {
       version: next.version, sessionId: next.sessionId, batch: next.batch,
       startUrl: next.startUrl, origin: next.origin, basePath: next.basePath,
-      counts: { ...next.counts }, ...resourceProgressCounts(next), canContinue: next.canContinue,
+      counts: { ...next.counts }, ...resourceProgressCounts(next), ...holdProgressCounts(next), ...(next.urlGrowth ? { urlGrowth: next.urlGrowth } : {}), pendingSitemapCount: next.pendingSitemaps.length, canContinue: next.canContinue,
       discoveryComplete: next.discoveryComplete, discoveryIssues: [...next.discoveryIssues],
       unavailable: next.processedOther.filter(item => item.state === 'unavailable').length,
       nonHtml: next.processedOther.filter(item => item.state === 'not-html').length,
     };
-    storedReport.batchSession = { sessionId: next.sessionId, batch: next.batch, summary, ...(urlGrowthReview ? { stopReason: 'url-growth-review' } : {}) };
+    storedReport.batchSession = { sessionId: next.sessionId, batch: next.batch, summary, ...(growthHeld ? { stopReason: 'url-growth-held' } : {}) };
     result.batchSession = storedReport.batchSession;
     // Finish every batch format before making its checkpoint the newest one.
     await atomicWrite(path.join(session.directory, files.json), JSON.stringify(storedReport, null, 2), { replace: false });
@@ -219,8 +219,8 @@ export async function runBatches({ current, continuation = null, directory, maxP
     remainingPages -= result.pages.length;
     remainingChecks -= result.coverage.checksPerformed;
     stopReason = signal?.aborted ? 'cancelled' : beforeKey !== null && beforeKey === progressKey(next) && next.canContinue ? 'no-progress' :
-      !next.canContinue ? next.discoveryComplete ? 'finished' : 'discovery-incomplete' :
-      urlGrowthReview ? 'url-growth-review' : remainingPages <= 0 ? 'page-budget' : remainingChecks <= 0 ? 'check-budget' : null;
+      !next.canContinue ? next.discoveryComplete ? 'finished' : growthHeld ? 'url-growth-held' : 'discovery-incomplete' :
+      current.releaseUrlGrowthHolds ? 'released-holds-batch' : remainingPages <= 0 ? 'page-budget' : remainingChecks <= 0 ? 'check-budget' : null;
     updateManifest(session.manifest, checkpoint, { report, stopReason });
     await saveIndex(session, checkpoint);
     await onBatch?.({ report, checkpoint, manifest: session.manifest, directory: session.directory, files });

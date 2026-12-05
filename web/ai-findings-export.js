@@ -6,7 +6,7 @@ export const MAX_AI_EXPORT_BYTES = 100 * 1024 * 1024;
 const WRITE_CHARACTERS = 32 * 1024;
 const MAX_SUMMARY_RULES = 1024;
 const SEVERITIES = new Set(['error', 'warning', 'info']);
-const FINDING_FIELDS = ['stableKey', 'rule', 'severity', 'category', 'priority', 'sourceUrl', 'targetUrl', 'title', 'detail', 'fix', 'titleJa', 'detailJa', 'fixJa', 'guideUrl', 'auditVersion', 'scope', 'relatedPageCount', 'relatedPagesTruncated', 'observationCount'];
+const FINDING_FIELDS = ['stableKey', 'causeId', 'urlGrowthStatus', 'rule', 'severity', 'category', 'priority', 'sourceUrl', 'targetUrl', 'title', 'detail', 'fix', 'titleJa', 'detailJa', 'fixJa', 'guideUrl', 'auditVersion', 'scope', 'relatedPageCount', 'relatedPagesTruncated', 'observationCount'];
 
 const improvement = finding => ['seo', 'accessibility', 'usability'].includes(finding.category) || finding.rule.startsWith('seo-');
 const validCount = value => Number.isSafeInteger(value) && value >= 0;
@@ -23,6 +23,9 @@ function inspectionContext(scan, item, sessionId, availability = 'readable') {
     urlCounts,
     pendingResourceCount: urlCounts.pendingResourceUrls,
     checkedResourceCount: urlCounts.checkedResourceUrls,
+    heldPageCount: urlCounts.heldPageUrls ?? null,
+    runnablePendingCount: urlCounts.runnablePendingUrls ?? null,
+    ...(original.urlGrowth ? { urlGrowth: original.urlGrowth } : {}),
     canContinue: typeof original.canContinue === 'boolean' ? original.canContinue : null,
     discoveryComplete: typeof original.discoveryComplete === 'boolean' ? original.discoveryComplete : null,
     discoveryIssues: [...array(original.discoveryIssues)],
@@ -270,9 +273,12 @@ export async function exportAiFindings({ sessionId, startUrl, batches, readBatch
         pendingPageUrls: 'Pending URLs assigned a page inspection. Their responses may turn out not to be HTML.',
         pendingResourceUrls: 'Pending file or resource response checks; not pending HTML or SEO inspections.',
         checkedResourceUrls: 'URLs checked as files or resources without counting them as inspected HTML.',
+        heldPageUrls: 'Observed URLs still pending whose further automatic requests are held after an actual recurring history-copy link chain was reproduced. They are not HTML-inspected or verified duplicates.',
+        runnablePendingUrls: 'Pending URLs currently eligible for automatic checks, excluding held page URLs but including resources.',
+        runnablePageUrls: 'Page URLs currently eligible for automatic HTML inspection, excluding held URLs and resource checks.',
         unknown: 'A null value means the saved record does not contain this breakdown; it does not mean zero.',
       },
-      stopReasons: { 'url-growth-review': 'Automatic continuation paused after saving this batch because an observed link nests a return URL recursively. Saved findings and pending URLs remain available; this does not mean the crawl completed.' },
+      stopReasons: { 'url-growth-held': 'Automatic work ended with held, individually uninspected URLs. Recorded link evidence reproduced recurring history-copy expansion. Other eligible URLs were allowed to continue; this is incomplete coverage, not full site completion.', 'url-growth-review': 'Automatic continuation paused after saving this batch because an observed link nests a return URL recursively. Saved findings and pending URLs remain available; this does not mean the crawl completed.' },
       contents: 'Findings, their original served-HTML/HTTP evidence, and an inspection-context record for each batch. Context includes recorded coverage, discovery limitations, unavailable evidence, and recovery information. Findings in different batches remain separate. Page inventories, resume checkpoint URL arrays, and raw response bodies are not included.' });
     for (const item of metadata) await writeBatch(item);
     check();

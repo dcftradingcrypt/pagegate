@@ -137,7 +137,9 @@ export function createRetiredInspectionRecovery(checkpoint) {
     const issues = new Set(list(checkpoint.discoveryIssues));
     issues.delete(INSPECTION_RESOURCE_HISTORY_WARNING);
     if (unresolvedResources) issues.add(INSPECTION_RESOURCE_HISTORY_WARNING);
-    const omitted = list(checkpoint.omitted).length, canContinue = Boolean(pending.size || list(checkpoint.pendingSitemaps).length);
+    const omitted = list(checkpoint.omitted).length, heldPageCount = list(checkpoint.heldPageUrls).length;
+    const runnablePendingCount = pending.size - heldPageCount;
+    const pendingSitemapCount = list(checkpoint.pendingSitemaps).length, canContinue = Boolean(runnablePendingCount || pendingSitemapCount);
     const recovery = { version: 1, inspectedThroughBatch: checkpoint.batch, reviewedResources: candidates.size,
       promotedResources, retainedResources, unresolvedResources, historyComplete };
     const next = { ...checkpoint, pending: [...pending], pendingResources: [...pendingResources], checkedResources: [...checkedResources],
@@ -145,7 +147,12 @@ export function createRetiredInspectionRecovery(checkpoint) {
       counts: { audited: checkpoint.audited.length, processedOther: checkpoint.processedOther.length, pending: pending.size,
         ...(checkedResources.size ? { checkedResources: checkedResources.size } : {}), ...(omitted ? { omitted } : {}),
         known: checkpoint.audited.length + checkpoint.processedOther.length + pending.size + checkedResources.size + omitted },
-      inspection: { ...checkpoint.inspection, activePending: pending.size, planComplete: !canContinue },
+      // Recovery changes the queue before the next crawler batch. Refresh its
+      // compact totals here too, so the saved UI and import validators cannot
+      // observe the old runnable count beside the newly restored page URLs.
+      ...(checkpoint.heldPageUrls !== undefined || checkpoint.heldPageCount !== undefined || checkpoint.runnablePendingCount !== undefined
+        ? { heldPageCount, runnablePendingCount } : {}),
+      inspection: { ...checkpoint.inspection, activePending: pending.size, planComplete: !pending.size && !pendingSitemapCount },
     };
     validateInspectionResourceRecovery(recovery, { ...next, resourceCount: retainedResources + unresolvedResources });
     finished = { required, changed: true, checkpoint: next, promotedResources, unresolvedResources, historyComplete };

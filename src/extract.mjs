@@ -253,6 +253,7 @@ export function extractPage(html, { url }) {
         kind,
         tag: node.tagName,
         attribute,
+        ...(kind === 'link' ? { rawHref: String(raw) } : {}),
         ...(Object.hasOwn(attrs, 'rel') ? { rel: attrs.rel.slice(0, 512), relTruncated: attrs.rel.length > 512 } : {}),
         text: collapse(['a', 'area'].includes(node.tagName) ? humanText(node) || attrs.alt || attrs.title : attrs.alt || attrs.title).slice(0, 300),
         line: attrLocation?.startLine ?? location?.startLine ?? null,

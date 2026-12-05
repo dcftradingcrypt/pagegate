@@ -2,6 +2,7 @@ import { normalizeHttpUrl } from './network-core.mjs';
 import { LEGACY_URL_LIMIT_WARNING, validateCrawlRecovery } from '../web/crawl-recovery.js';
 import { validateInspectionPolicy, validateInspectionGroup, validateInspectionSummary } from '../web/inspection-plan.js';
 import { INSPECTION_RESOURCE_HISTORY_WARNING, validateInspectionResourceRecovery } from '../web/inspection-recovery.js';
+import { validateUrlGrowthState, matchUrlGrowthCause } from '../web/url-growth-state.js';
 
 const OTHER_STATES = new Set(['unavailable', 'not-html', 'redirect-alias']);
 const RETRY_REASONS = new Set(['page-limit', 'check-limit', 'cancelled', 'not-visited', 'reference-limit', 'report-size-limit']);
@@ -14,7 +15,7 @@ function scopePath(value) {
   return path.endsWith('/') ? path : `${path}/`;
 }
 
-const URL_COLLECTIONS = ['audited', 'pending', 'pendingResources', 'checkedResources', 'omitted', 'linkOnlyPending', 'linkOnlyChecked', 'pendingSitemaps', 'reviewedSitemaps'];
+const URL_COLLECTIONS = ['audited', 'pending', 'pendingResources', 'checkedResources', 'heldPageUrls', 'growthExemptPageUrls', 'omitted', 'linkOnlyPending', 'linkOnlyChecked', 'pendingSitemaps', 'reviewedSitemaps'];
 
 /** Validate into owned collections. The crawler supplies its live collection
  * types, so a resumed ledger is never copied through Sets, arrays, then Sets
@@ -83,6 +84,19 @@ export function* continuationValidationSteps(value, current = null, { createSet 
   const pending = yield* urls(value.pending, 'pending', false, url => audited.has(url) || processed.has(url) || checkedResources.has(url));
   const pendingResources = yield* urls(value.pendingResources ?? [], 'pending resource');
   for (const url of pendingResources) { if (!pending.has(url)) throw new Error('A pending resource is absent from the continued crawl queue.'); yield progress; }
+  const urlGrowth = validateUrlGrowthState(value.urlGrowth, { origin });
+  const heldPageUrls = yield* urls(value.heldPageUrls ?? [], 'held page');
+  const growthExemptPageUrls = yield* urls(value.growthExemptPageUrls ?? [], 'independent page');
+  for (const url of heldPageUrls) {
+    if (!pending.has(url) || pendingResources.has(url)) throw new Error('A held page must remain in the pending page queue.');
+    if (!urlGrowth?.causes?.length) throw new Error('A held page requires saved URL-growth evidence.');
+    if (!matchUrlGrowthCause(url, urlGrowth, { origin })) throw new Error('A held page does not match its saved URL-growth evidence.');
+    yield progress;
+  }
+  for (const url of growthExemptPageUrls) {
+    if (!pending.has(url) || pendingResources.has(url) || heldPageUrls.has(url)) throw new Error('An independently discovered page must remain runnable in the pending page queue.');
+    yield progress;
+  }
   const inspectionPolicy = validateInspectionPolicy(value.inspectionPolicy);
   const omitted = yield* urls(value.omitted ?? [], 'individually uninspected');
   for (const url of omitted) { if (audited.has(url) || processed.has(url) || pending.has(url) || checkedResources.has(url)) throw new Error('An individually uninspected URL has another crawl role.'); yield progress; }
@@ -135,7 +149,9 @@ export function* continuationValidationSteps(value, current = null, { createSet 
   const counts = { audited: audited.size, processedOther: processed.size, pending: pending.size, ...(checkedResources.size ? { checkedResources: checkedResources.size } : {}), ...(omitted.size ? { omitted: omitted.size } : {}), known: audited.size + processed.size + pending.size + checkedResources.size + omitted.size };
   if (!value.counts || ['audited', 'processedOther', 'pending', 'known'].some(key => value.counts[key] !== counts[key]) || ['checkedResources', 'omitted'].some(key => (value.counts[key] ?? 0) !== (counts[key] ?? 0))) normalized = true;
   const discoveryComplete = value.discoveryComplete && !pending.size && !pendingSitemaps.size && !omitted.size && !linkOnlyChecked.size && !discoveryIssues.size && !crawlRecovery;
-  const canContinue = Boolean(pending.size || pendingSitemaps.size);
+  const canContinue = Boolean(pending.size - heldPageUrls.size || pendingSitemaps.size);
+  const holdCounts = { heldPageCount: heldPageUrls.size, runnablePendingCount: pending.size - heldPageUrls.size, growthExemptPageCount: growthExemptPageUrls.size };
+  for (const [key, count] of Object.entries(holdCounts)) if (value[key] !== undefined && value[key] !== count) normalized = true;
   if (discoveryComplete !== value.discoveryComplete || canContinue !== value.canContinue || value.unavailable !== undefined && value.unavailable !== unavailable || value.nonHtml !== undefined && value.nonHtml !== nonHtml) normalized = true;
   const checkpoint = {
     version: 1, sessionId: value.sessionId, batch: value.batch, startUrl, origin, basePath,
@@ -147,15 +163,18 @@ export function* continuationValidationSteps(value, current = null, { createSet 
     ...(crawlRecovery ? { crawlRecovery } : {}),
     ...(inspectionResourceRecovery ? { inspectionResourceRecovery } : {}),
     ...(inspectionPolicy ? { inspectionPolicy, inspectionGroups, inspection } : {}),
+    ...(urlGrowth ? { urlGrowth } : {}),
+    ...holdCounts,
     counts,
-    // A saved queue remains manually resumable. Automatic runners separately
-    // compare progress and stop after a batch that did not advance.
+    // Normal continuation covers runnable work. Reproduced growth paths stay
+    // in the pending inventory and require an explicit one-batch release.
     canContinue,
   };
-  return { checkpoint, collections: { audited, processedOther: processed, pending, pendingResources, checkedResources, pendingSitemaps, reviewedSitemaps, discoveryIssues, omitted, linkOnlyPending, linkOnlyChecked }, normalized, unavailable, nonHtml, progress };
+  return { checkpoint, collections: { audited, processedOther: processed, pending, pendingResources, checkedResources, heldPageUrls, growthExemptPageUrls, pendingSitemaps, reviewedSitemaps, discoveryIssues, omitted, linkOnlyPending, linkOnlyChecked }, normalized, unavailable, nonHtml, progress };
 }
 
-/** Checkpoints contain URL identities, never trusted HTTP/SEO evidence. */
+/** Validate URL identities and the self-contained history of hold decisions.
+ * Recorded evidence remains historical; importing it performs no HTTP check. */
 export function validateContinuation(value, current = null) {
   const validating = continuationValidationSteps(value, current);
   let step;

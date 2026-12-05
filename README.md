@@ -8,6 +8,10 @@ Download the app, open it, and paste your homepage URL. PageGate follows interna
 
 ![PageGate SEO audit and repair evidence](docs/screenshot-audit-en.jpg)
 
+### URL growth without endless requests
+
+PageGate reproduces actual links that carry previous URLs into new URLs, then holds the demonstrated expansion while other inspections continue. Held URLs stay saved and uninspected; the report shows the cause, evidence, and remaining scope. An explicit one-batch check can inspect held URLs. Counts are not forced to match a sitemap. [How detection, holds and counts work](docs/url-growth.md)
+
 ## Start in three steps
 
 1. Download the archive for your computer and extract it.

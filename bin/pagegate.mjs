@@ -35,6 +35,7 @@ Options:
   --all                    Save bounded batches and continue through the known queue
   --inspection full        Inspect each distinct HTML URL (legacy diagnostic becomes full)
   --continue <file>         Resume a saved checkpoint or report; not a comparison
+  --release-held            Inspect one batch of held URLs; keep remaining holds
   --max-pages <n>           Per-batch page limit (default 250, max 10000)
   --max-checks <n>          Per-batch URL-check limit (default 2500, max 100000)
   --timeout <ms>            Per-request timeout (default 8000)
@@ -54,7 +55,7 @@ Exit codes: 0 no new confirmed errors in completed scope; 1 confirmed errors;
 errors; existing errors remain visible. HTTP/served HTML only: no JS rendering,
 logins, form submissions, or purchase verification. No API keys or account.
 `;
-const boolean=['help','version','all','external','allow-private','ignore-robots','no-sitemaps','json','quiet','strictPort','strict-port','open','no-open'];
+const boolean=['release-held','help','version','all','external','allow-private','ignore-robots','no-sitemaps','json','quiet','strictPort','strict-port','open','no-open'];
 const strings=['baseline','continue','out','html','markdown','contracts','inspection','max-pages','max-checks','timeout','concurrency','base-path','baseline-base-path','port','host'];
 async function save(file,content){await mkdir(path.dirname(path.resolve(file)),{recursive:true});await writeFile(file,content);}
 async function loadReport(file){return validateReport(JSON.parse(await readFile(file,'utf8')));}
@@ -80,6 +81,7 @@ async function main(){
   } else if(command==='scan'){
     if(args.length!==1)throw new Error('scan needs one current site URL.');
     const input={startUrl:args[0],checkExternal:!!values.external,allowPrivate:!!values['allow-private'],respectRobots:!values['ignore-robots'],discoverSitemaps:!values['no-sitemaps']};
+    if(values['release-held']){if(!values.continue)throw new Error('--release-held requires --continue.');input.releaseUrlGrowthHolds=true;}
     if(values.inspection!==undefined)input.inspectionMode=values.inspection;
     if((values.all||values.continue)&&values.baseline)throw new Error('A continued crawl is not a baseline comparison. Run these separately.');
     let continuation=null;

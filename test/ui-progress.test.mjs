@@ -21,7 +21,7 @@ test('progress counts performed URL checks separately from skipped external link
   ui.state.job = { state: 'running', progress };
   ui.call('renderProgress');
   const html = ui.node('#progress-panel').innerHTML;
-  assert.match(html, /<strong id="progress-requests">1<\/strong><span>実施したURL確認<\/span>/u);
+  assert.match(html, /<strong id="progress-requests">1<\/strong><span>今回の応答確認（再利用を含む）<\/span>/u);
   assert.doesNotMatch(html, /<strong>21<\/strong>/u);
   assert.match(html, /前回からの続き/u);
 });
