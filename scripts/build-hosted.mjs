@@ -1,3 +1,4 @@
+import { VERSION } from '../src/version.mjs';
 import { build } from 'esbuild';
 import { readFile, readdir, mkdir, rm, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -37,6 +38,7 @@ export async function buildHostedAssets() {
     }
   }
   await collect(path.join(root, 'web'));
+  assets['/index.html'].body = assets['/index.html'].body.replace('id="version-label"></span>', `id="version-label">${VERSION}</span>`);
   const runnerName = `/runner.${digest(runner)}.js`;
   assets[runnerName] = assets['/runner.js'];
   assets['/app.js'].body = assets['/app.js'].body.replaceAll("'./runner.js'", `'./${runnerName.slice(1)}'`).replaceAll('"./runner.js"', `"./${runnerName.slice(1)}"`);
