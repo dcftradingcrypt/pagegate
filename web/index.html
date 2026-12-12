@@ -50,6 +50,45 @@
       <div id="static-callout" class="local-callout" hidden><div class="callout-icon"><svg class="icon"><use href="#i-download"/></svg></div><div class="callout-copy"><strong data-i18n="staticCallout">Check your own website with the desktop app.</strong><span data-i18n="staticCalloutText">This page previews and opens reports. Download PageGate to run a new check.</span></div><a class="button primary" data-download-link href="https://github.com/dcftradingcrypt/pagegate/releases/latest" target="_blank" rel="noopener noreferrer"><span data-i18n="downloadOpen">Download PageGate</span><svg class="icon"><use href="#i-external"/></svg></a></div>
       <div id="report-label" class="report-label" hidden></div>
       <section id="ai-export-status" class="ai-export-status" role="status" aria-live="polite" hidden></section>
+      <details class="gsc-panel" id="gsc-panel">
+        <summary><span class="gsc-badge" aria-hidden="true"><svg class="icon"><use href="#i-search"/></svg></span><span><strong id="gsc-evidence-title" data-i18n="gscTitle">Google Search evidence</strong><small data-i18n="gscSummary">Compare exported traffic with the current check without mixing the results</small></span><svg class="icon disclosure-chevron" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+        <div class="gsc-content">
+          <p class="gsc-help" data-i18n="gscHelp"></p>
+          <p class="gsc-privacy" data-i18n="gscPrivacy"></p>
+          <form id="gsc-form" class="gsc-form" autocomplete="off">
+            <div class="gsc-wide"><label for="gsc-property" data-i18n="gscProperty"></label><input class="text-input" id="gsc-property" name="property" placeholder="https://example.com/" aria-describedby="gsc-property-help" required maxlength="8192" autocomplete="off" autocapitalize="none" spellcheck="false"><small id="gsc-property-help" data-i18n="gscPropertyHelp"></small></div>
+            <div><label for="gsc-from" data-i18n="gscFrom"></label><input class="text-input" id="gsc-from" type="date" name="start" required></div>
+            <div><label for="gsc-through" data-i18n="gscThrough"></label><input class="text-input" id="gsc-through" type="date" name="end" required></div>
+            <div><label for="gsc-type" data-i18n="gscSearchType"></label><select class="text-input" id="gsc-type" name="searchType" required><option value="" data-i18n="gscSearchPick"></option><option value="web" data-i18n="gscWeb"></option><option value="image" data-i18n="gscImage"></option><option value="video" data-i18n="gscVideo"></option><option value="news" data-i18n="gscNews"></option></select></div>
+            <div><label for="gsc-filters" data-i18n="gscFilters"></label><select class="text-input" id="gsc-filters" name="filterMode" required><option value="" data-i18n="gscFilterPick"></option><option value="all" data-i18n="gscFilterAll"></option><option value="filtered" data-i18n="gscFilterSome"></option></select></div>
+            <div class="gsc-wide" id="gsc-filter-details" hidden><label for="gsc-filter-description" data-i18n="gscFilterDetails"></label><input class="text-input" id="gsc-filter-description" name="filters" maxlength="400" aria-describedby="gsc-filter-example" autocomplete="off"><small id="gsc-filter-example" data-i18n="gscFilterExample"></small></div>
+            <p class="gsc-wide gsc-form-note" data-i18n="gscMetaHelp"></p>
+            <div class="gsc-wide gsc-file-row"><label for="gsc-file" data-i18n="gscFile"></label><input type="file" id="gsc-file" name="file" accept=".csv,text/csv" required><button type="submit" class="button primary" id="gsc-submit" data-i18n="gscLoad" disabled></button></div>
+          </form>
+          <p class="inline-error" id="gsc-error" role="alert" hidden></p>
+          <p id="gsc-status" role="status"></p>
+          <section class="gsc-output" id="gsc-output" aria-labelledby="gsc-evidence-title" hidden>
+            <dl class="gsc-scope">
+              <dt data-i18n="gscSource"></dt><dd id="gsc-file-label"></dd>
+              <dt data-i18n="gscScope"></dt><dd id="gsc-scope"></dd>
+            </dl>
+            <p class="gsc-caveat" data-i18n="gscCaveat"></p>
+            <p class="gsc-caveat" id="gsc-limit" data-i18n="gscLimit" hidden></p>
+            <p class="gsc-check-scope" id="gsc-scan-label"></p>
+            <p class="gsc-check-scope" id="gsc-joins"></p>
+            <p class="gsc-technical-hint" data-i18n="gscTechnicalHint"></p>
+            <div class="gsc-tools"><div><label for="gsc-row-filter" data-i18n="gscSearchRows"></label><input type="search" class="text-input" id="gsc-row-filter" autocomplete="off"></div><button type="button" class="button secondary" id="gsc-clear" data-i18n="gscClear"></button></div>
+            <div class="gsc-table-scroll" role="region" aria-labelledby="gsc-table-label" tabindex="0">
+              <table id="gsc-table">
+                <caption class="sr-only" id="gsc-table-label" data-i18n="gscTableName"></caption>
+                <thead><tr><th scope="col" data-i18n="gscUrl"></th><th scope="col" data-i18n="gscClicks"></th><th scope="col" data-i18n="gscImpressions"></th><th scope="col" data-i18n="gscCtr"></th><th scope="col" data-i18n="gscPosition"></th><th scope="col" data-i18n="gscTechnical"></th></tr></thead>
+                <tbody id="gsc-data"></tbody>
+              </table>
+            </div>
+            <div class="gsc-pagination"><p id="gsc-row-count" aria-live="polite"></p><div id="gsc-page-buttons"><button class="button secondary" type="button" id="gsc-prev" data-i18n="gscPrev"></button><button class="button secondary" type="button" id="gsc-next" data-i18n="gscNext"></button></div></div>
+          </section>
+        </div>
+      </details>
       <div id="report-content"><div class="loading-state"><span class="spinner"></span><p data-i18n="loadingReport">Opening the example report…</p></div></div>
     </section>
 

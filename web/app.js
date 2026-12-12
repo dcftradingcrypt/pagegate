@@ -1,3 +1,4 @@
+import { mountGscPanel, gscStrings } from './gsc-panel.js';
 import { diagnoseCoverage, summarizeCoverage } from './coverage-diagnosis.js';
 import { crawlSettings, inspectCrawlUrl, crawlDetailRows, crawlDetailRow, compactCrawlDetails, validCrawlDiagnostics } from './crawl-details.js';
 import { openCrawlDatabase, storageTransaction, readCrawlRecord, readLegacyHistory, readLegacyHistoryIdentity, deleteSavedHistory, assertCrawlSessionAvailable } from './session-store.js';
@@ -327,12 +328,15 @@ Object.assign(dictionary.ja, {
   storageMemory:'保存するデータの複製中に、ブラウザーのメモリーが足りなくなりました。最後に成功した保存は残っています。今回の結果は、まだ保存できていません。',
   resumeReadingProgress:'保存した記録を読み込み中：{percent}%', storagePreparingProgress:'再開用の記録を保存する準備：{n} / {total}件', storagePreparingChunks:'再開用の記録を保存する準備：データを{n}個書き込みました',
 });
+Object.assign(dictionary.en,gscStrings.en);
+Object.assign(dictionary.ja,gscStrings.ja);
 const state = { historyLimit:10,legacyHistoryLimit:10,historyHasMore:false,legacyHistoryHasMore:false,historyGeneration:0,historyDeletion:null,historySelection:new Set(),historyDeleteError:'',deletedSessionIds:new Set(),deletedLegacyIds:new Set(),openedLegacyId:null,improvements:null,improvementsGeneration:0,improvementsController:null,improvementsRequest:null,improvementsSearchTimer:null,aiExport:null,sessions:[],legacyHistory:[],checkpoint:null,activeConfig:null,autoRun:false,stopRequested:false,persistenceError:false,pauseReason:'',pauseBatch:null,sessionFindings:null,coverageCheckpoint:null,coverageModelCache:null,coverageFilter:'all',crawlModelCache:null,crawlFocusedRow:null,crawlUrl:null,crawlFilter:'all',findingsGeneration:0,reportScope:'batch',lang:initialLanguage, mode:'static', token:null, report:null, label:'', isDemo:false, view:'scan', history:[], historyPersistent:true, forcedBaseline:null, inheritedBasePath:null, hostedController:null, explorer:'issues', filter:'added', category:'all', pageFilter:'all', query:'', tablePage:1, selectedKey:null, jobId:null, exportJobId:null, job:null, running:false, cancelling:false, pollGeneration:0, toastTimer:null };
 const t = (key, values = {}) => {const name=String(key??''),local=dictionary[state.lang]||dictionary.en,text=Object.hasOwn(local,name)?local[name]:Object.hasOwn(dictionary.en,name)?dictionary.en[name]:name;return String(text).replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? ''));};
 const pluralValues = n => ({n:number(n),plural:Number(n) === 1 ? '' : 's'});
 const scanOf = report => report?.kind === 'comparison' ? report.current : report;
 const baselineOf = report => report?.kind === 'comparison' ? report.baseline : null;
 const currentScan = () => scanOf(state.report);
+let searchEvidence;
 const asArray = value => Array.isArray(value) ? value : [];
 const stripHash = value => { try { const u = new URL(value);u.hash='';return u.href; } catch { return String(value ?? '').split('#')[0]; } };
 const safeUrl = value => { try {const u=new URL(value);return ['http:','https:'].includes(u.protocol) && !u.username && !u.password ? u.href : null;} catch {return null;} };
@@ -1469,6 +1473,7 @@ function renderSitemapDiscovery(scan){
 }
 
 function renderReport(){
+  searchEvidence?.render();
   if(state.explorer==='improvements'&&state.improvements){renderImprovementsFrame();return;}
   state.reportNeedsRender=false;
   if(!state.report){renderEmptyReport();return;}
@@ -1497,6 +1502,7 @@ function renderReport(){
 }
 function metric(value,label,iconName){if(['sessionAllMetric','batchImprovements','improvements'].includes(label))return improvementMetric(value,label,progressOf(currentScan())?.sessionId||'');return `<div class="metric">${icon(iconName)}<div class="metric-number">${number(value)}</div><div class="metric-label">${escapeHtml(t(label))}</div></div>`;}
 function renderEmptyReport(message=''){
+  searchEvidence?.render();
   $('#report-label').hidden=true;
   $('#report-content').innerHTML=`<div class="report-workbench"><div class="empty-state full"><div class="empty-icon">${icon('file')}</div><h3>${escapeHtml(t('noReport'))}</h3><p>${escapeHtml(message||t('noReportHint'))}</p><div class="start-actions"><button type="button" class="button primary" data-import>${escapeHtml(t('openReport'))}</button><button type="button" class="button secondary" data-reload-example>${escapeHtml(t('loadExample'))}</button></div></div></div>`;
 }
@@ -2583,6 +2589,7 @@ async function detectLocalMode(){
   })();
   try{return await state.modeDetection;}finally{state.modeDetection=null;}
 }
+searchEvidence = mountGscPanel($('#gsc-panel'), {t, getScan:currentScan, getLanguage:()=>state.lang});
 translateStatic();setView(location.hash==='#report'?'report':'scan');renderEmptyReport();
 await Promise.allSettled([detectLocalMode(),loadHistory()]);
 if(location.hash==='#example'){await loadExample({showError:false});setView('report');}else await restoreSession();

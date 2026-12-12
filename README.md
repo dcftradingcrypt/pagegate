@@ -218,3 +218,6 @@ Tests exercise real local HTTP servers, origin/base-path mapping, redirects, sha
 [SiteOne Crawler](https://github.com/janreges/siteone-crawler), [Lychee](https://github.com/lycheeverse/lychee), and [Linkinator](https://github.com/JustinBeckwith/linkinator) already provide capable website/link checks. PageGate focuses on a portable workflow: **check a site, review technical SEO and link repairs, compare with the previous scan, and hand over exact evidence**. It does not claim unique crawling technology or superiority across those tools' wider feature sets.
 
 MIT licensed. Contributions with a reproducible fixture are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+
+To compare Google search data with your current check, import an exported Pages CSV in the [Google Search evidence panel](docs/search-console.md). The file stays in the browser; it is not a live index check.

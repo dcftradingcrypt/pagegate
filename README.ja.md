@@ -199,3 +199,6 @@ npm run build
 実HTTPテストサイトで、ページ消失、共有リンク、画像、見出し、リダイレクト、上限、中断、通信不能、比較、保存まで確認しています。仕様と限界は [docs/checks.md](docs/checks.md) を参照してください。
 
 MITライセンス。サイト検査の既存製品としてSiteOne、Lychee、Linkinatorがあります。PageGateは、サイトを調べ、SEOとリンクの改善候補を確認し、前回と比べて修正を進める流れをまとめたアプリです。
+
+
+Search ConsoleのページCSVは、[「Google検索の実績」](docs/search-console.md)で表示中の検査と照合できます。ブラウザー内だけで扱い、Googleの登録状況を直接調べる機能ではありません。
