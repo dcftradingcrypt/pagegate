@@ -7,10 +7,10 @@ import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 // fixture only captures rendered output; persistence and export logic are not
 // reimplemented here.
 const source = await readFile(new URL('../../web/app.js', import.meta.url), 'utf8');
-const startup = source.lastIndexOf('\ntranslateStatic();setView(');
+const startup = source.lastIndexOf('\nsearchEvidence = mountGscPanel(');
 assert.ok(startup > 0, 'the app startup boundary is available to the test harness');
 // Run the shipped shared modules, supplying their exports to this script VM.
-const sharedImport = /^import\s*\{([^}]+)\}\s*from\s*['"]\.\/(coverage-diagnosis|crawl-details|session-store|checkpoint-chunks|checkpoint-journal|session-findings|ai-findings-export|history-identity|crawl-recovery|crawl-recovery-store|crawl-integrity|url-growth-view|url-growth-state|inspection-plan|inspection-recovery)\.js['"];?\s*$/gm;
+const sharedImport = /^import\s*\{([^}]+)\}\s*from\s*['"]\.\/(coverage-diagnosis|crawl-details|session-store|checkpoint-chunks|checkpoint-journal|session-findings|ai-findings-export|history-identity|crawl-recovery|crawl-recovery-store|crawl-integrity|url-growth-view|url-growth-state|inspection-plan|inspection-recovery|gsc-panel)\.js['"];?\s*$/gm;
 const diagnosisBindings = {};
 for (const imported of source.matchAll(sharedImport)) {
   const module = await import(`../../web/${imported[2]}.js`);

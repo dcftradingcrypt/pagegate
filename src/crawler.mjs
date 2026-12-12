@@ -448,7 +448,14 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
   const probeStacks = [[], [], [], []];
   let probeStreak = state.probeStreak;
   let queuedTasks = 0;
-  const candidates = new Map();
+  const candidates = new Map(), sitemapSources = new Map();
+  let sitemapSourceBytes = 0, sitemapSourceLimited = false;
+  function rememberSitemap(url, sitemapUrl) {
+    if (sitemapSources.has(url)) return;
+    const size = (url.length + sitemapUrl.length) * 2 + 48;
+    if (sitemapSources.size >= SITEMAP_LIMITS.locations || sitemapSourceBytes + size > 2_000_000) { sitemapSourceLimited = true; return; }
+    sitemapSources.set(url, sitemapUrl); sitemapSourceBytes += size;
+  }
   const discovery = { version: 1, inventoryScope: 'batch', method: config.discoverSitemaps ? 'links+sitemaps' : 'links', status: 'complete', pages: [], resources: [], sitemaps: [], excluded: [], counts: {}, notes: [] };
   let discoveryLimited = false;
   const discoveryNote = (message) => { if (!discovery.notes.includes(message)) discovery.notes.push(message); };
@@ -524,7 +531,7 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
           textCharacters: result.body.length, bodyTruncated: result.truncated,
           crawlDelaySupported: false,
         };
-        if (status >= 400 && status < 500) {
+        if (status >= 400 && status < 500 && status !== 429) {
           retainPolicy({ ...common, mode: 'http-4xx-allow', googlebot: null });
           return { test: () => true, sitemaps: [], mode: 'http-4xx-allow', policyUrl: common.url, googlebot: null };
         }
@@ -973,6 +980,7 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
       } else {
         try {
           let invalidUrls = 0;
+          const listedEarlier = new Set();
           const parsed = parseSitemap(result.body, {
             maxLocations: SITEMAP_LIMITS.locations - locations,
             includeLocation(value, kind) {
@@ -987,12 +995,18 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
                 if (kind === 'sitemapindex') discoveryIssue(`A declared sitemap outside the crawl origin was listed in ${record.url}.`);
                 return false;
               }
-              if (kind !== 'sitemapindex' && !wasProcessed(url) && pendingPageUrls.has(url) && !pendingResources.has(url)) {
-                // Keep independent sitemap provenance even if an HTML link
-                // discovered the same identity first, without charging it as
-                // another newly discovered sitemap location.
-                if (heldPageUrls.has(url)) enqueue(url, true, 'sitemap');
-                else growthExemptPageUrls.add(url);
+              if (kind !== 'sitemapindex') {
+                // The previous continuation frontier may have tens of
+                // thousands of pending URLs. Do not replay its inventory
+                // in every report when returning to the same XML.
+                if (candidates.has(url)) {
+                  if (listedEarlier.size < SITEMAP_LIMITS.locations) listedEarlier.add(url);
+                  else sitemapSourceLimited = true;
+                }
+                if (!wasProcessed(url) && pendingPageUrls.has(url) && !pendingResources.has(url)) {
+                  if (heldPageUrls.has(url)) enqueue(url, true, 'sitemap');
+                  else growthExemptPageUrls.add(url);
+                }
               }
               return kind === 'sitemapindex' ? !mapKnown(url) : !wasProcessed(url) && !omitted.has(url) && (!pendingPageUrls.has(url) || pendingResources.has(url));
             },
@@ -1000,6 +1014,12 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
           record.kind = parsed.kind; record.state = 'read'; record.urlsFound = parsed.locationsFound; record.invalidEntries = parsed.invalidEntries + invalidUrls;
           record.newUrlsFound = parsed.locations.length;
           readDocuments++; sitemapsRead++; locations += parsed.locations.length;
+          for (const url of listedEarlier) {
+            // An XML membership is independent evidence even if the same URL
+            // was already linked, opened as the start page, or queued.
+            rememberSitemap(url, record.url);
+            candidate(url, 'sitemap');
+          }
           if (parsed.limitReached || record.invalidEntries) {
             discoveryLimited = true;
             record.reason = parsed.limitReached ? 'sitemap-url-limit' : 'invalid-sitemap-entries';
@@ -1016,6 +1036,7 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
               exclude({ url, kind: 'page', sourceUrl: record.url, reason: new URL(url).origin !== effectiveOrigin ? 'outside-origin' : 'outside-path' });
               continue;
             }
+            rememberSitemap(url, record.url);
             enqueue(url, true, 'sitemap');
           }
           if (!parsed.limitReached) { pendingSitemaps.delete(record.url); reviewedSitemaps.add(record.url); }
@@ -1172,8 +1193,13 @@ async function scanBatch(input, config, state, { signal, onProgress, checkpointM
     else if (check?.outcome === 'ok') reason = stopReason ?? 'page-limit';
     else if (check && !['check-limit', 'cancelled'].includes(reason)) { state = 'unavailable'; reason ||= check.outcome; }
     else reason ||= signal?.aborted ? 'cancelled' : stopReason ?? 'not-visited';
-    return { url, ...(check?.finalUrl ? { finalUrl: check.finalUrl } : {}), sources: [...sources], state, reason };
+    return { url, ...(check?.finalUrl ? { finalUrl: check.finalUrl } : {}), ...(sitemapSources.has(url) ? { sitemapSourceUrl: sitemapSources.get(url) } : {}), sources: [...sources], state, reason };
   }).sort((left, right) => left.url.localeCompare(right.url));
+  // Retain exact XML membership for redirected aliases even if their final
+  // HTML was de-duplicated and removed from the page candidate inventory.
+  if (sitemapSources.size) discovery.sitemapObservations = [...sitemapSources]
+    .filter(([url]) => checks.has(url) || candidates.has(url)).map(([url, sitemapSourceUrl]) => ({ url, sitemapSourceUrl }));
+  if (sitemapSourceLimited) discoveryNote('Sitemap evidence was sampled up to its storage limit. An absent record is not proof a URL was not listed.');
   discovery.counts = {
     pagesDiscovered: discovery.pages.length,
     pagesAudited: discovery.pages.filter((page) => page.state === 'audited').length,

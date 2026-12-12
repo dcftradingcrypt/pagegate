@@ -96,7 +96,7 @@ test('robots HTTP outcomes expose PageGate policy without asserting Googlebot pe
       html(res, '<h1>Home</h1>');
     });
     const report = await scanSite({ startUrl: `${origin}/`, allowPrivate: true, discoverSitemaps: false });
-    const expected = status < 500;
+    const expected = status < 500 && status !== 429;
     assert.equal(hits.some(item => item.path === '/'), expected);
     const decision = report.checks[0].robots[0];
     assert.equal(decision.allowed, expected);
@@ -104,7 +104,7 @@ test('robots HTTP outcomes expose PageGate policy without asserting Googlebot pe
     assert.equal(decision.googlebot, null);
     assert.equal(report.crawlTrace.robots[0].status, status);
     assert.equal(report.checks[0].requestCount, expected ? 1 : 0);
-    if (!expected) assert.equal(decision.reason, 'robots-unavailable:http-503');
+    if (!expected) assert.equal(decision.reason, `robots-unavailable:http-${status}`);
   });
 });
 

@@ -262,3 +262,47 @@ body{font-size:16px}
 .url-growth-cause a{overflow-wrap:anywhere}.url-growth-cause li>span{font-size:.875rem;font-weight:650}
 .site-coverage-counts{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
 @media(max-width:600px){.url-growth-summary{padding:1rem}.url-growth-facts{grid-template-columns:1fr;gap:.35rem}.url-growth-facts dd{margin-bottom:.75rem}.site-coverage-counts{grid-template-columns:repeat(2,minmax(0,1fr))}.url-growth-cause ol{padding-left:1.25rem}}
+
+/* Search Console evidence stays separate from the PageGate crawl report. */
+.gsc-panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);margin:0 0 18px}
+.gsc-panel>summary{display:flex;align-items:center;gap:12px;padding:15px 19px;list-style:none;cursor:pointer;border-radius:var(--radius)}
+.gsc-panel>summary::-webkit-details-marker{display:none}
+.gsc-panel>summary strong{display:block;font-size:16px;line-height:1.35}
+.gsc-panel>summary small{display:block;color:#58637d;font-size:14px;margin-top:3px;line-height:1.55}
+.gsc-panel>summary>.disclosure-chevron{width:16px;height:16px;flex-shrink:0;margin-left:auto;color:#58637d}
+.gsc-panel[open]>summary>.disclosure-chevron{transform:rotate(90deg)}
+.gsc-badge{display:grid;place-items:center;width:36px;height:36px;flex-shrink:0;border-radius:8px;background:var(--accent-soft);color:var(--accent)}
+.gsc-badge .icon{width:17px;height:17px}
+.gsc-content{padding:16px 20px 20px;border-top:1px solid var(--line)}
+.gsc-help,.gsc-privacy,.gsc-technical-hint{max-width:76ch;color:#4f5b75;font-size:15px;line-height:1.65}
+.gsc-privacy,.gsc-technical-hint{margin-top:7px}
+.gsc-form{max-width:780px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:18px}
+.gsc-form label,.gsc-tools label{display:block;font-size:14px;font-weight:650;margin-bottom:4px}
+.gsc-form small,.gsc-form-note{display:block;color:#56617d;font-size:14px;line-height:1.55;margin-top:4px}
+.gsc-form .text-input,.gsc-tools .text-input,.gsc-form .button,.gsc-tools .button,.gsc-pagination .button{font-size:14px;min-height:40px}
+.gsc-wide{grid-column:1/-1}
+.gsc-file-row{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap}
+.gsc-file-row label{margin:0}
+.gsc-file-row input{font-size:14px;max-width:100%;min-height:40px}
+.gsc-file-row input::file-selector-button{border:1px solid var(--line);background:#f4f6fc;border-radius:6px;min-height:39px;margin-right:8px;padding:5px 8px;color:var(--ink);cursor:pointer}
+.gsc-content .inline-error{margin:12px 0 0;font-size:14px}
+#gsc-status:not(:empty){font-size:14px;margin-top:8px}
+.gsc-output{margin-top:12px;border-top:1px solid var(--line);padding-top:16px}
+.gsc-scope{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 12px;font-size:14px;margin:0}
+.gsc-scope dt{font-weight:650}.gsc-scope dd{margin:0;overflow-wrap:anywhere}
+.gsc-caveat{background:#f4f6fb;border-radius:8px;margin-top:12px;padding:10px 12px;font-size:14px;color:#46516d;line-height:1.6}
+.gsc-check-scope{font-size:14px;line-height:1.6;margin-top:7px;overflow-wrap:anywhere}
+.gsc-tools{display:flex;align-items:end;justify-content:space-between;gap:8px 12px;margin:14px 0 10px;flex-wrap:wrap}
+.gsc-tools>div{width:min(100%,350px)}
+.gsc-table-scroll{overflow:auto;width:100%}
+.gsc-table-scroll:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+#gsc-table{width:100%;min-width:700px;border-collapse:collapse;font-size:14px}
+#gsc-table th,#gsc-table td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+#gsc-table thead{background:#f6f7fb;line-height:1.35}
+#gsc-table td:nth-child(n+2):nth-child(-n+5){font-variant-numeric:tabular-nums}
+#gsc-table .gsc-page-url{max-width:400px;overflow-wrap:anywhere;font-weight:500}
+.gsc-page-url small{display:block;font-size:12px;color:#58637d}
+.gsc-pagination{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px 16px;margin-top:10px;font-size:14px}
+#gsc-page-buttons{display:flex;gap:6px}
+@media(max-width:790px){.gsc-form{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:460px){.gsc-panel>summary{padding:12px}.gsc-content{padding:12px}.gsc-scope{grid-template-columns:minmax(0,1fr);gap:3px}.gsc-scope dd+dt{margin-top:4px}.gsc-file-row input{width:100%}}

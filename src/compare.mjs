@@ -1,3 +1,5 @@
+import { SEARCH_SIGNAL_RULES, searchSignalContext, searchSignalResult } from './seo-search-signals.mjs';
+
 /** URL identity is scoped to a site; external origins are never discarded. */
 export function siteScope(reportOrConfig) {
   const config = reportOrConfig.config ?? reportOrConfig;
@@ -227,6 +229,14 @@ function auditProvesResolved(baseline, current, finding) {
   const audit = current.seoAudit;
   // Older reports and partial reads cannot prove that a newly supported audit passed.
   if (!audit || audit.version !== finding.auditVersion || !audit.rules?.includes(finding.rule)) return false;
+  if (SEARCH_SIGNAL_RULES.includes(finding.rule)) {
+    if (audit.searchSignalsVersion !== 1) return false;
+    const index = activeIndexes.get(current);
+    const signals = index ? index.searchSignals ??= searchSignalContext(current) : searchSignalContext(current);
+    let url;
+    try { url = mapSiteUrl(finding.targetUrl, baseline, current); } catch { return false; }
+    return searchSignalResult(signals, finding.rule, url).state === 'pass';
+  }
   // A bounded sample of a large duplicate group cannot prove that every old
   // member was rechecked. Keep it unverified when the full membership is absent.
   if (finding.relatedPagesTruncated || finding.relatedPageCount > (finding.relatedPages?.length ?? 0)) return false;

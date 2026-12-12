@@ -68,3 +68,5 @@ PageGateが通れることと、Googlebot向けのルールで通れることは
 古い結果にrobots.txtの原文や適用ルールが保存されていなければ、「記録なし」と表示します。現在のルールを、過去の検査で使ったルールとして後付けはしません。対象URLを再検査すると、新しい根拠を取得できます。
 
 開発時には付属のHTTPテストサイトの `/crawl/` を使えます。PageGateとGooglebotで異なるrobotsルール、許可と拒否の優先順位、noindex、HTTPヘッダー、canonical、転送を含む確認用ページです。
+
+If robots.txt itself responds with HTTP 429, PageGate records that the rules could not be confirmed and defers requests that depend on them. It does not treat rate limiting as permission.

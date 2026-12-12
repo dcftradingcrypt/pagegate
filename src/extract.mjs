@@ -96,7 +96,7 @@ function extractSeo(nodes, input, url, base) {
     if (id && !labelledText.has(id)) labelledText.set(id, collapse(humanText(node)));
   }
   const seo = {
-    version: 1, titleElements: [], descriptions: [], canonicals: [], robots: [], headings: [], images: [], paginationLinks: [], paginationLinksTruncated: false,
+    version: 1, titleElements: [], descriptions: [], canonicals: [], robots: [], headings: [], images: [], paginationLinks: [], paginationLinksTruncated: false, languageAlternates: [], languageAlternatesTruncated: false,
     lang: observation(documentNode, 'lang', attributes(documentNode ?? {}).lang ?? ''),
     viewports: [], structuredData: [], documentEvidence: observation(documentNode), headEvidence: observation(headNode),
   };
@@ -116,6 +116,14 @@ function extractSeo(nodes, input, url, base) {
         ...observation(node, 'href', attrs.href ?? ''), href: attrs.href ?? '', resolvedUrl: httpUrl(attrs.href, base), inHead: insideHead,
         unsupportedAttributes: ['hreflang', 'lang', 'media', 'type'].filter((name) => name in attrs),
       });
+    }
+    if (node.tagName === 'link' && insideHead && (attrs.rel ?? '').toLowerCase().split(/\s+/u).includes('alternate') && attrs.hreflang?.trim()) {
+      if (seo.languageAlternates.length < 32) {
+        seo.languageAlternates.push({
+          ...observation(node, 'href', attrs.href ?? ''), inHead: true,
+          language: attrs.hreflang.trim().slice(0, 64), resolvedUrl: httpUrl(attrs.href, base),
+        });
+      } else seo.languageAlternatesTruncated = true;
     }
     const pagination = paginationLink(node, attrs, base, labelledText);
     if (pagination) {
