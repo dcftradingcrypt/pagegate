@@ -1,3 +1,4 @@
+import { USER_AGENT } from './version.mjs';
 import http from 'node:http';
 import https from 'node:https';
 import { lookup } from 'node:dns/promises';
@@ -72,7 +73,7 @@ export async function requestOnce(urlString, options) {
       const transport = url.protocol === 'https:' ? https : http;
       const req = transport.request(url, {
         method: 'GET', agent: false, signal, family: pinned.family,
-        headers: { 'User-Agent': 'PageGate/0.6.17', Accept: '*/*', 'Accept-Encoding': 'identity' },
+        headers: { 'User-Agent': USER_AGENT, Accept: '*/*', 'Accept-Encoding': 'identity' },
         lookup(_hostname, lookupOptions, callback) {
           if (lookupOptions?.all) callback(null, [pinned]);
           else callback(null, pinned.address, pinned.family);

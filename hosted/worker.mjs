@@ -1,3 +1,4 @@
+import { VERSION, USER_AGENT } from '../src/version.mjs';
 import { decodeSitemapBytes, SITEMAP_LIMITS } from '../src/sitemap.mjs';
 import { SCAN_LIMITS } from '../src/limits.mjs';
 
@@ -89,7 +90,7 @@ export function createWorker(assets, { fetchImpl = globalThis.fetch.bind(globalT
     async fetch(request) {
       const local = new URL(request.url);
       if (local.pathname === '/api/status' && request.method === 'GET') {
-        return json({ mode: 'hosted', version: '0.6.17', limits: { maxPages: SCAN_LIMITS.maxPages, maxChecks: SCAN_LIMITS.maxChecks }, capabilities: { allowPrivate: false } });
+        return json({ mode: 'hosted', version: VERSION, limits: { maxPages: SCAN_LIMITS.maxPages, maxChecks: SCAN_LIMITS.maxChecks }, capabilities: { allowPrivate: false } });
       }
       if (local.pathname === '/api/fetch') {
         if (request.method !== 'POST') return json({ error: 'Use POST.' }, 405);
@@ -119,7 +120,7 @@ export function createWorker(assets, { fetchImpl = globalThis.fetch.bind(globalT
             const response = await fetchImpl(target.href, {
               method: 'GET',
               redirect: 'manual',
-              headers: { 'User-Agent': 'PageGate/0.6.17', Accept: '*/*', 'Accept-Encoding': 'identity' },
+              headers: { 'User-Agent': USER_AGENT, Accept: '*/*', 'Accept-Encoding': 'identity' },
               signal: controller.signal,
             });
             const rawType = response.headers.get('Content-Type') ?? '';

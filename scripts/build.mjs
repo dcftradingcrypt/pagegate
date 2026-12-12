@@ -1,3 +1,4 @@
+import { VERSION } from '../src/version.mjs';
 import { cp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +9,7 @@ await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
 await cp(path.join(root, 'web'), out, { recursive: true });
 await writeFile(path.join(out, '.nojekyll'), '');
-let html = await readFile(path.join(out, 'index.html'), 'utf8');
+let html = (await readFile(path.join(out, 'index.html'), 'utf8')).replace('id="version-label"></span>', `id="version-label">${VERSION}</span>`);
 if (!html.includes('PageGate')) throw new Error('Missing app entry');
 // A new HTML deployment must not reuse an older cached translation/controller.
 let app = await readFile(path.join(out, 'app.js'), 'utf8');

@@ -1,3 +1,4 @@
+import { VERSION } from './version.mjs';
 import { validateContinuation } from './continuation.mjs';
 import { diagnoseCoverage, summarizeCoverage } from '../web/coverage-diagnosis.js';
 import { crawlSettings, inspectCrawlUrl, crawlDetailRows, clearCrawlDetailsCache, validCrawlDiagnostics, CRAWL_DETAILS_EXPORT_LIMIT } from '../web/crawl-details.js';
@@ -7,7 +8,7 @@ import { validateUrlGrowthState } from '../web/url-growth-state.js';
 import { crawlUrlCounts, crawlStopReason } from '../web/crawl-integrity.js';
 
 const MAX_ITEMS = 1000000;
-export const VERSION = '0.6.17';
+export { VERSION };
 export const GROUPS = ['added', 'existing', 'resolved', 'notRechecked'];
 const str = value => String(value ?? '');
 const choose = (lang, en, ja) => lang === 'ja' ? ja : en;

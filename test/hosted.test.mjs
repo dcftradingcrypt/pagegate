@@ -1,3 +1,4 @@
+import pkg from '../package.json' with { type: 'json' };
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createWorker, publicTarget } from '../hosted/worker.mjs';
@@ -29,6 +30,7 @@ test('hosted API serves the app and status, and rejects cross-origin API use', a
   assert.match(page.headers.get('Content-Security-Policy'), /connect-src 'self'/);
   const status = await (await worker.fetch(new Request(`${origin}/api/status`))).json();
   assert.equal(status.mode, 'hosted');
+  assert.equal(status.version, pkg.version);
   assert.deepEqual(status.limits, { maxPages: SCAN_LIMITS.maxPages, maxChecks: SCAN_LIMITS.maxChecks });
   const crossOrigin = await worker.fetch(request({ url: 'https://example.com' }, { Origin: 'https://elsewhere.com' }));
   assert.equal(crossOrigin.status, 403);
@@ -59,6 +61,7 @@ test('hosted transport keeps target HTTP results distinct from service failures'
   assert.equal(result.check.status, 404);
   assert.equal(sent[0].options.redirect, 'manual');
   assert.equal(sent[0].options.method, 'GET');
+  assert.equal(sent[0].options.headers['User-Agent'], `PageGate/${pkg.version}`);
   assert.equal(sent[0].options.headers.Cookie, undefined);
   assert.equal(sent[0].options.headers.Authorization, undefined);
   const unavailable = await createBrowserFetchUrl(async () => new Response('host down', { status: 503 }))('https://example.com/');
